@@ -1,0 +1,143 @@
+// Persistent inspector, inline media, real facet counts and restored material cards. Synthetic IPC only.
+async page=>{
+  page.setDefaultTimeout(15000);const base=page.url().split('/').slice(0,3).join('/');
+  const check=(ok,message)=>{if(!ok)throw Error(message)};
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const nav=name=>page.locator('.workspace-sidebar').getByRole('button',{name,exact:true});
+  const detail=()=>page.locator('.workspace-detail[data-state=open]');
+  const load=async scenario=>{await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);await page.waitForFunction(()=>window.backgroundTest.loaded);};
+  const close=async()=>{await page.keyboard.press('Escape');if(await page.locator('.library-workspace:visible').count())check(await detail().isVisible(),'Escape collapsed the fixed library pane');else await page.locator('.workspace-detail').waitFor({state:'hidden'});};
+  const checks=[];
+  for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){
+    await page.setViewportSize({width,height});await load('visual-list-completed');await nav('素材库').click();
+    if(await page.getByRole('button',{name:'切换为列表',exact:true}).count())await page.getByRole('button',{name:'切换为列表',exact:true}).click();
+    const rows=page.locator('.library-workspace [data-task-id]');await rows.first().locator('.task-row-title').click();await detail().waitFor();
+    const title=await detail().locator('.inspector-heading h2').innerText();
+    check(await detail().getByRole('button',{name:'关闭详情',exact:true}).count()===0,'fixed library pane retained floating close button');
+    const search=page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true});
+    await search.fill('no such material 993');await page.getByText('没有匹配的素材',{exact:true}).waitFor();
+    check(await detail().locator('.inspector-heading h2').innerText()===title,'search or focus loss dismissed selected details');
+    await search.fill('');await rows.first().waitFor();
+    await search.evaluate(n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true})));
+    check(await detail().isVisible(),'IME cancellation dismissed selected detail');
+    await rows.nth(1).locator('.task-row-title').click({button:'right'});await page.getByRole('menu').waitFor();
+    check(await detail().locator('.inspector-heading h2').innerText()===title,'right click switched details');await page.keyboard.press('Escape');
+    check(await detail().isVisible(),'menu Escape also hid details');
+    for(const box of await detail().locator('.inspector-actions button[data-size^=icon]').evaluateAll(nodes=>nodes.map(n=>{const b=n.getBoundingClientRect();return [b.width,b.height,getComputedStyle(n).borderRadius]})))check(box[0]===32&&box[1]===32&&box[2]==='50%','detail action is not circular');
+    const play=detail().getByRole('button',{name:'在这里播放',exact:true});
+    check(await detail().locator('.inspector-actions').getByRole('button',{name:'播放视频',exact:true}).count()===0,'detail action bar duplicates cover playback');
+    check(await play.evaluate(n=>getComputedStyle(n).borderRadius==='50%'&&getComputedStyle(n).backdropFilter.includes('blur')),'cover play lacks circular frosted glass');
+    await play.focus();await play.evaluate(n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true,cancelable:true})));
+    check(await detail().isVisible(),'IME Escape inside inspector closed it');
+    await play.click();await detail().locator('video').waitFor();
+    await page.waitForFunction(()=>document.querySelector('.inspector-inline-media video')?.readyState>=2);
+    check(await page.locator('.task-media-dialog').count()===0,'preview opened a media dialog');
+    await page.evaluate(()=>window.inspectorVideo=document.querySelector('.inspector-inline-media video'));
+    const info=detail().getByRole('button',{name:'信息',exact:true});await info.click();
+    const content=detail().locator('[data-slot=accordion-content]');
+    await page.waitForFunction(()=>document.querySelector('.inspector-section [data-slot=accordion-content][data-state=closed]'));
+    check(await content.first().evaluate(n=>n.inert&&getComputedStyle(n).animationName==='inspector-section-close'),'section close has no transition or remains interactive');
+    await content.first().waitFor({state:'hidden'});await info.click();
+    await detail().locator('[data-slot=accordion-content][data-state=open]').waitFor();
+    check(await content.first().evaluate(n=>getComputedStyle(n).animationName==='inspector-section-open'),'section open has no transition');
+    if(width===1440){
+      await detail().getByRole('button',{name:'更多操作',exact:true}).click();await page.getByRole('menuitem',{name:'流式播放',exact:true}).click();
+      await page.locator('.stream-playback-dialog video').waitFor();
+      await page.waitForFunction(()=>window.inspectorVideo.paused&&!window.inspectorVideo.hasAttribute('src'));
+      await page.keyboard.press('Escape');await page.locator('.stream-playback-dialog').waitFor({state:'hidden'});
+      check(await detail().isVisible(),'closing stream dismissed persistent inspector');
+      await detail().getByRole('button',{name:'在这里播放',exact:true}).click();await detail().locator('video').waitFor();
+      await page.evaluate(()=>window.inspectorVideo=document.querySelector('.inspector-inline-media video'));
+    }
+    await rows.nth(2).locator('.task-row-title').click();
+    await page.waitForFunction(()=>window.inspectorVideo.paused&&!window.inspectorVideo.hasAttribute('src'));
+    check(await detail().locator('video').count()===0,'selection change kept previous media alive');
+    await close();check(await rows.nth(2).getAttribute('data-selected')==='true','Escape cleared the selected material');
+
+    // The retained portrait card geometry comes from the pre-migration implementation.
+    await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
+    const card=rows.first(),cover=await card.locator('.task-row-cover').boundingBox(),heading=await card.locator('.task-row-heading').boundingBox();
+    check(Math.abs(cover.width/cover.height-.75)<.01&&cover.width>=260&&heading.y>=cover.y+cover.height,'old card aspect/layout was not restored');
+    check(await card.locator('[data-author-info]').count()===1,'card lost original author information');
+    await card.locator('.task-feed-play').waitFor();
+    const columns=await page.locator('.library-workspace .task-list').evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' ').length);
+    const placements=[];
+    for(let index=0;index<Math.min(columns,await rows.count());index++){
+      const thumbnail=rows.nth(index).getByRole('button',{name:'查看素材详情',exact:true});
+      if(index===0)await thumbnail.press('Enter');else await thumbnail.click();
+      await detail().waitFor();
+      check(await page.locator('.task-media-dialog').count()===0&&await detail().locator('video').count()===0,'card cover click started playback instead of opening details');
+      const selected=await rows.nth(index).boundingBox(),floating=await detail().boundingBox();
+      check(floating.x+floating.width<=selected.x+1||floating.x>=selected.x+selected.width-1,'floating detail covers selected card at '+width+' column '+index);
+      check(floating.x>=0&&floating.x+floating.width<=width,'floating detail exceeds viewport');
+      placements.push(await detail().getAttribute('data-placement'));
+      await page.keyboard.press('Escape');
+      check(await detail().isVisible()&&await detail().getAttribute('data-placement')==='right','fixed detail moved or collapsed');
+      check(await rows.nth(index).getAttribute('data-selected')==='true','Escape cleared selection');
+    }
+    check(placements.every(side=>side==='right'),'library detail did not stay on the right at '+width);
+    const lastColumn=rows.nth(columns-1),filterId=await lastColumn.getAttribute('data-task-id');
+    await lastColumn.locator('.task-row-title').click();await detail().waitFor();
+    const filterText='唯一筛选标记-'+width;
+    await page.evaluate(({id,text})=>{const q=window.backgroundTest,all=q.snapshot(),task=all.find(t=>t.id===id);task.revision++;task.video.title=text;q.setSnapshot(all);q.emit(task);},{id:filterId,text:filterText});
+    await search.fill(filterText);await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===1);
+    const filteredCard=await rows.first().boundingBox(),filteredPanel=await detail().boundingBox();
+    check(filteredPanel.x>=filteredCard.x+filteredCard.width-1,'filter reflow left detail over selected card');
+    await search.fill('');await close();
+    await page.screenshot({path:'.local/captae-inspector-library/cards-'+width+'.png'});
+
+    // Controlled completion dates distinguish source facets from filtered rows.
+    await load('visual-list-completed&filter-dates=1');await nav('素材库').click();
+    await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===4);
+    await page.getByRole('button',{name:'筛选素材',exact:true}).click();const panel=page.getByRole('dialog',{name:'素材筛选',exact:true});
+    const source=panel.getByRole('radio',{name:'YouTube',exact:true});
+    check(await source.locator('.platform-icon').count()===1&&await source.getByText('2 项',{exact:true}).count()===1,'source icon or count missing');
+    await panel.getByRole('radio',{name:'近 7 天',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===2);
+    await source.click();await panel.getByRole('radio',{name:'今天',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===1);
+    await panel.getByRole('button',{name:'重置筛选',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===4);
+    check(await panel.getByRole('radio',{name:'任何时间',exact:true}).isChecked()&&await panel.getByRole('radio',{name:'全部平台',exact:true}).isChecked(),'reset did not restore all facets');
+    await page.screenshot({path:'.local/captae-inspector-library/filters-'+width+'.png'});await page.keyboard.press('Escape');
+    checks.push(width+': fixed right pane, persistent selection, circular/glass actions, inline playback cleanup, accordion transitions, original cards without overlap, source counts and date intersections');
+  }
+  await load('visual-media-wheel');await nav('素材库').click();
+  if(await page.getByRole('button',{name:'切换为卡片',exact:true}).count())await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
+  await page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true}).fill('远端');await page.locator('[data-asset-id="wheel-cloud"] .task-row-cover .media-thumbnail').click();
+  await detail().waitFor();check(await page.locator('.task-media-dialog').count()===0&&await detail().locator('video').count()===0,'remote card cover did not open inspector');
+  check(await detail().locator('.inspector-actions').getByRole('button',{name:'播放视频',exact:true}).count()===0,'remote detail action bar duplicates cover playback');
+  await detail().getByRole('button',{name:'在这里播放',exact:true}).click();await detail().locator('video').waitFor();
+  check(await page.evaluate(()=>window.backgroundTest.calls.some(c=>c.type==='prepare-playback'&&c.id==='wheel-cloud')),'remote inline playback bypassed existing asset API');
+  await page.evaluate(()=>window.inspectorVideo=document.querySelector('.inspector-inline-media video'));
+  await detail().getByRole('button',{name:'素材更多操作',exact:true}).click();await page.getByRole('menuitem',{name:'流式播放',exact:true}).click();
+  await page.locator('.stream-playback-dialog video').waitFor();
+  await page.waitForFunction(()=>window.inspectorVideo.paused&&!window.inspectorVideo.hasAttribute('src'));
+  await page.keyboard.press('Escape');await page.locator('.stream-playback-dialog').waitFor({state:'hidden'});
+  check(await detail().locator('video').count()===0,'closing remote stream resumed old inline session');
+  await detail().getByRole('button',{name:'在这里播放',exact:true}).click();await detail().locator('video').waitFor();
+  await page.evaluate(()=>window.inspectorVideo=document.querySelector('.inspector-inline-media video'));
+  await nav('下载').click();
+  await page.waitForFunction(()=>window.inspectorVideo.paused&&!window.inspectorVideo.hasAttribute('src'));
+  await nav('素材库').click();
+  check(await detail().locator('video').count()===0,'returning resumed the previous remote player');
+  await page.getByRole('button',{name:'筛选素材',exact:true}).click();
+  await page.getByRole('radio',{name:'今天',exact:true}).click();
+  check(await page.locator('[data-asset-id="wheel-cloud"]').count()===0,'unknown remote import time was fabricated');
+  await page.getByRole('radio',{name:'任何时间',exact:true}).click();await page.locator('[data-asset-id="wheel-cloud"]').waitFor();
+  await page.keyboard.press('Escape');
+  await load('visual-list');await page.locator('[data-task-id="visual-1"] .task-row-title').click();await detail().waitFor();
+  const steps=detail().locator('.download-steps'),body=steps.locator('..');
+  await page.waitForFunction(()=>[...document.querySelectorAll('.inspector-section [data-slot=accordion-content]')].every(n=>n.getAnimations().every(a=>a.playState==='finished')));
+  const before=await body.boundingBox();
+  await page.evaluate(()=>{const task=window.backgroundTest.snapshot().find(t=>t.id==='visual-1');window.backgroundTest.emit({...task,revision:task.revision+1,merging:true});});
+  await steps.getByText('合并音视频',{exact:true}).waitFor();
+  const after=await body.boundingBox();
+  check(after.height>before.height&&await body.evaluate(n=>n.scrollHeight<=n.clientHeight+1),'expanded information clipped new merge stage');
+  await page.emulateMedia({reducedMotion:'reduce'});await detail().getByRole('button',{name:'进行到哪一步',exact:true}).click();
+  await detail().locator('[data-slot=accordion-content]').first().waitFor({state:'hidden'});
+  await detail().getByRole('button',{name:'进行到哪一步',exact:true}).click();
+  check(await detail().locator('[data-slot=accordion-content]').first().evaluate(n=>getComputedStyle(n).animationName==='none'),'reduced-motion section still animates');
+  await page.emulateMedia({reducedMotion:'no-preference'});await close();
+  check(!errors.length,errors.join('\n'));return{passed:checks,remotePlayback:true,errors};
+}

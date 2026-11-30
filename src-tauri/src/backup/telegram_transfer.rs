@@ -72,7 +72,9 @@ impl Target {
         self.validate()?;
         reference.validate_scope(&self.scope)?;
         if let MediaLocation::TelegramAlbum { files } = &reference.location {
-            for member in files { self.message_id(&member.reference)?; }
+            for member in files {
+                self.message_id(&member.reference)?;
+            }
             return self.message_id(&files.first().context("BACKUP_INVALID_ALBUM")?.reference);
         }
         match &reference.location {
@@ -116,7 +118,14 @@ impl Envelope {
     fn source(target: &Target, source: &MediaSource) -> Result<Self> {
         if !matches!(
             source.kind.as_str(),
-            "video" | "cover" | "transcript" | "library" | "event" | "database" | "asset_archive" | "album_file"
+            "video"
+                | "cover"
+                | "transcript"
+                | "library"
+                | "event"
+                | "database"
+                | "asset_archive"
+                | "album_file"
         ) || source.operation_id.is_empty()
             || source.asset_id.is_empty()
             || source.device_id.is_empty()
@@ -571,7 +580,10 @@ pub(super) async fn prepare_video(
     source: &mut MediaSource,
     io: &Io,
 ) -> Result<()> {
-    if source.kind != "video" || source.container == "tar" || source.video.is_some() {
+    if source.kind != "video"
+        || matches!(source.container.as_str(), "tar" | "mp3" | "aac" | "flac")
+        || source.video.is_some()
+    {
         return Ok(());
     }
     io.check()?;
@@ -760,7 +772,9 @@ async fn upload_inner(
                 io.run(transport.prepare(&entry.envelope, io)).await?
             };
             source_unchanged(&source, io).await?;
-            let mut video = if source.kind == "video" && source.container != "tar" {
+            let mut video = if source.kind == "video"
+                && !matches!(source.container.as_str(), "tar" | "mp3" | "aac" | "flac")
+            {
                 Some(source.video.clone().context("VIDEO_METADATA_UNAVAILABLE")?)
             } else {
                 None
@@ -788,8 +802,15 @@ async fn upload_inner(
                             &mut reader,
                             source.bytes,
                             if source.kind == "album_file" {
-                                source.path.file_name().and_then(|s|s.to_str()).context("BACKUP_INVALID_FILENAME")?.to_owned()
-                            } else { format!("yingqu-{}.{}", source.kind, source.container) },
+                                source
+                                    .path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .context("BACKUP_INVALID_FILENAME")?
+                                    .to_owned()
+                            } else {
+                                format!("yingqu-{}.{}", source.kind, source.container)
+                            },
                             source
                                 .control
                                 .as_ref()

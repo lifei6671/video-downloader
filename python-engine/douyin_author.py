@@ -15,6 +15,7 @@ from dtk.core.errors import DtkError
 from dtk.platforms.douyin.parser import detect_risk_control
 from network import GuardedRH, TargetError
 from cookie_scope import scoped_jar
+from douyin import video_id as douyin_video_id
 
 API_URL = 'https://www.douyin.com/aweme/v1/web/aweme/post/'
 LOGIN_MARKERS = {'sessionid', 'sessionid_ss', 'sid_tt', 'sid_guard', 'uid_tt', 'sid_ucp_v1'}
@@ -29,6 +30,8 @@ def profile_link(text):
             raise ValueError()
         parts = urlsplit(urls[0].rstrip('.,;!?，。；！）》)'))
         if parts.scheme != 'https' or parts.username or parts.password or parts.port not in (None, 443):
+            raise ValueError()
+        if douyin_video_id(parts):
             raise ValueError()
         if parts.hostname == 'v.douyin.com' and re.fullmatch(r'/[A-Za-z0-9_-]{1,128}/?', parts.path):
             return parts.geturl(), None

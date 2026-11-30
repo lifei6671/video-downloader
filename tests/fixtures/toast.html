@@ -16,6 +16,7 @@ createRoot(document.getElementById('root')).render(React.createElement(React.Fra
     (type==='default'?toast:toast[type])(labels[index],options);
   }},type)),
   React.createElement(Button,{onClick:()=>toast.success('更新已下载，点「重启并安装」生效',{id:'variant',duration:Infinity})},'compact'),
-  React.createElement(Button,{onClick:()=>toast('发现新版本',{id:'variant',duration:Infinity,description:'可以查看本次更新的内容，然后选择合适的时间进行安装。',action:{label:'查看更新',onClick:()=>{window.toastActionCount=(window.toastActionCount||0)+1;}}})},'action')),
-  React.createElement(Toaster,{position:'top-center'})));
+  React.createElement(Button,{onClick:()=>toast('发现新版本',{id:'variant',duration:Infinity,description:'可以查看本次更新的内容，然后选择合适的时间进行安装。',action:{label:'查看更新',onClick:()=>{window.toastActionCount=(window.toastActionCount||0)+1;}}})},'action'),
+  React.createElement(Button,{onClick:()=>toast.error('下载失败',{id:'variant',duration:Infinity,description:'example/very-long-path/'.repeat(120),action:{label:'重试',onClick:()=>{}}})},'long')),
+  React.createElement(Toaster)));
 </script></body></html>

@@ -15,6 +15,17 @@ const phaseStep: Record<ResolvePhase, number> = {
 };
 const steps = ['读取作品信息', '整理可用规格', '准备解析结果'];
 
+const phaseLabels: Record<ResolvePhase,string> = {
+  checking_link:'校验分享链接',checking_cache:'检查解析缓存',starting_engine:'启动解析引擎',
+  loading_configuration:'读取平台配置',resolving_link:'展开分享链接',connecting_account:'连接平台账号',
+  fetching_metadata:'读取作品资料',selecting_formats:'整理可用规格',loading_preview:'读取封面与图集',
+  loading_author:'读取作者资料',finalizing:'准备解析结果',cache_hit:'读取已缓存的结果',completed:'解析完成',
+};
+
+export function ResolveStage({task}:{task:Task}) {
+  return task.resolve_progress?<span className="resolve-stage" role="status" data-resolve-phase={task.resolve_progress.phase}>{phaseLabels[task.resolve_progress.phase]}</span>:null;
+}
+
 export function ResolveProgressCard({ task, source, error, actions }: { task?: Task; source: string; error?: string; actions?: ReactNode }) {
   const progress = task?.resolve_progress;
   const failed = !!error || task?.status === 'failed';

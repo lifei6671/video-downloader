@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 dtk = json.loads((Path(__file__).resolve().parents[2] / "vendor/dtk/manifest.json").read_text())
-print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.17.0", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
+print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.18.1", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
 request = json.loads(sys.stdin.buffer.readline())
 params = request["params"]
 source = urlsplit(params.get('input', ''))
@@ -261,6 +261,11 @@ else:
             emit("error", error={"code": "NETWORK_ERROR"})
             sys.exit(0)
         (stage / "video.mp4.part").unlink()
+    if video_id in ('mergelog001','mergebad001'):
+        emit('progress',phase='merging',downloaded_bytes=0,total_bytes=None,speed_bps=None)
+        if video_id == 'mergebad001':
+            emit('error',error={'code':'NETWORK_ERROR'})
+            sys.exit(0)
     if video_id == "999":
         with (stage / "video.mp4.part").open("wb") as out:
             for i in range(500):
@@ -270,6 +275,9 @@ else:
                 time.sleep(.03)
     else:
         body = b"\x00\x00\x00\x18ftypmp42fixture" + replacement
+        output_fixture = stage.parent.parent.parent / 'output-fixture.mp4'
+        if output_fixture.is_file():
+            body = output_fixture.read_bytes()
         (stage / "video.mp4").write_bytes(body)
         emit("progress", downloaded_bytes=len(body), total_bytes=len(body), speed_bps=None)
         cover = {}

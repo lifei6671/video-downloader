@@ -21,6 +21,40 @@ def test_single_input(text, platform):
     assert '?' not in url
 
 
+@pytest.mark.parametrize('url', [
+    'https://www.iesdouyin.com/share/video/123456/?region=CN',
+    'https://iesdouyin.com/share/video/123456/',
+    'https://www.douyin.com/jingxuan?modal_id=123456',
+    'https://www.douyin.com/user/fixture-author?modal_id=123456',
+    'https://WWW.DOUYIN.COM/video/123456?tracking=x',
+])
+def test_douyin_selected_video_aliases_are_canonical_and_identified_without_network(url, monkeypatch):
+    expected = 'https://www.douyin.com/video/123456'
+    assert engine.parse_input(url) == ('douyin', expected, False)
+    monkeypatch.setattr(engine, 'YoutubeDL', lambda *a, **kw: pytest.fail('direct identity must not access network'))
+    events = []
+    engine.operate('identify_input', {'input': url}, lambda kind, **data: events.append((kind, data)))
+    assert events[-1][1]['result']['canonical_url'] == expected
+    assert events[-1][1]['result']['video_id'] == '123456'
+
+
+def test_douyin_explicit_paths_win_over_modal_tracking():
+    assert engine.parse_input('https://www.douyin.com/note/456?modal_id=123')[1].endswith('/note/456')
+    assert engine.parse_input('https://www.douyin.com/video/456?modal_id=123')[1].endswith('/video/456')
+
+
+@pytest.mark.parametrize('url', [
+    'https://www.iesdouyin.com.evil.test/share/video/123456',
+    'https://live.douyin.com/123456?modal_id=123456',
+    'https://user:secret@www.douyin.com/jingxuan?modal_id=123456',
+    'https://www.douyin.com:444/jingxuan?modal_id=123456',
+    'https://www.douyin.com/jingxuan?modal_id=abc',
+])
+def test_douyin_aliases_keep_existing_input_boundaries(url):
+    with pytest.raises(engine.EngineError):
+        engine.parse_input(url)
+
+
 @pytest.mark.parametrize('text', [
     '8.20 复制打开抖音，看看【萝卜说剧的作品】口号要致富偷粮库，奇葩匪首自诩智多星 # 警匪片 ... https://v.douyin.com/rgVESAi-rA8/ NWZ:/ N@w.sE :9pm 02/19',
     '视频分析\nhttps://v.douyin.com/rgVESAi-rA8/。\n复制打开抖音',

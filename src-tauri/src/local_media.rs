@@ -28,7 +28,7 @@ impl Drop for Process {
         }
     }
 }
-async fn run(
+pub(crate) async fn run(
     program: &Path,
     args: &[OsString],
     limit: Duration,
@@ -223,7 +223,11 @@ fn registry_paths() -> Vec<PathBuf> {
     }
     paths
 }
-async fn tool(name: &str, runtime: &Path, cancel: impl Future<Output = ()>) -> Result<PathBuf> {
+pub(crate) async fn tool(
+    name: &str,
+    runtime: &Path,
+    cancel: impl Future<Output = ()>,
+) -> Result<PathBuf> {
     tokio::pin!(cancel);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut seen = std::collections::HashSet::new();
@@ -261,7 +265,7 @@ async fn tool(name: &str, runtime: &Path, cancel: impl Future<Output = ()>) -> R
     )
 }
 
-fn attributes(value: &Value) -> Result<Value> {
+pub(crate) fn attributes(value: &Value) -> Result<Value> {
     for stream in value["streams"]
         .as_array()
         .context("VIDEO_METADATA_UNAVAILABLE")?
@@ -425,6 +429,33 @@ pub(crate) async fn extract(
     let body = std::fs::read(&cover).context("COVER_UNAVAILABLE")?;
     anyhow::ensure!(crate::telegram_cover::valid(&body), "COVER_UNAVAILABLE");
     Ok(json!({"cover_filename":"cover","cover_bytes":body.len()}))
+}
+
+pub(crate) async fn streams(
+    source: &Path,
+    ffprobe: &Path,
+    cancel: impl Future<Output = ()>,
+) -> Result<Value> {
+    local_file(source)?;
+    let bytes = run(
+        ffprobe,
+        &[
+            "-v".into(),
+            "error".into(),
+            "-protocol_whitelist".into(),
+            "file".into(),
+            "-show_streams".into(),
+            "-show_format".into(),
+            "-of".into(),
+            "json".into(),
+            "-i".into(),
+            source.as_os_str().to_owned(),
+        ],
+        Duration::from_secs(20),
+        cancel,
+    )
+    .await?;
+    serde_json::from_slice(&bytes).context("VIDEO_METADATA_UNAVAILABLE")
 }
 
 #[cfg(test)]

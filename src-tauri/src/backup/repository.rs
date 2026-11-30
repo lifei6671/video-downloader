@@ -164,7 +164,9 @@ pub fn associate(db: &Connection, task: &mut Task) -> Result<()> {
         return Ok(());
     }
     let bytes = if album {
-        let Ok(bytes) = crate::files::validate_album(path, &task.files) else { return Ok(()); };
+        let Ok(bytes) = crate::files::validate_album(path, &task.files) else {
+            return Ok(());
+        };
         bytes
     } else {
         file.len()
@@ -194,6 +196,9 @@ pub fn associate(db: &Connection, task: &mut Task) -> Result<()> {
         "width",
         "height",
         "selected_format_id",
+        "output_preset",
+        "output_container",
+        "output_audio",
     ] {
         if let Some(value) = video.get(field) {
             metadata.insert(field.into(), value.clone());
@@ -265,7 +270,9 @@ fn canonical_source(video: &Value) -> Option<String> {
     let host = url.host_str()?;
     let valid = match video["platform"].as_str()? {
         "youtube" => matches!(host, "www.youtube.com" | "youtube.com" | "youtu.be"),
-        "bilibili" => crate::files::valid_bilibili_identity(video["video_id"].as_str()?, url.as_str()),
+        "bilibili" => {
+            crate::files::valid_bilibili_identity(video["video_id"].as_str()?, url.as_str())
+        }
         "douyin" => matches!(host, "www.douyin.com" | "douyin.com"),
         "xiaohongshu" => host == "www.xiaohongshu.com",
         "weixin" => crate::files::valid_weixin_share(url.as_str()),
@@ -284,14 +291,20 @@ fn canonical_source(video: &Value) -> Option<String> {
         None
     };
     let bilibili_page = if video["platform"] == "bilibili" {
-        url.query_pairs().find(|(key, _)| key == "p").map(|(_, value)| value.into_owned())
-    } else { None };
+        url.query_pairs()
+            .find(|(key, _)| key == "p")
+            .map(|(_, value)| value.into_owned())
+    } else {
+        None
+    };
     url.set_query(None);
     url.set_fragment(None);
     if let Some(id) = youtube_id {
         url.query_pairs_mut().append_pair("v", &id);
     }
-    if let Some(page) = bilibili_page { url.query_pairs_mut().append_pair("p", &page); }
+    if let Some(page) = bilibili_page {
+        url.query_pairs_mut().append_pair("p", &page);
+    }
     Some(url.into())
 }
 

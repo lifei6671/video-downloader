@@ -17,7 +17,10 @@ api.proxy=async platform=>{
   if(state.failProxy)throw 'CREDENTIAL_ERROR';
   return proxies[platform];
 };
-api.telegramStorageStatus=async()=>({configured:false,operation_id:null,phase:'signed_out',account:null,last_error:null,qr:null,qr_expires_at:null});
+state.telegramStatus={configured:false,operation_id:null,phase:'signed_out',account:null,last_error:null,qr:null,qr_expires_at:null};
+state.telegramStatusCalls=0;
+api.telegramStorageStatus=async()=>{state.telegramStatusCalls++;if(state.failTelegramStatus)throw 'TELEGRAM_STATUS_ERROR';return structuredClone(state.telegramStatus)};
+api.telegramStorageLogout=async()=>{Object.assign(state.telegramStatus,{phase:'signed_out',account:null,operation_id:null});return structuredClone(state.telegramStatus)};
 function saveAccounts(){
   sessionStorage.setItem('profile-settings',JSON.stringify(settings));
   sessionStorage.setItem('profile-cookies',JSON.stringify(cookies));

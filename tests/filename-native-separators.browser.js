@@ -10,7 +10,7 @@ async page => {
   async function open(directory) {
     await page.goto(base+'/tests/fixtures/filename-settings.html?directory='+encodeURIComponent(directory));
     await page.evaluate(()=>sessionStorage.clear());await page.reload();
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
   }
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) for(const windows of [true,false]) {
     const separator=windows?'\\':'/';
@@ -21,20 +21,20 @@ async page => {
     check(await input().inputValue()===native('{platform}/{user_name}-{content}'),'saved rule not displayed natively');
     check(await save().isDisabled(),'display conversion marked saved rule dirty');
     check((await page.locator('#filename-template-help').textContent()).includes('用 '+separator+' 分隔文件夹'),'help uses wrong separator');
-    await page.getByText('示例路径：'+directory+separator+native('youtube/creator-sample-video.mp4'),{exact:true}).waitFor();
+    await page.locator('#filename-preview-label [data-slot=tooltip-trigger]').hover();await page.getByRole('tooltip').getByText('示例路径：'+directory+separator+native('youtube/creator-sample-video.mp4'),{exact:true}).waitFor();await input().focus();
     await input().fill(native('{platform}/{link_id}'));
     await waitPreview(native('youtube/sample-id.mp4'));
     await input().focus();await page.keyboard.press('Home');await page.keyboard.press('ArrowRight');
     // Select a variable after a separator, insert replacement and retain caret.
     await input().evaluate(el=>{el.focus();el.setSelectionRange(11,20);});
-    await page.getByRole('button',{name:'插入作品描述',exact:true}).click();
+    await page.getByRole('button',{name:'插入作品描述',exact:true}).click();await page.waitForFunction(()=>document.activeElement?.id==='filename-template');
     check(await input().inputValue()===native('{platform}/{content}'),'variable selection insertion failed');
     check(await input().evaluate(el=>document.activeElement===el&&el.selectionStart===20&&el.selectionEnd===20),'insert caret moved');
     await waitPreview(native('youtube/sample-video.mp4'));
     check(await preview().locator('[data-filename-variable]').count()===2,'variable colors lost');
     await save().click();
     await page.waitForFunction(()=>window.filenameSettingsTest.snapshot().filename_template==='{platform}/{content}');
-    await page.reload();await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.reload();await page.getByRole('button',{name:'设置',exact:true}).click();
     await waitPreview(native('youtube/sample-video.mp4'));
     check(await save().isDisabled() && await input().inputValue()===native('{platform}/{content}'),'saved rule failed reload');
     if(windows){
@@ -70,7 +70,7 @@ async page => {
     await open(directory);
     const relative=prefix==='/'?'youtube/creator-sample-video.mp4':'youtube\\creator-sample-video.mp4';
     await waitPreview(relative);
-    await page.getByText('示例路径：'+prefix+relative,{exact:true}).waitFor();
+    await page.locator('#filename-preview-label [data-slot=tooltip-trigger]').hover();await page.getByRole('tooltip').getByText('示例路径：'+prefix+relative,{exact:true}).waitFor();
     results.push({directory,nativeRoot:true});
   }
   return {passed:results.length,results};

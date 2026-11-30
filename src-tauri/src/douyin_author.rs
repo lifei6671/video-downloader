@@ -486,6 +486,7 @@ impl Core {
         }
         let route = parse_cache::share_url(&input)
             .and_then(|url| url::Url::parse(&url).ok())
+            .filter(|url| crate::douyin_browser::video_id(url).is_none())
             .filter(|url| match url.host_str() {
                 Some("v.douyin.com") => true,
                 Some("douyin.com" | "www.douyin.com") => url.path().starts_with("/user/"),
@@ -514,7 +515,9 @@ impl Core {
                         "user_agent": profile["douyin"]["user_agent"],
                         "proxy": profile["douyin"]["proxy"],
                     });
-                    if let Some(hints) = profile["douyin"].get("client_hints") { public["client_hints"] = hints.clone(); }
+                    if let Some(hints) = profile["douyin"].get("client_hints") {
+                        public["client_hints"] = hints.clone();
+                    }
                     public
                 } else {
                     json!({})
@@ -762,6 +765,21 @@ impl Core {
         allow_partial: bool,
         mode: DownloadMode,
     ) -> Result<Batch> {
+        self.confirm_author_scan_output(
+            id,
+            allow_partial,
+            mode,
+            crate::download_options::OutputPreset::Original,
+        )
+    }
+
+    pub fn confirm_author_scan_output(
+        self: &Arc<Self>,
+        id: &str,
+        allow_partial: bool,
+        mode: DownloadMode,
+        output_preset: crate::download_options::OutputPreset,
+    ) -> Result<Batch> {
         let mut inner = self.inner.lock().unwrap();
         if inner.closing {
             bail!("TASK_BUSY");
@@ -875,7 +893,18 @@ impl Core {
                 reused.insert(task_id.clone());
             }
             linked.insert(task_id.clone());
+            let task_preset = if video["kind"] == "image_album" {
+                crate::download_options::OutputPreset::Original
+            } else {
+                output_preset
+            };
+            if !task_preset.is_original() {
+                video["output_preset"] = serde_json::to_value(task_preset)?;
+            }
             let task = Task {
+                output_preset: task_preset,
+                history: Vec::new(),
+                processing: false,
                 id: task_id,
                 insertion_id: previous.map_or(0, |task| task.insertion_id),
                 asset_id: original.as_ref().and_then(|task| task.asset_id.clone()),
@@ -1117,6 +1146,16 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn selected_author_page_video_is_a_work_without_starting_author_identification() {
+        let root = tempfile::tempdir().unwrap();
+        let core = open(root.path(), "tests/fixtures/desktop_engine.py");
+        let link = "https://www.douyin.com/user/fixture-author?modal_id=123456";
+        assert!(matches!(core.resolve_download_link(link.into(), "auto".into()).await.unwrap(), DownloadLink::Work(_)));
+        assert!(core.inner.lock().unwrap().author_scan.is_none());
+        core.shutdown().await;
     }
 
     #[tokio::test]
@@ -1392,6 +1431,28 @@ mod tests {
         .unwrap()
     }
 
+    #[tokio::test]
+    async fn author_batch_captures_output_for_videos_and_keeps_original_albums() {
+        use crate::download_options::OutputPreset;
+        let root = tempfile::tempdir().unwrap();
+        let app = open(root.path(), "tests/fixtures/desktop_engine.py");
+        let scan = scan_ready(&app, "full").await;
+        let batch = app
+            .confirm_author_scan_output(&scan.id, false, DownloadMode::Full, OutputPreset::Mp3)
+            .unwrap();
+        assert_eq!(batch.queued, 2);
+        for task in app.list() {
+            assert_eq!(
+                task.output_preset,
+                if task.video.as_ref().unwrap()["kind"] == "image_album" {
+                    OutputPreset::Original
+                } else {
+                    OutputPreset::Mp3
+                }
+            );
+        }
+        app.shutdown().await;
+    }
     #[tokio::test]
     async fn author_scan_queues_video_and_album_once_and_skips_valid_local_files() {
         let root = tempfile::tempdir().unwrap();

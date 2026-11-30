@@ -28,19 +28,20 @@ async page => {
     const button = name => p.getByRole('button', {name,exact:true});
     try {
       await p.goto(page.url().split('/').slice(0,3).join('/')+'/');
-      await button('系统设置').click();
+      await button('设置').click();
       await button('远端备份').click();
       await p.getByText('导航测试账号',{exact:true}).waitFor();
       await p.evaluate(()=>{
         window.navigationQA.node=document.querySelector('.backup-settings-actions');
       });
-      for (const destination of ['下载作品','下载任务','关于软件','下载设置','运行依赖']) {
+      for (const destination of ['下载','素材库','关于软件','下载设置','运行依赖']) {
+        if(['下载','素材库','关于软件'].includes(destination))await button('关闭设置').click();
         await button(destination).click();
         if(await button('重新连接').isVisible())throw Error('Hidden settings remain interactive');
         await p.waitForTimeout(300); // Let any request issued before leaving settle.
         const polls = await p.evaluate(()=>window.navigationQA.calls.filter(c=>c==='telegram_storage_status').length);
         await p.waitForTimeout(1150);
-        if(await p.evaluate(()=>window.navigationQA.calls.filter(c=>c==='telegram_storage_status').length)!==polls)throw Error('Hidden Telegram settings keep polling');
+        if(await p.evaluate(()=>window.navigationQA.calls.filter(c=>c==='telegram_storage_status').length)!==polls)throw Error('Hidden Telegram settings keep polling after '+destination+' at '+width+' '+JSON.stringify(await p.evaluate(()=>({settings:document.querySelector('.settings-dialog')?.dataset.state,heading:document.querySelector('.app-page-header h1')?.textContent,calls:window.navigationQA.calls.slice(-12)}))));
         await p.evaluate(()=>{
           const qa=window.navigationQA;
           qa.visibleFrames=0;qa.incompleteFrames=0;qa.recording=true;
@@ -54,7 +55,7 @@ async page => {
           }
           requestAnimationFrame(sample);
         });
-        const returnButton = button(['下载设置','运行依赖'].includes(destination)?'远端备份':'系统设置');
+        const returnButton = button(['下载设置','运行依赖'].includes(destination)?'远端备份':'设置');
         await returnButton.focus();await p.keyboard.press('Enter');
         await p.waitForTimeout(400);
         const sample = await p.evaluate(()=>{
@@ -64,14 +65,14 @@ async page => {
         if(!sample.same || !sample.visible || sample.incomplete)throw Error(`Page reset on return from ${destination}: ${JSON.stringify(sample)}`);
       }
       // Resume refresh updates the retained account without a placeholder page.
-      await button('下载作品').click();
+      await button('关闭设置').click();await button('下载').click();
       await p.evaluate(()=>window.navigationQA.account='刷新后的账号');
-      await button('系统设置').click();
+      await button('设置').click();
       await p.getByText('刷新后的账号',{exact:true}).waitFor();
       // New-space draft and selected tab survive navigation too.
       await p.getByRole('tab',{name:'新建空间',exact:true}).click();
       await p.getByLabel('空间名称',{exact:true}).fill('未保存草稿');
-      await button('下载作品').click();await button('系统设置').click();
+      await button('关闭设置').click();await button('下载').click();await button('设置').click();
       if(await p.getByLabel('空间名称',{exact:true}).inputValue()!=='未保存草稿')throw Error('Draft lost across page navigation');
       await button('下载设置').click();await button('远端备份').click();
       if(await p.getByLabel('空间名称',{exact:true}).inputValue()!=='未保存草稿')throw Error('Draft lost across settings navigation');

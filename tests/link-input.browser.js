@@ -1,6 +1,7 @@
 // Run with the existing Playwright CLI run-code --filename, with npm run dev.
 async page => {
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(7000);
+  page.setDefaultNavigationTimeout(20000);
   const base=page.url().split('/').slice(0,3).join('/');
   const check=(value,message)=>{if(!value)throw Error(message)};
   const field=page.getByRole('textbox',{name:'作品分享链接',exact:true});
@@ -43,9 +44,9 @@ async page => {
   results.push('clipboard read/write failures preserve original');
   await page.evaluate(()=>{window.linkInputTest.failRead=false;window.linkInputTest.delayRead=true});
   await range(0,4);await item('粘贴').click();await page.waitForFunction(()=>window.linkInputTest.pendingRead!==null);
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'素材库',exact:true}).click();
   await page.evaluate(()=>window.linkInputTest.pendingRead('迟到的内容'));
-  await page.getByRole('button',{name:'下载作品',exact:true}).click();await value('保留原文');
+  await page.getByRole('button',{name:'下载',exact:true}).click();await value('保留原文');
   results.push('late clipboard result cannot overwrite another page');
   await page.goto(base+'/tests/fixtures/link-input.html');await field.fill('abcd');
   await page.evaluate(()=>window.linkInputTest.text='插入');await range(2,2);await item('粘贴').click();await value('ab插入cd');

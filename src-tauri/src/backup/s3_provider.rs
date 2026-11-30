@@ -77,7 +77,7 @@ fn validate_object(reference: &ObjectRef, prefix: &str, asset: &str, kind: &str)
     let valid = match kind {
         "video" => matches!(
             reference.container.as_str(),
-            "mp4" | "mov" | "webm" | "mkv" | "tar"
+            "mp4" | "mov" | "webm" | "mkv" | "mp3" | "aac" | "flac" | "tar"
         ),
         "cover" => matches!(
             reference.container.as_str(),
@@ -132,6 +132,15 @@ fn validate_object(reference: &ObjectRef, prefix: &str, asset: &str, kind: &str)
     Ok(())
 }
 fn validate_source(value: &serde_json::Value) -> Result<()> {
+    if value.get("output_preset").is_some_and(|v| {
+        serde_json::from_value::<crate::download_options::OutputPreset>(v.clone()).is_err()
+    }) || value.get("output_container").is_some_and(|v| {
+        !v.as_str()
+            .is_some_and(|c| matches!(c, "mp4" | "webm" | "mkv" | "mov" | "mp3" | "aac" | "flac"))
+    }) || value.get("output_audio").is_some_and(|v| !v.is_boolean())
+    {
+        bail!("BACKUP_INVALID_SOURCE");
+    }
     if let Some(kind) = value.get("kind") {
         if kind == "image_album" {
             super::album::files(value)?;
@@ -173,7 +182,11 @@ fn validate_source(value: &serde_json::Value) -> Result<()> {
                 .query_pairs()
                 .any(|(k, v)| match source.platform.as_str() {
                     "youtube" => k != "v" || v != source.video_id,
-                    "bilibili" => k != "p" || Some(v.as_ref()) != source.video_id.rsplit_once("_p").map(|(_, page)| page),
+                    "bilibili" => {
+                        k != "p"
+                            || Some(v.as_ref())
+                                != source.video_id.rsplit_once("_p").map(|(_, page)| page)
+                    }
                     _ => true,
                 })
         {
@@ -186,6 +199,24 @@ fn validate_source(value: &serde_json::Value) -> Result<()> {
 #[cfg(test)]
 mod compatibility_tests {
     use super::*;
+
+    #[test]
+    fn audio_objects_keep_container_identity_through_backup_references() {
+        let asset = "00000000-0000-4000-8000-000000000001";
+        let hash = "a".repeat(64);
+        for container in ["mp3", "aac", "flac"] {
+            let reference = ObjectRef {
+                key: format!("p/media/{asset}/{hash}/video.{container}"),
+                bytes: 128,
+                sha256: hash.clone(),
+                container: container.into(),
+            };
+            validate_object(&reference, "p/", asset, "video").unwrap();
+            let mut wrong = reference.clone();
+            wrong.container = "exe".into();
+            assert!(validate_object(&wrong, "p/", asset, "video").is_err());
+        }
+    }
     #[test]
     fn historical_keys_are_readable_only_with_their_original_identity() {
         let asset = "00000000-0000-4000-8000-000000000001";
@@ -610,14 +641,21 @@ impl<S: ObjectStore> S3Provider<S> {
             .get(&format!("{}library.json", self.space.prefix))
             .await?;
         let Some(object) = object else {
-            if self.scope.library_id != super::library::target_id(&[
-                "s3", &self.space.endpoint, &self.space.bucket, &self.space.prefix,
-            ]) {
+            if self.scope.library_id
+                != super::library::target_id(&[
+                    "s3",
+                    &self.space.endpoint,
+                    &self.space.bucket,
+                    &self.space.prefix,
+                ])
+            {
                 bail!("BACKUP_LIBRARY_NOT_FOUND");
             }
             return Ok(LibraryMetadata {
-                deletion_indexes: false, schema_version: 2,
-                library_id: self.scope.library_id.clone(), mode: "multi_writer".into(),
+                deletion_indexes: false,
+                schema_version: 2,
+                library_id: self.scope.library_id.clone(),
+                mode: "multi_writer".into(),
                 created_at: String::new(),
             });
         };
@@ -640,7 +678,11 @@ impl<S: ObjectStore> S3Provider<S> {
         let library = self.library().await?;
         self.read_record(asset, library.deletion_indexes).await
     }
-    async fn read_record(&self, asset: &str, legacy_deletions: bool) -> Result<Option<RemoteAsset>> {
+    async fn read_record(
+        &self,
+        asset: &str,
+        legacy_deletions: bool,
+    ) -> Result<Option<RemoteAsset>> {
         let key = self.key(asset)?;
         let Some(object) = self.store.get(&key).await? else {
             return if legacy_deletions {
@@ -1228,8 +1270,10 @@ impl UploadState {
                 .context("BACKUP_INVALID_RESUME_STATE")?;
             if !matches!(
                 (kind, container),
-                ("video", "mp4" | "mov" | "mkv" | "webm" | "tar")
-                    | ("cover", "jpg" | "jpeg" | "png" | "webp")
+                (
+                    "video",
+                    "mp4" | "mov" | "mkv" | "webm" | "mp3" | "aac" | "flac" | "tar"
+                ) | ("cover", "jpg" | "jpeg" | "png" | "webp")
                     | ("transcript", "json")
             ) || self.key
                 != provider.upload_key(
@@ -1342,8 +1386,10 @@ impl<S: ObjectStore> S3Provider<S> {
         uuid::Uuid::parse_str(&source.device_id).context("BACKUP_INVALID_OPERATION")?;
         if !matches!(
             (source.kind.as_str(), source.container.as_str()),
-            ("video", "mp4" | "mov" | "mkv" | "webm" | "tar")
-                | ("cover", "jpg" | "jpeg" | "png" | "webp")
+            (
+                "video",
+                "mp4" | "mov" | "mkv" | "webm" | "mp3" | "aac" | "flac" | "tar"
+            ) | ("cover", "jpg" | "jpeg" | "png" | "webp")
                 | ("transcript", "json")
         ) || source.bytes == 0
             || source.sha256.len() != 64

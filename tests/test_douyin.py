@@ -250,3 +250,47 @@ def test_resolve_and_download_reextract_use_same_muxed_candidates(media_detail, 
     assert requests == ['123', '123']
     assert events[-1][0] == 'download_finished'
     assert events[-1][1]['format_id'] == selected
+
+
+def test_anonymous_browser_detail_resolves_and_downloads_without_api_or_cookie(media_detail, monkeypatch, tmp_path):
+    # The API mirror can be blocked while the same format's CDN mirrors work.
+    media_detail['video']['play_addr']['url_list'].append('https://www.douyin.com/aweme/v1/play/?video_id=synthetic')
+    monkeypatch.setattr(YoutubeDL, 'extract_info', lambda *a, **kw: pytest.fail('must use captured detail'))
+    monkeypatch.setattr(DouyinIE, '_download_json', lambda *a, **kw: pytest.fail('must not request signed API'))
+    monkeypatch.setattr(engine, 'download_cover', lambda *a: {})
+    def download(self, info):
+        assert info['_yingqu_media_type'] == 'muxed'
+        assert not list(self.cookiejar)
+        assert info['http_headers']['User-Agent'] == 'Anonymous browser fixture'
+        assert info['http_headers']['Referer'] == 'https://www.douyin.com/'
+        assert '/aweme/v1/' not in info['url']
+        Path(self.prepare_filename(info)).write_bytes(b'fixture media')
+    monkeypatch.setattr(YoutubeDL, 'process_info', download)
+    params = {'input': 'https://www.douyin.com/video/123', 'resolver': 'yt-dlp',
+              'douyin_web_detail': copy.deepcopy(media_detail),
+              'profiles': {'douyin': {'user_agent': 'Anonymous browser fixture', 'cookie': ''}}}
+    events = []
+    engine.operate('resolve_video', params, lambda kind, **kw: events.append((kind, kw)))
+    result = events[-1][1]['result']
+    assert result['video_id'] == '123'
+    assert len(result['formats']) == 1
+    assert 'v.fixture.douyinvod.com' not in json.dumps(events)
+    events.clear()
+    engine.operate('download_video', {**params, 'expected': result, 'format_id': result['selected_format_id'],
+                   'staging_dir': str(tmp_path)}, lambda kind, **kw: events.append((kind, kw)))
+    assert events[-1][0] == 'download_finished'
+    assert 'v.fixture.douyinvod.com' not in json.dumps(events)
+
+
+@pytest.mark.parametrize('mode', ['other_video', 'album', 'manual_cookie', 'login'])
+def test_browser_detail_rejects_wrong_identity_and_auth_mix(media_detail, mode, monkeypatch):
+    monkeypatch.setattr(YoutubeDL, 'extract_info', lambda *a, **kw: pytest.fail('must not extract'))
+    detail = copy.deepcopy(media_detail)
+    profile = {}
+    if mode == 'other_video': detail['aweme_id'] = '456'
+    if mode == 'album': detail['images'] = [{}]
+    if mode == 'manual_cookie': profile['cookie'] = 'UIFID=synthetic'
+    if mode == 'login': profile['login_session'] = True
+    with pytest.raises(engine.EngineError, match='UPSTREAM_CHANGED'):
+        engine.operate('resolve_video', {'input': 'https://www.douyin.com/video/123',
+                       'douyin_web_detail': detail, 'profiles': {'douyin': profile}}, lambda *a, **kw: None)

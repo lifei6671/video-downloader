@@ -15,11 +15,11 @@ async page => {
   };
   const saved=()=>notice('success','平台配置已保存，仅影响新任务');
   const accounts=async(loaded=true)=>{
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await page.getByRole('button',{name:'平台账号',exact:true}).click();
     await page.getByRole('tab',{name:'YouTube',exact:true}).click();
-    await page.waitForFunction(()=>!document.querySelector('#youtube-clear')?.disabled);
-    if(loaded)await page.waitForFunction(()=>!document.querySelector('#youtube-mode + [data-slot="toggle-group"] button')?.disabled);
+    await page.getByRole('textbox',{name:'网页端 Cookie',exact:true}).waitFor();
+    if(loaded)await page.waitForFunction(()=>document.querySelector('[aria-labelledby="youtube-mode"] button')?.disabled===false);
   };
   const fresh=async()=>{
     await page.goto(base+'/tests/fixtures/platform-settings.html');
@@ -48,7 +48,7 @@ async page => {
     const positions=await Promise.all([header.boundingBox(),tabs.boundingBox(),navigation.boundingBox()]);
     const panel=page.getByRole('tabpanel',{name:'YouTube',exact:true});
     await panel.hover();await page.mouse.wheel(0,1600);
-    await page.waitForFunction(()=>document.querySelector('.settings-platforms [role="tabpanel"][data-state="active"]').scrollTop>0);
+    await page.waitForFunction(()=>document.querySelector('.settings-platforms > [role="tabpanel"][data-state="active"]').scrollTop>0);
     const after=await Promise.all([header.boundingBox(),tabs.boundingBox(),navigation.boundingBox()]);
     positions.forEach((before,index)=>check(Math.abs(before.y-after[index].y)<1,'heading/tabs/navigation moved at '+width));
     check(await page.locator('[data-slot="page-content"]').evaluate(el=>el.scrollTop)===0,'outer settings page scrolls');

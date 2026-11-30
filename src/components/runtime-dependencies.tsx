@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Download, FolderOpen, RefreshCw, Square } from 'lucide-react';
 import { api, errorText, type ModelVariant, type RuntimeProgress, type RuntimeStatus, type RuntimeTool } from '@/api';
 import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardTitle, CardDescription, CardAction, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { SettingsGroup, SettingsRow } from '@/components/settings-group';
+import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
+
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Progress } from '@/components/ui/progress';
 import { Spinner } from '@/components/ui/spinner';
@@ -75,21 +76,27 @@ export function RuntimeDependencies({ runtime }: { runtime: ReturnType<typeof us
       const modelBytes = tool.variant_model_bytes?.[variant] ?? tool.download_bytes;
       const switching = tool.id === 'fun-asr-nano' && variant !== tool.provider;
       const percent = working && progress && progress.total_bytes > 0 ? Math.floor(progress.downloaded_bytes / progress.total_bytes * 100) : null;
-      return <Card key={tool.id} size="sm"><CardHeader><CardTitle>{info.title}</CardTitle><CardDescription>{info.text}{tool.id === 'fun-asr-nano' && <span className="ml-3 inline-block">模型大小：{modelBytes != null && modelBytes > 0 ? `约 ${(modelBytes / 1024 ** 3).toFixed(1)} GiB` : '未知'}</span>}</CardDescription><CardAction><Badge variant={tool.available ? 'success' : 'warning'}>{tool.available ? '可用' : '缺失或版本不满足'}</Badge></CardAction></CardHeader>
-        <CardContent className="flex min-w-0 flex-col gap-3">{tool.available ? <><p className="text-sm">{tool.provider === 'node' ? 'Node.js' : tool.provider === 'deno' ? 'Deno' : tool.id === 'fun-asr-nano' ? 'Fun-ASR-Nano' : 'FFmpeg'} {tool.version}<span className="ml-3 text-xs text-muted-foreground">{tool.source === 'managed' ? '应用专属目录' : '系统已安装'}</span></p><p className="break-all text-xs text-muted-foreground">{tool.path}</p></> : <p className="text-xs text-muted-foreground">{tool.can_install ? `可下载 ${info.download}，不会修改系统环境变量。` : '当前架构暂无自动下载包；自行安装后可重新检测。'}</p>}
-          {tool.id === 'fun-asr-nano' && tool.available && <p className="text-xs text-muted-foreground">{tool.provider === 'cuda' ? 'CUDA 加速识别' : 'CPU 本地识别'}</p>}
-          {working && <div className="flex flex-col gap-2" role="status"><Progress aria-label={`${info.title} 下载进度`} value={percent} /><p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><Spinner aria-hidden="true" /><span>{progress ? phases[progress.phase] : '正在检测本机环境…'}</span>{progress && progress.total_bytes > 0 && <span>{megabytes(progress.downloaded_bytes)} / {megabytes(progress.total_bytes)}</span>}</p></div>}
-        {(!tool.available || working || tool.id === 'fun-asr-nano') && <div className="flex flex-wrap items-center justify-end gap-2">{tool.id === 'fun-asr-nano' && <ModelVersionSelect runtime={runtime} />}{working ? <Button variant="outline" disabled={canceling} onClick={() => void cancel()}><Square aria-hidden="true" />{canceling ? '正在取消…' : '取消下载'}</Button> : <Button disabled={busy || !tool.can_install} onClick={() => void install(tool.id)}><Download aria-hidden="true" />{tool.id === 'fun-asr-nano' && tool.available ? switching ? '安装并切换版本' : '重新下载模型' : info.action}</Button>}</div>}
-        </CardContent>
-      </Card>;
+      return <SettingsRow key={tool.id} wide={tool.id==='fun-asr-nano'} label={info.title} description={<>
+        <span>{info.text}{tool.id==='fun-asr-nano'&&<> 模型约 {modelBytes!=null&&modelBytes>0?`${(modelBytes/1024**3).toFixed(1)} GiB`:'大小未知'}。</>}</span>
+        <span role="status" className="settings-tool-state" data-available={tool.available||undefined}>{tool.available?`${tool.provider==='node'?'Node.js':tool.provider==='deno'?'Deno':tool.id==='fun-asr-nano'?'Fun-ASR-Nano':'FFmpeg'} ${tool.version}，${tool.source==='managed'?'应用专属目录':'系统已安装'}`:tool.can_install?`可下载 ${info.download}`:'当前架构需自行安装'}</span>
+        {tool.path&&<Tooltip><TooltipTrigger asChild><span tabIndex={0} className="settings-tool-path">{tool.path}</span></TooltipTrigger><TooltipContent collisionPadding={12}>{tool.path}</TooltipContent></Tooltip>}
+      </>}>
+        <div className="settings-editor"><div className="settings-inline-actions">{tool.id==='fun-asr-nano'&&<ModelVersionSelect runtime={runtime}/>}
+          {(!tool.available||working||tool.id==='fun-asr-nano')&&(working?<Button variant="outline" disabled={canceling} onClick={()=>void cancel()}><Square aria-hidden="true"/>{canceling?'正在取消…':'取消下载'}</Button>:<Button variant="outline" disabled={busy||!tool.can_install} onClick={()=>void install(tool.id)}><Download aria-hidden="true"/>{tool.id==='fun-asr-nano'&&tool.available?switching?'安装并切换版本':'重新下载模型':info.action}</Button>)}
+        </div>
+        {working&&<div className="settings-dependency-progress" role="status"><Progress aria-label={`${info.title} 下载进度`} value={percent}/><p><Spinner aria-hidden="true"/>{progress?phases[progress.phase]:'正在检测本机环境…'}{progress&&progress.total_bytes>0&&<span>{megabytes(progress.downloaded_bytes)} / {megabytes(progress.total_bytes)}</span>}</p></div>}
+        {tool.id==='fun-asr-nano'&&tool.available&&<span className="settings-control-hint">{tool.provider==='cuda'?'CUDA 加速识别':'CPU 本地识别'}</span>}
+        </div>
+      </SettingsRow>;
+
   };
   return <div className="flex min-w-0 flex-col gap-4" aria-busy={busy}>
     {error && <Alert variant={error === 'CANCELED' ? 'default' : 'destructive'} role="alert"><AlertCircle aria-hidden="true" /><AlertDescription>{error === 'CANCELED' ? '依赖操作已取消' : errorText(error)}</AlertDescription></Alert>}
     {notice && <Alert role="status"><Check aria-hidden="true" /><AlertDescription>{notice}</AlertDescription></Alert>}
     {error === 'DEPENDENCY_BUSY' && <Button variant="outline" disabled={canceling} onClick={() => void cancel()}><Square aria-hidden="true" />取消正在进行的依赖操作</Button>}
-    {status?.tools.filter(tool => tool.id !== 'fun-asr-nano').map(renderTool)}
+    {status&&<SettingsGroup title="下载与媒体">{status.tools.filter(tool=>tool.id!=='fun-asr-nano').map(renderTool)}</SettingsGroup>}
 
-    {status?.tools.filter(tool => tool.id === 'fun-asr-nano').map(renderTool)}
+    {status?.tools.some(tool=>tool.id==='fun-asr-nano')&&<SettingsGroup title="语音转录">{status.tools.filter(tool=>tool.id==='fun-asr-nano').map(renderTool)}</SettingsGroup>}
     {!status && !checking && !error && <p className="text-xs text-muted-foreground">检测后显示依赖版本与实际可执行路径。</p>}
     {status && <p className="flex items-start gap-2 break-all text-xs text-muted-foreground"><FolderOpen className="size-4 shrink-0" aria-hidden="true" />下载位置：{status.directory}<span className="shrink-0">{status.platform}</span></p>}
     <Alert role="note"><AlertCircle aria-hidden="true" /><AlertDescription>Python、yt-dlp、DTK 已随软件分发，通过软件更新升级。运行依赖下载使用系统网络及系统代理，不使用平台 Cookie 或平台代理配置。</AlertDescription></Alert>

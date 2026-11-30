@@ -53,14 +53,17 @@ export interface AuthorProfile {
   ip_location?: string | null;
   profile_updated_at?: number;
 }
-export interface Video { author_scan_id?: string; author_profile?: AuthorProfile; cookie_warning?: string; formats?: VideoFormat[]; selected_format_id?: string | null; platform: string; video_id: string; canonical_url: string; title?: string; author?: string; published_at?: number | null; published_date?: string; cover_url?: string; duration_ms?: number; width?: number | null; height?: number | null; filesize?: number | null; filesize_approx?: number | null; kind?: 'video' | 'image_album'; resolver?: Resolver; images?: ImageMeta[]; music?: { title?: string | null; author?: string | null } }
+export interface Video { output_preset?:OutputPreset; output_container?:string; output_audio?:boolean; author_scan_id?: string; author_profile?: AuthorProfile; cookie_warning?: string; formats?: VideoFormat[]; selected_format_id?: string | null; platform: string; video_id: string; canonical_url: string; title?: string; author?: string; published_at?: number | null; published_date?: string; cover_url?: string; duration_ms?: number; width?: number | null; height?: number | null; filesize?: number | null; filesize_approx?: number | null; kind?: 'video' | 'image_album'; resolver?: Resolver; images?: ImageMeta[]; music?: { title?: string | null; author?: string | null } }
 export type ResolvePhase = 'checking_link' | 'checking_cache' | 'starting_engine' | 'loading_configuration' | 'resolving_link' | 'connecting_account' | 'fetching_metadata' | 'selecting_formats' | 'loading_preview' | 'loading_author' | 'finalizing' | 'cache_hit' | 'completed';
 export interface ResolveProgress { phase: ResolvePhase; steps: ResolvePhase[] }
-export interface Task { resolve_progress?: ResolveProgress | null; insertion_id?: number; asset_id?: string | null; total_bytes_estimate?: number | null; telegram_link?: string | null; eta_seconds?: number | null; merging?: boolean; id: string; revision: number; status: Status; video: Video | null; bytes: number; total_bytes: number | null; speed_bps: number | null; error: string | null; path: string | null; created_at: number; download_requested_at?: number | null; completed_at: number | null; canceling: boolean; file_missing: boolean; queue_order: number | null; download_requested: boolean; duplicate_confirmed?: boolean; cover_path: string | null; cover_error: string | null; files: ImageMeta[]; completed_items: number | null; total_items: number | null; cache_hit: boolean; cached_at: number | null; cover_cached: boolean }
+export type OutputPreset = 'mp4_best'|'mp4_1080'|'mp4_720'|'webm_best'|'mkv_best'|'original'|'mp3'|'aac'|'flac';
+export interface DownloadLog { at:number; kind:string; detail?:string }
+export interface ClipboardLink { url:string; platform:string }
+export interface Task { output_preset?:OutputPreset; history?:DownloadLog[]; processing?:boolean; resolve_progress?: ResolveProgress | null; insertion_id?: number; asset_id?: string | null; total_bytes_estimate?: number | null; telegram_link?: string | null; eta_seconds?: number | null; merging?: boolean; id: string; revision: number; status: Status; video: Video | null; bytes: number; total_bytes: number | null; speed_bps: number | null; error: string | null; path: string | null; created_at: number; download_requested_at?: number | null; completed_at: number | null; canceling: boolean; file_missing: boolean; queue_order: number | null; download_requested: boolean; duplicate_confirmed?: boolean; cover_path: string | null; cover_error: string | null; files: ImageMeta[]; completed_items: number | null; total_items: number | null; cache_hit: boolean; cached_at: number | null; cover_cached: boolean }
 export type AccountAuth = 'login' | 'manual';
 export interface BrowserIdentity { user_agent: string; client_hints: Record<string, string>; environment?: { platform: string; language: string; timezone: string; screen_width: number; screen_height: number; hardware_concurrency: number | null; device_memory: number | null } }
 export interface Profile { http_chunk_size?: number | null; bypass_proxy?: boolean; platform: string; user_agent: string; proxy: string | null; cookie_configured: boolean; login_configured?: boolean; account_auth?: AccountAuth | null; login_device?: BrowserIdentity }
-export interface Settings { download_directory: string; filename_template: string; max_downloads: number; profiles: Profile[] }
+export interface Settings { output_preset?:OutputPreset; clipboard_monitor?:boolean; download_directory: string; filename_template: string; max_downloads: number; profiles: Profile[] }
 export interface FilenamePreview { path: string; segments: { text: string; variable: string | null }[] }
 export type TelegramPurpose = 'download' | 'backup';
 export interface BackupUpdate { telegram?: { account_id: string; channel_id: string } | null; create_library: boolean; cleanup_deleted_records: boolean; deleted_record_retention_days: number; display_name?: string; provider_type: 's3' | 'telegram'; profile: 'r2' | 's3' | 'telegram'; endpoint: string; bucket: string; prefix: string; region: string; path_style: boolean; enabled: boolean; credentials?: { access_key_id: string; secret_access_key: string } }
@@ -91,7 +94,7 @@ export interface DatabaseBackupSnapshot {
 export interface BackupConflict { image: number[] | null; id: string; field: string; value: string; device_id: string; can_adopt: boolean }
 export interface BackupLocalData { title: string; transcript: string | null; pending: boolean; remote_deleted: boolean; conflicts: BackupConflict[] }
 export interface DeleteActivity { operation_id: string; companion: string | null; step: string }
-export interface BackupOperation { operation_id: string; space_id: string; asset_id: string | null; kind: string; state: string; phase: string; payload: { completed_bytes?: number; transfer_started?: boolean; local_cleanup_done?: boolean; archive_next?: string; cleanup_dependency?: string; cleanup_error?: string; cleanup_blocked?: boolean }; attempt: number; last_error: string | null; next_retry_at?: number | null }
+export interface BackupOperation { operation_id: string; space_id: string; asset_id: string | null; kind: string; state: string; phase: string; payload: { completed_bytes?: number; transfer_started?: boolean; local_cleanup_done?: boolean; archive_next?: string; cleanup_dependency?: string; cleanup_error?: string; cleanup_blocked?: boolean }; attempt: number; last_error: string | null; next_retry_at?: number | null; created_at?: number | null }
 export interface BackupLocation { space_id: string; profile: 'r2' | 's3' | 'telegram'; display_name: string; channel_title: string | null }
 export interface BackupAsset { in_current_space?: boolean; backup_locations?: BackupLocation[]; asset_id: string; task_id: string | null; metadata: Partial<Video> & { album_files?: ImageMeta[] }; original_filename: string; content_sha256: string | null; content_bytes: number; asset_state: 'active' | 'deleted'; path: string | null; local_state: string; space_id: string; remote_state: string; has_cover: boolean; has_transcript: boolean; remote_revision: number; remote_deleted: boolean; has_pending_local_changes: boolean; conflict_count: number }
 export interface AssetTranscript { asset_id: string; content_sha256: string | null; text: string; model_revision: string; model_name: string | null; pipeline_revision: string; completed_at: number }
@@ -161,9 +164,12 @@ export const api = {
   exportTranscript: (taskId: string) => invoke<string | null>('export_video_transcript', {taskId}),
   subscribeTranscripts: (callback: (snapshot: VideoTranscript) => void) => listen<VideoTranscript>('transcription_updated', event => callback(event.payload)),
   proxy: (platform: string) => invoke<string | null>('get_profile_proxy', { platform }),
+  clipboardLink: () => invoke<{available:boolean;candidate?:ClipboardLink|null}>('read_clipboard_link'),
+  downloadPreferences: (preset?:OutputPreset,clipboard?:boolean) => invoke<Settings>('set_download_preferences',{preset,clipboard}),
   readClipboardText: () => invoke<string>('read_clipboard_text'),
   openProjectPage: (page: ProjectPage, releaseTag?: string) => invoke<void>('open_project_page', { page, releaseTag }),
   openReleaseNoteLink: (url: string) => invoke<void>('plugin:opener|open_url', { url }),
+  openSourceLink: (url: string) => invoke<void>('plugin:opener|open_url', { url }),
   loginPlatform: (platform: string) => invoke<Settings | null>('login_platform', { platform }),
   setPlatformAuth: (platform: string, mode: AccountAuth, cookie?: string) => invoke<Settings>('set_platform_auth', { platform, mode, cookie }),
   openYoutubeLogin: () => invoke<void>('plugin:opener|open_url', { url: 'https://www.youtube.com/signin' }),
@@ -188,14 +194,14 @@ export const api = {
   copyCover: (image: ImageData) => invoke<void>('copy_cover_image', { rgba: Array.from(image.data), width: image.width, height: image.height }),
   tasks: () => invoke<Task[]>('list_tasks'),
   settings: () => invoke<Settings>('get_settings'),
-  resolve: (input: string, resolver: Resolver = 'auto') => invoke<Task | AuthorLink>('resolve_download_link', { input, resolver }),
+  resolve: (input: string, resolver: Resolver = 'auto', outputPreset?:OutputPreset, startDownload = false) => invoke<Task | AuthorLink>('resolve_download_link', { input, resolver, outputPreset, startDownload }),
   recoverAuthorScan: (scanId: string, reset: boolean) =>
     invoke<AuthorScan>('recover_author_scan', { scanId, reset }),
   authorScan: (scanId?: string) => invoke<AuthorScan | null>('get_author_scan', { scanId }),
   cancelAuthorScan: (scanId: string) => invoke<AuthorScan>('cancel_author_scan', { scanId }),
   discardAuthorScan: (scanId: string) => invoke<void>('discard_author_scan', { scanId }),
-  confirmAuthorScan: (scanId: string, allowPartial: boolean, mode: AuthorDownloadMode) =>
-    invoke<AuthorBatch>('confirm_author_scan', { scanId, allowPartial, mode }),
+  confirmAuthorScan: (scanId: string, allowPartial: boolean, mode: AuthorDownloadMode, outputPreset?:OutputPreset) =>
+    invoke<AuthorBatch>('confirm_author_scan', { scanId, allowPartial, mode, outputPreset }),
   resumeAuthorBatch: (scanId: string) => invoke<AuthorScan>('resume_author_batch', { scanId }),
   chooseFormat: (taskId: string, formatId: string) => invoke<Task>('choose_video_format', { taskId, formatId }),
   download: (taskId: string, confirmDuplicate = false, replaceTaskId?: string) => invoke<string>('start_download', { taskId, confirmDuplicate, replaceTaskId }),
@@ -209,6 +215,7 @@ export const api = {
   previewFilename: (template: string) => invoke<FilenamePreview>('preview_filename', { template }),
   directory: () => invoke<Settings>('select_download_directory'),
   reveal: (taskId: string) => invoke<void>('reveal_download', { taskId }),
+  revealAsset: (assetId: string) => invoke<void>('reveal_asset', { assetId }),
   play: (taskId: string) => invoke<void>('play_download', { taskId }),
   playbackSource: async (taskId: string) => convertFileSrc(await invoke<string>('prepare_video_playback', { taskId })),
   albumVideoSource: async (taskId: string, imageIndex: number) => convertFileSrc(await invoke<string>('prepare_video_playback', { taskId, imageIndex })),
@@ -425,6 +432,8 @@ const errors: Record<string, string> = {
   UNSUPPORTED_PLATFORM: '请粘贴支持平台的作品分享链接',
   FFPROBE_UNAVAILABLE: '读取视频属性需要 FFprobe，请在系统设置的运行依赖中安装 FFmpeg。',
   VIDEO_METADATA_UNAVAILABLE: '无法读取视频时长和尺寸，请检查本地视频是否完整。',
+  AUDIO_UNAVAILABLE: '该作品没有可用的声音轨道',
+  MEDIA_CONVERSION_FAILED: '媒体格式处理失败，请检查 FFmpeg 是否支持所选格式',
   FFMPEG_UNAVAILABLE: '处理或校验视频需要 FFmpeg，请在系统设置的运行依赖中安装。',
   JS_RUNTIME_UNAVAILABLE: 'YouTube 解析需要 Node.js 22+ 或 Deno 2.3+，请在系统设置的运行依赖中检测并下载。',
   BROWSER_COOKIES_UNAVAILABLE: '请在平台账号设置中重新配置认证',
@@ -444,6 +453,8 @@ const errors: Record<string, string> = {
   RISK_CONTROL: '平台要求验证或暂时限制当前网络出口；请在浏览器打开链接完成验证，或切换 TUN/代理出口后重试。',
   NOT_FOUND: '当前视频无法访问',
   TIMEOUT: '请求超时，请检查网络后重新解析',
+  BROWSER_UNAVAILABLE: '无法创建公开视频解析窗口，请重新启动应用后重试',
+  BROWSER_PROXY_UNSUPPORTED: '公开视频解析需要无认证的 HTTP 或 SOCKS5 代理；也可登录抖音后使用现有代理下载',
   ENGINE_UNAVAILABLE: '下载引擎不可用，请检查引擎是否已打包',
   ENGINE_PROTOCOL_ERROR: '下载引擎返回异常，请重新启动应用',
   UPSTREAM_CHANGED: '平台响应已变化，暂时无法解析此作品',

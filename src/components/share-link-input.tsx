@@ -4,11 +4,12 @@ import { toast } from 'sonner';
 import { InputGroupTextarea } from '@/components/ui/input-group';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 
-export function ShareLinkInput({ value, onChange, inputRef, disabled = false, placeholder = '粘贴作品分享链接或分享口令…' }: {
+export function ShareLinkInput({ value, onChange, inputRef, describedBy, disabled = false, placeholder = '粘贴作品分享链接或分享口令…' }: {
   value: string;
   onChange: (value: string) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   disabled?: boolean;
+  describedBy?:string;
   placeholder?: string;
 }) {
   const [hasSelection, setHasSelection] = useState(false);
@@ -34,7 +35,7 @@ export function ShareLinkInput({ value, onChange, inputRef, disabled = false, pl
         if (!replacement) { toast.info('剪贴板中没有文本内容'); return; }
       }
       // A pending clipboard operation must not overwrite newer input or another page.
-      if (inputRef.current !== field || field.disabled || field.value !== original) return;
+      if (inputRef.current !== field || field.disabled || field.closest('[hidden], [inert]') || field.value !== original) return;
       const next = action === 'clear' ? '' : original.slice(0, start) + replacement + original.slice(end);
       const caret = action === 'clear' ? 0 : start + replacement.length;
       onChange(next);
@@ -48,7 +49,7 @@ export function ShareLinkInput({ value, onChange, inputRef, disabled = false, pl
 
   return <ContextMenu onOpenChange={open => {
     if (open) { const field = inputRef.current; setHasSelection(!!field && field.selectionStart !== field.selectionEnd); }
-  }}><ContextMenuTrigger asChild><InputGroupTextarea id="video-input" ref={inputRef} rows={3}
+  }}><ContextMenuTrigger asChild><InputGroupTextarea id="video-input" aria-describedby={describedBy} ref={inputRef} rows={3}
     className="field-sizing-fixed min-h-0 select-text overflow-y-auto" value={value} disabled={disabled} readOnly={clipboardBusy}
     onChange={event => onChange(event.target.value)} onKeyDown={event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {

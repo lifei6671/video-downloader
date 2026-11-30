@@ -88,8 +88,8 @@ fn key(video: &Value) -> Result<String> {
     ))
 }
 
-// Only extract/normalize a URL for looking up previously validated aliases.
-// Platform recognition and short-link expansion remain in the Python engine.
+// Normalize known URL identities for looking up previously validated aliases.
+// Authoritative input validation and short-link expansion remain in Python.
 pub fn share_url(input: &str) -> Option<String> {
     let start = input
         .match_indices("http://")
@@ -109,6 +109,11 @@ pub fn share_url(input: &str) -> Option<String> {
     let mut url = url::Url::parse(text).ok()?;
     if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
         return None;
+    }
+    // modal_id is the selected work, not disposable tracking. Canonicalize it
+    // before stripping query parameters so different videos never share an alias.
+    if let Some(id) = crate::douyin_browser::video_id(&url) {
+        return Some(format!("https://www.douyin.com/video/{id}"));
     }
     if url.host_str() == Some("weixin.qq.com") {
         let raw = text.split(['?', '#']).next()?;
@@ -870,6 +875,40 @@ mod tests {
             .unwrap();
         assert!(find(&db, first, "auto").unwrap().is_none());
     }
+    #[test]
+    fn douyin_modal_aliases_keep_selected_videos_distinct_from_the_author() {
+        let source = "https://www.douyin.com/user/fixture?modal_id=123456";
+        let canonical = "https://www.douyin.com/video/123456";
+        assert_eq!(share_url(source).as_deref(), Some(canonical));
+        assert_eq!(
+            share_url("https://www.iesdouyin.com/share/video/123456/").as_deref(),
+            Some(canonical)
+        );
+        assert_ne!(
+            share_url(source),
+            share_url("https://www.douyin.com/user/fixture?modal_id=654321")
+        );
+        let mut db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        let video = serde_json::json!({"platform":"douyin","video_id":"123456","canonical_url":canonical,"kind":"video","resolver":"yt-dlp"});
+        save(&mut db, &video, vec![], None, 1).unwrap();
+        remember(&db, source, &video).unwrap();
+        assert_eq!(
+            find(&db, source, "auto").unwrap().unwrap().video["video_id"],
+            "123456"
+        );
+        assert!(find(
+            &db,
+            "https://www.douyin.com/user/fixture?modal_id=654321",
+            "auto"
+        )
+        .unwrap()
+        .is_none());
+        assert!(find(&db, "https://www.douyin.com/user/fixture", "auto")
+            .unwrap()
+            .is_none());
+    }
+
     #[test]
     fn youtube_watch_aliases_keep_distinct_video_ids() {
         let first = share_url("https://www.youtube.com/watch?v=BaW_jenozKc&list=ignored").unwrap();

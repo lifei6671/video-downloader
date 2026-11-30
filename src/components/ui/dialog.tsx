@@ -59,6 +59,7 @@ function DialogContent({
   onClickCapture,
   onKeyDownCapture,
   onKeyUpCapture,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -73,6 +74,11 @@ function DialogContent({
           className
         )}
         {...props}
+        onInteractOutside={event => {
+          const target=event.detail.originalEvent.target;
+          if(target instanceof Element&&target.closest('.windows-titlebar'))event.preventDefault();
+          else onInteractOutside?.(event);
+        }}
         onClickCapture={event => { if (!blockClosedDialogEvent(event)) onClickCapture?.(event) }}
         onKeyDownCapture={event => { if (!blockClosedDialogEvent(event)) onKeyDownCapture?.(event) }}
         onKeyUpCapture={event => { if (!blockClosedDialogEvent(event)) onKeyUpCapture?.(event) }}

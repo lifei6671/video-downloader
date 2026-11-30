@@ -75,3 +75,22 @@ def test_dtk_uses_observed_browser_environment_without_altering_signed_request(m
     dtk_adapter.request_json(Client(), Adapter(), 'fixture', 'Native UA', {}, None)
     assert observed == dict(user_agent='Native UA', platform='Linux x86_64', language='en-US',
         timezone='Europe/London', screen='2560x1440', hardware_concurrency=24, device_memory=4)
+
+
+@pytest.mark.parametrize('marker', ['SAPISID', '__Secure-3PAPISID'])
+def test_youtube_builtin_session_is_recognized_by_ytdlp_without_google_or_cdn_cookie_leaks(marker):
+    from cookie_scope import scoped_jar
+    from yt_dlp import YoutubeDL
+    from yt_dlp.extractor.youtube import YoutubeIE
+
+    with YoutubeDL({'quiet': True}) as ydl:
+        ydl.cookiejar = scoped_jar()
+        engine.add_cookies(ydl.cookiejar, {marker: 'synthetic-session', 'PREF': 'fixture'},
+                           'youtube', login_session=True)
+        extractor = YoutubeIE(ydl)
+        # Exercise the pinned extractor's actual cookie lookup and authorization.
+        assert extractor._get_cookies('https://www.youtube.com')[marker].value == 'synthetic-session'
+        assert extractor._get_sid_authorization_header() is not None
+        for host in ['accounts.google.com', 'consent.google.com', 'v.googlevideo.com',
+                     'www.youtube.com.evil.test', 'sub.www.youtube.com']:
+            assert not ydl.cookiejar.get_cookie_header('https://' + host + '/')

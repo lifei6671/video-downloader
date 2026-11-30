@@ -22,6 +22,8 @@ def test_identify_direct_profile_without_expanding(monkeypatch):
     (f'https://www.iesdouyin.com/share/user/{AUTHOR}', {'kind': 'author', 'author_id': AUTHOR}),
     ('https://www.douyin.com/video/123', {'kind': 'work', 'canonical_url': 'https://www.douyin.com/video/123'}),
     ('https://www.douyin.com/note/456', {'kind': 'work', 'canonical_url': 'https://www.douyin.com/note/456'}),
+    (URL + '?modal_id=123456', {'kind': 'work', 'canonical_url': 'https://www.douyin.com/video/123456'}),
+    ('https://www.iesdouyin.com/share/video/123456/', {'kind': 'work', 'canonical_url': 'https://www.douyin.com/video/123456'}),
 ])
 def test_identify_short_link_dispatches_after_one_expansion(monkeypatch, target, result):
     short = 'https://v.douyin.com/fixture/'
@@ -125,3 +127,5 @@ def test_share_query_does_not_override_author_and_posts_are_not_profiles():
     assert douyin_author.profile_link(URL + '?sec_uid=another-author')[1] == AUTHOR
     with pytest.raises(engine.EngineError, match='INVALID_AUTHOR_LINK'):
         douyin_author.profile_link('https://www.douyin.com/video/123')
+    with pytest.raises(engine.EngineError, match='INVALID_AUTHOR_LINK'):
+        douyin_author.profile_link(URL + '?modal_id=123456')

@@ -1,0 +1,91 @@
+// Production library/clipboard flow, local WebM and synthetic IPC only.
+async page=>{
+  page.setDefaultTimeout(12000);
+  const base=page.url().split('/').slice(0,3).join('/'),results=[],errors=[];
+  const check=(value,message)=>{if(!value)throw Error(message);};
+  page.on('pageerror',error=>errors.push(error.message));
+  const nav=name=>page.locator('.workspace-sidebar').getByRole('button',{name,exact:true});
+  const pane=()=>page.locator('.workspace-detail-docked:visible');
+  const load=async scenario=>{await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);await page.waitForFunction(()=>window.backgroundTest.loaded);};
+  const selected=()=>page.locator('.library-workspace:visible [data-selected=true]');
+  for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){
+    await page.setViewportSize({width,height});await load('visual-list-completed');
+    await page.evaluate(()=>{
+      const q=window.backgroundTest,all=q.snapshot();
+      all.forEach((task,index)=>{task.revision+=10;task.completed_at=100+index;});
+      Object.assign(all.find(t=>t.id==='visual-9'),{completed_at:1000});
+      const album=all.find(t=>t.video?.kind==='image_album');album.completed_at=2000;
+      const audio=all.find(t=>t.id==='visual-10');audio.completed_at=3000;audio.video.output_audio=true;
+      q.setSnapshot(all);all.forEach(task=>q.emit(task));
+    });
+    await nav('素材库').click();await pane().locator('.inspector-heading h2').waitFor();
+    await page.waitForFunction(()=>document.querySelector('.library-workspace [data-selected=true]')?.getAttribute('data-task-id')==='visual-9');
+    const geometry=async()=>{
+      const p=await pane().boundingBox(),list=await page.locator('.library-workspace:visible .workspace-list-column').boundingBox();
+      check(list.x+list.width<=p.x+1&&p.x+p.width<=width&&p.y+p.height<=height,'fixed right pane overlaps content or window');
+      check(await pane().evaluate(n=>getComputedStyle(n).position==='relative'&&getComputedStyle(n).boxShadow==='none'),'library retained floating surface');
+      check(await pane().getByRole('button',{name:'关闭详情',exact:true}).count()===0,'fixed pane can still be dismissed');
+      return p;
+    };
+    const initial=await geometry();
+    const target=page.locator('.library-workspace:visible [data-task-id="visual-3"]');
+    await target.locator('.task-row-title').click({button:'right'});await page.getByRole('menu').waitFor();
+    check(await selected().getAttribute('data-task-id')==='visual-9','right click selected a material');await page.keyboard.press('Escape');
+    await target.locator('.task-row-title').click();
+    check(await selected().getAttribute('data-task-id')==='visual-3','left click did not update fixed pane');
+    const title=await pane().locator('.inspector-heading h2').textContent();
+    await page.keyboard.press('Escape');check(await pane().isVisible(),'Escape hid the fixed pane');
+    const search=page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true});
+    await search.fill('nothing-matches-this-material');await page.getByText('没有匹配的素材',{exact:true}).waitFor();
+    check(await pane().locator('.inspector-heading h2').textContent()===title,'filtering dismissed selected material');await search.fill('');
+    const cards=page.getByRole('button',{name:'切换为卡片',exact:true});if(await cards.isVisible())await cards.click();
+    const card=await target.boundingBox(),cover=await target.locator('.task-row-cover').boundingBox();
+    check(cover.width>=260&&Math.abs(cover.width/cover.height-.75)<.01,'card geometry changed');
+    const after=await geometry();check(after.x===initial.x&&card.x+card.width<=after.x,'cards changed pane side or were covered');
+    await page.screenshot({path:`.local/library-pane/library-${width}.png`});
+    await pane().getByRole('button',{name:'在这里播放',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.workspace-detail-docked video')?.readyState>=2);
+    await page.evaluate(()=>{window.libraryOldVideo=document.querySelector('.workspace-detail-docked video');});
+    await nav('下载').click();await page.waitForFunction(()=>window.libraryOldVideo.paused&&!window.libraryOldVideo.hasAttribute('src'));
+    await nav('素材库').click();check(await selected().getAttribute('data-task-id')==='visual-3','returning lost manual selection');
+    await page.evaluate(()=>window.backgroundTest.api.remove('visual-3'));
+    await page.waitForFunction(()=>document.querySelector('.library-workspace [data-selected=true]')?.getAttribute('data-task-id')==='visual-9');
+    results.push(width+': latest video, docked geometry, selection/filter/menu, original cards, playback cleanup and deletion fallback');
+  }
+  await load('visual-media-wheel');await nav('素材库').click();
+  await page.locator('[data-asset-id="wheel-cloud"]').waitFor();
+  await page.evaluate(async()=>{const q=window.backgroundTest;for(const task of q.snapshot())await q.api.remove(task.id);});
+  await page.waitForFunction(()=>document.querySelector('.library-workspace [data-selected=true]')?.getAttribute('data-asset-id')==='wheel-cloud');
+  check(!await page.evaluate(()=>window.backgroundTest.calls.some(c=>c.type==='prepare-playback'&&c.id==='wheel-cloud')),'default remote selection restored media without a play request');
+  results.push('remote-only library defaults without restoring media');
+
+  await load('download-preferences');await page.bringToFront();
+  const input=page.getByRole('textbox',{name:'作品分享链接',exact:true});await input.fill('保留我的输入草稿');
+  await nav('素材库').click();await pane().getByText('暂无素材详情',{exact:true}).waitFor();
+  await nav('关于软件').click();
+  const url='https://www.youtube.com/watch?v=ABCDEFGHIJK&list='+ 'LongPlaylist'.repeat(45);
+  await page.evaluate(url=>window.backgroundTest.clipboard={url,platform:'youtube'},url);
+  const notice=page.locator('[data-sonner-toast]').filter({hasText:'你刚复制了一个视频链接'});await notice.waitFor();
+  check(await page.evaluate(()=>window.backgroundTest.calls.filter(c=>c.type==='resolve').length)===0,'clipboard automatically started a task');
+  check(await notice.locator('[data-description]').evaluate(n=>n.scrollWidth>n.clientWidth&&getComputedStyle(n).textOverflow==='ellipsis'&&n.clientHeight<=18),'long clipboard toast was not truncated');
+  await page.waitForTimeout(1700);check(await notice.count()===1,'same clipboard link produced duplicate toasts');
+  await nav('素材库').click();await notice.getByRole('button',{name:'下载',exact:true}).click();
+  await page.waitForFunction(()=>window.backgroundTest.calls.some(c=>c.type==='resolve'));
+  const call=await page.evaluate(()=>window.backgroundTest.calls.filter(c=>c.type==='resolve'));
+  check(call.length===1&&call[0].input===url,'toast download lost full URL or submitted twice');
+  check(await input.inputValue()==='保留我的输入草稿','toast action overwrote the draft');
+  check(await page.getByRole('heading',{name:'下载',exact:true}).isVisible(),'toast download did not navigate to downloads');
+  await notice.waitFor({state:'detached'});
+  await page.evaluate(()=>window.backgroundTest.clipboard={url:'https://youtu.be/ZYXWVUTSRQP',platform:'youtube'});
+  const suggestion=page.locator('.clipboard-suggestion');await suggestion.waitFor();
+  check(await notice.count()===0,'download page duplicated inline suggestion as toast');
+  const banner=await suggestion.boundingBox(),composer=await page.locator('.download-composer').boundingBox();
+  check(banner.y+banner.height<=composer.y-9,'clipboard suggestion moved inside the input');
+  await nav('设置').click();await notice.waitFor();
+  await page.getByRole('switch',{name:'复制链接时询问下载',exact:true}).click();await notice.waitFor({state:'detached'});
+  await page.waitForTimeout(100);const reads=await page.evaluate(()=>window.backgroundTest.clipboardReads);await page.waitForTimeout(1000);
+  check(await page.evaluate(()=>window.backgroundTest.clipboardReads)===reads,'disabled monitor kept polling');
+  results.push('global clipboard toast: dedup, truncation, full URL action/draft, inline handoff, settings disable and empty pane');
+  check(errors.length===0,errors.join('\n'));
+  return {passed:results.length,results,errors};
+}

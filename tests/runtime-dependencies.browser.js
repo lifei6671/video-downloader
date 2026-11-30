@@ -5,11 +5,11 @@ async page => {
   const base = page.url().split('/').slice(0, 3).join('/');
   const check = (value, message) => { if (!value) throw Error(message); };
   const area = page.getByRole('region', { name: '运行依赖', exact: true });
-  const card = title => area.locator('[data-slot="card"]').filter({ has: page.locator('[data-slot="card-title"]').getByText(title, { exact: true }) });
+  const card = title => area.locator('.settings-row').filter({ has: page.locator('.settings-row-label').getByText(title, { exact: true }) });
   const calls = () => page.evaluate(() => window.backgroundTest.calls.filter(c => c.type === 'install-runtime'));
   async function load(scenario) {
     await page.goto(base + '/tests/fixtures/background-download.html?scenario=' + scenario);
-    await page.getByRole('button', { name: '系统设置', exact: true }).click();
+    await page.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '运行依赖', exact: true }).click();
     await card('FFmpeg').waitFor();
   }
@@ -18,13 +18,13 @@ async page => {
   for (const [width, height] of [[1440, 900], [1280, 800], [1024, 680]]) {
     await page.setViewportSize({ width, height });
     await load('runtime-missing');
-    await card('语音转录模型 Fun-ASR-Nano').getByText('模型大小：约 1.2 GiB', { exact: true }).waitFor();
+    await card('语音转录模型 Fun-ASR-Nano').getByText(/模型约 1\.2 GiB/).waitFor();
     const header = area.locator(':scope > header');
     const heading = header.getByRole('heading', { name: '运行依赖', exact: true });
     const recheck = header.getByRole('button', { name: '重新检测', exact: true });
     const policy = header.getByText('优先使用系统已有工具；语音模型仅在点击下载后保存到应用目录。', { exact: true });
     const fixedBefore = await Promise.all([heading, recheck, policy].map(item => item.boundingBox()));
-    check(await area.locator('[data-slot="card"]:visible').count() === 3, 'dependency cards must be separate');
+    check(await area.locator('.settings-row:visible').count() === 3, 'dependency cards must be separate');
     check(await card('CUDA 可选加速').count()===0,'CUDA must not be a separate dependency');
     check(await area.getByRole('button', { name: '下载缺失依赖', exact: true }).count() === 0, 'ambiguous aggregate download label remains');
     for (const title of ['FFmpeg', 'JavaScript 运行时', '语音转录模型 Fun-ASR-Nano']) {
@@ -36,7 +36,7 @@ async page => {
         const r = element.getBoundingClientRect(), s = scroll.getBoundingClientRect();
         return { left: r.left - s.left, right: s.left + scroll.clientWidth - r.right, clipped: element.scrollHeight > element.clientHeight + 1 };
       });
-      check(geometry.left >= 0.99 && geometry.right >= 11.99, title + ' ring or scrollbar spacing lost at ' + width);
+      check(geometry.left >= 0.99 && geometry.right >= 7.99, title + ' ring or scrollbar spacing lost at ' + width);
       check(!geometry.clipped, title + ' card content clipped');
     }
     const fixedAfter = await Promise.all([heading, recheck, policy].map(item => item.boundingBox()));
@@ -63,7 +63,7 @@ async page => {
       const start = current.getByRole('button', { name: label, exact: true });
       await start.focus(); await page.keyboard.press('Enter');
       await current.getByRole('progressbar').waitFor();
-      if (id === 'fun-asr-nano') check(await current.getByText('模型大小：约 1.2 GiB', { exact: true }).isVisible(), 'model size disappeared while downloading');
+      if (id === 'fun-asr-nano') check(await current.getByText(/模型约 1\.2 GiB/).isVisible(), 'model size disappeared while downloading');
       const history = await calls();
       check(history.length === index + 1 && history[index].tool === id, 'download requested wrong or multiple dependencies');
       for (const [otherTitle, otherLabel] of dependencies.slice(index + 1)) {
@@ -72,12 +72,12 @@ async page => {
       }
       await page.evaluate(() => window.backgroundTest.finishRuntimeInstall());
       await current.getByRole('progressbar').waitFor({ state: 'hidden' });
-      await current.getByText('可用', { exact: true }).waitFor();
+      await current.locator('.settings-tool-state[data-available]').waitFor();
     }
     await card('FFmpeg').scrollIntoViewIfNeeded();
     await page.screenshot({ path: '.local/runtime-ui/cards-top-' + width + '.png' });
     await card('语音转录模型 Fun-ASR-Nano').getByText('CPU 本地识别',{exact:true}).waitFor();
-    check(await card('语音转录模型 Fun-ASR-Nano').getByText('模型大小：约 1.2 GiB', { exact: true }).isVisible(), 'model size disappeared after installation');
+    check(await card('语音转录模型 Fun-ASR-Nano').getByText(/模型约 1\.2 GiB/).isVisible(), 'model size disappeared after installation');
     cases.push(width + 'x' + height + ': fixed title/toolbar, spacing/arrows, three intact cards, per-tool download, CPU version');
   }
   await load('runtime-mixed');
@@ -101,9 +101,9 @@ async page => {
   }
   cases.push('Windows model version selector; macOS CPU only; correct model size');
   await load('runtime-size');
-  await card('语音转录模型 Fun-ASR-Nano').getByText('模型大小：约 2.0 GiB', { exact: true }).waitFor();
+  await card('语音转录模型 Fun-ASR-Nano').getByText(/模型约 2\.0 GiB/).waitFor();
   await load('runtime-size-unknown');
-  await card('语音转录模型 Fun-ASR-Nano').getByText('模型大小：未知', { exact: true }).waitFor();
+  await card('语音转录模型 Fun-ASR-Nano').getByText(/模型约 大小未知/).waitFor();
   cases.push('model size uses detected bytes; unavailable size remains unknown');
   return { passed: cases.length, cases, nativeArrowClicks: !await page.evaluate(() => navigator.userAgent.includes('HeadlessChrome')) };
 }

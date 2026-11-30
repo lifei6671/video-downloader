@@ -1,9 +1,10 @@
+import { SettingsGroup, SettingsRow, SettingsSwitch } from '@/components/settings-group';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Check } from 'lucide-react';
 import { api, errorText, type BackupSettings, type DatabaseBackupSnapshot, type DatabaseBackupStatus } from '@/api';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
+
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -69,10 +70,9 @@ export function DatabaseBackupSettings({ spaceId, remoteEnabled, disabled, teleg
   }
 
   const error = actionError || statusError || (status?.last_error && errorText(status.last_error));
-  return <section className="backup-settings-actions mt-6 max-w-xl space-y-4" aria-label="数据库备份">
-    <h3 className="text-sm font-medium">数据库备份</h3>
-    <Field orientation="horizontal" className="max-w-fit gap-3">
-      <Checkbox id="backup-database-enabled" className="size-5 border-[0.5px] border-ring" checked={enabled ?? false} disabled={disabled || !!busy || !status || working} aria-busy={busy === 'disable'}
+  return <section className="backup-settings-actions database-backup-settings" aria-label="数据库备份">
+    <SettingsGroup title="数据库备份"><SettingsRow label="自动备份数据库" htmlFor="backup-database-enabled" description="加密保存任务记录与设置。">
+      <SettingsSwitch id="backup-database-enabled" checked={enabled ?? false} disabled={disabled || !!busy || !status || working} aria-busy={busy === 'disable'}
         onCheckedChange={value => {
           if (value === true) {
             passwordTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -81,10 +81,8 @@ export function DatabaseBackupSettings({ spaceId, remoteEnabled, disabled, teleg
             void action('disable', async () => setStatus(await api.setDatabaseBackupEnabled(spaceId, false)));
           }
         }} />
-      <FieldLabel htmlFor="backup-database-enabled">自动备份数据库</FieldLabel>
-    </Field>
-    {status && <Field orientation="horizontal" className="max-w-fit gap-3">
-      <FieldLabel htmlFor="backup-database-frequency">备份频率</FieldLabel>
+    </SettingsRow>
+    {status && <SettingsRow label="备份频率" htmlFor="backup-database-frequency">
       <Select value={String(status.interval_hours)} disabled={!enabled || disabled || !!busy || working}
         onValueChange={value => void action('frequency', async () => setStatus(await api.setDatabaseBackupInterval(spaceId, Number(value))))}>
         <SelectTrigger id="backup-database-frequency" className="w-36" aria-busy={busy === 'frequency'}><SelectValue /></SelectTrigger>
@@ -95,8 +93,8 @@ export function DatabaseBackupSettings({ spaceId, remoteEnabled, disabled, teleg
           <SelectItem value="24">每 24 小时</SelectItem>
         </SelectContent>
       </Select>
-    </Field>}
-    {status && <div role="status" className="space-y-1 text-xs text-muted-foreground">
+    </SettingsRow>}
+    {status && <div role="status" className="settings-group-status space-y-1 text-xs text-muted-foreground">
       <p>{status.last_success_at ? `上次成功备份 ${formatTime(status.last_success_at)}` : '本机暂无成功备份记录'}</p>
       {(working || status.last_speed_bps != null) && <p>上次平均上传速度 {status.last_speed_bps == null ? '暂无记录' : `${bytes(status.last_speed_bps)}/s`}</p>}
       {!working && enabled && <p>{!remoteEnabled ? '远端备份已暂停' : status.next_attempt_at ? `下次自动备份 ${formatTime(status.next_attempt_at)}` : '等待首次备份'}</p>}
@@ -112,7 +110,7 @@ export function DatabaseBackupSettings({ spaceId, remoteEnabled, disabled, teleg
       {percent != null && <Progress value={progress?.phase === 'finishing' ? 100 : percent} aria-label="快照上传进度" updateIntervalMs={250} />}
     </div>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    <div className="flex flex-wrap gap-2">
+    <div className="settings-group-actions">
       <Button type="button" variant="outline" disabled={!enabled || disabled || !!busy || working || !remoteEnabled} aria-busy={busy === 'start'} onClick={() => void action('start', async () => {
         setStatus(await api.startDatabaseBackup(spaceId));
       })}>{busy === 'start' && <Spinner aria-hidden="true" />}立即备份</Button>
@@ -130,6 +128,7 @@ export function DatabaseBackupSettings({ spaceId, remoteEnabled, disabled, teleg
       <BackupCopyButton label="复制 Telegram 数据库备份链接" confirmation="Telegram 数据库备份链接已复制"
         disabled={disabled || !!busy} describedBy="telegram-backup-link-purpose" copy={() => api.copyDatabaseBackupLink(spaceId)} />
     </div>}
+    </SettingsGroup>
     {passwordOpen && <SetRecoveryPasswordDialog hasBackup={status?.last_success_at != null} close={() => setPasswordOpen(false)}
       restoreFocus={() => (passwordTrigger.current?.isConnected ? passwordTrigger.current : restoreButton.current)?.focus()}
       save={async (password, generated) => {
