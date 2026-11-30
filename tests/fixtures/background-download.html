@@ -487,5 +487,21 @@ if(scenario==='inspector-history') {
   api.backupSyncEnabled=async()=>qa.enabled;api.backupAssets=async()=>structuredClone(qa.assets);api.backupOperations=async()=>structuredClone(qa.operations);
   window.inspectorHistory=qa;
 }
+if(['task-problems','account-retry'].includes(scenario)) {
+  const source=(id,error,url)=>({...structuredClone(original),id,status:'failed',download_requested:true,error,video:null,source_url:url});
+  tasks=[source('problem-album','DOUYIN_ALBUM_AUTH_REQUIRED','https://v.douyin.com/album-test/'),
+    source('problem-unsupported','UNSUPPORTED_CONTENT','https://youtu.be/abcdefghijk'),
+    source('problem-protected','WEIXIN_MEDIA_PROTECTED','https://weixin.qq.com/s/fixture'),
+    source('problem-network','NETWORK_ERROR','https://www.tiktok.com/@test/video/123')];
+  const settings=api.settings;
+  const profiles=['douyin','youtube','weixin','tiktok','bilibili','xiaohongshu'].map(platform=>({platform,user_agent:'fixture',proxy:null,cookie_configured:false,login_configured:false,account_auth:null}));
+  let manualCookie='';
+  api.settings=async()=>({...await settings(),profiles:structuredClone(profiles)});
+  api.cookie=async platform=>{control.calls.push({type:'read-cookie',platform});return manualCookie;};
+  api.loginPlatform=async platform=>{control.calls.push({type:'login',platform});if(control.authFailure)throw 'NETWORK_ERROR';Object.assign(profiles.find(p=>p.platform===platform),{account_auth:'login',login_configured:true});return api.settings();};
+  api.setPlatformAuth=async(platform,mode,cookie)=>{control.calls.push({type:'save-auth',platform,mode});if(control.authFailure)throw 'NETWORK_ERROR';if(cookie!==undefined)manualCookie=cookie;Object.assign(profiles.find(p=>p.platform===platform),{account_auth:mode,cookie_configured:!!manualCookie});return api.settings();};
+  api.retry=async id=>{control.calls.push({type:'retry',id,accountAuth:profiles[0].account_auth});if(control.retryFailure)throw 'NETWORK_ERROR';const task=tasks.find(t=>t.id===id);Object.assign(task,{status:control.retryReturnedFailure?'failed':'parsing',error:control.retryReturnedFailure?'NETWORK_ERROR':null,revision:task.revision+1});listener(structuredClone(task));return structuredClone(task);};
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{control.calls.push({type:'copy-error',text});}}});
+}
 await import('/src/main');
 </script></body></html>

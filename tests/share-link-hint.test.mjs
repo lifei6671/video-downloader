@@ -21,6 +21,8 @@ test('uses content-specific copy and the selected output instead of promising un
   assert.equal(shareLinkHint('https://www.douyin.com/note/123','mp3').note,'会保留图集原始文件');
   assert.equal(shareLinkHint('https://www.douyin.com/user/fixture','mp3').note,'可扫描作品后批量下载');
   assert.equal(shareLinkHint('https://v.douyin.com/fixture/','mp4_best').label,'抖音 作品');
+  assert.equal(shareLinkHint('https://www.tiktok.com/@fixture/photo/123','mp3').label,'TikTok 图集');
+  assert.equal(shareLinkHint('https://m.bilibili.com/video/av123','mp4_best').platform,'bilibili');
 });
 test('hides hints for empty, incomplete, ambiguous, unsupported and misleading URLs',()=>{
   for(const input of ['', '不是链接','https://www.douyin.com/video/','https://example.com/video/123','https://v.douyin.com.evil.test/a/',

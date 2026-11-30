@@ -31,6 +31,12 @@ def codec_name(value):
     return value
 
 
+def audio_codec_name(value):
+    if not isinstance(value, str) or not value or value == 'none':
+        return None
+    return 'aac' if value.lower().startswith(('mp4a', 'aac')) else value.lower()
+
+
 def format_key(fmt):
     # CDN mirrors get numeric suffixes. Signing tokens/URLs and sizes are not identities.
     name = re.sub(r'-\d+$', '', str(fmt.get('format_id') or ''))
@@ -135,7 +141,8 @@ def select_format(context, selected=None, merge=False):
 def public_formats(info, merge=False):
     result = []
     for key, fmt in candidates(info, merge):
-        item = dict(format_id=key, container=fmt['ext'], codec=codec_name(fmt.get('vcodec')))
+        item = dict(format_id=key, container=fmt['ext'], codec=codec_name(fmt.get('vcodec')),
+                    audio_codec=audio_codec_name(fmt.get('acodec')))
         if merge:
             item['requires_merge'] = bool(fmt.get('requires_merge'))
         for field in ('width', 'height', 'filesize', 'filesize_approx', 'fps', 'tbr'):

@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Minus, Square, Copy, X, PanelLeft } from 'lucide-react';
 import { toast } from 'sonner';
@@ -9,7 +10,7 @@ declare global {
   interface Window { __YINGQU_CUSTOM_TITLEBAR__?: boolean }
 }
 
-const DesktopLayout = createContext({sidebarCollapsed:false,toggleSidebar:()=>{}});
+const DesktopLayout = createContext({sidebarCollapsed:false,toggleSidebar:()=>{},setToastHost:(_host:HTMLElement|null)=>{}});
 export const useDesktopLayout = () => useContext(DesktopLayout);
 
 function WindowTitlebar({collapsed,toggleSidebar}:{collapsed:boolean;toggleSidebar:()=>void}) {
@@ -58,9 +59,16 @@ function WindowTitlebar({collapsed,toggleSidebar}:{collapsed:boolean;toggleSideb
 export function DesktopFrame({children}:{children:ReactNode}) {
   const custom = window.__YINGQU_CUSTOM_TITLEBAR__ === true;
   const [sidebarCollapsed,setSidebarCollapsed] = useState(false);
-  const layout = useMemo(()=>({sidebarCollapsed,toggleSidebar:()=>setSidebarCollapsed(value=>!value)}),[sidebarCollapsed]);
-  return <DesktopLayout.Provider value={layout}><div className="desktop-frame" data-custom-titlebar={custom||undefined}>
-    <Toaster/>
+  const [toastHost,setToastHost] = useState<HTMLElement|null>(null);
+  const [toastContainer] = useState(()=>document.createElement('div'));
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    (toastHost??frame.current)?.appendChild(toastContainer);
+    return ()=>toastContainer.remove();
+  },[toastHost,toastContainer]);
+  const layout = useMemo(()=>({sidebarCollapsed,toggleSidebar:()=>setSidebarCollapsed(value=>!value),setToastHost}),[sidebarCollapsed]);
+  return <DesktopLayout.Provider value={layout}><div ref={frame} className="desktop-frame" data-custom-titlebar={custom||undefined}>
+    {createPortal(<Toaster/>,toastContainer)}
     {custom&&<TooltipProvider><WindowTitlebar collapsed={sidebarCollapsed} toggleSidebar={layout.toggleSidebar}/></TooltipProvider>}{children}
   </div></DesktopLayout.Provider>;
 }

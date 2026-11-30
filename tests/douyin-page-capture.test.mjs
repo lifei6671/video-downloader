@@ -64,7 +64,7 @@ test('repeated explicit signature rejections stop the page without reporting raw
 test('unavailable works and image posts stop immediately with no raw server reason',async()=>{
   for(const [body,path] of [
     [{status_code:0,aweme_detail:null,filter_detail:{detail_msg:'private reason fixture'}},'unavailable'],
-    [{aweme_detail:{aweme_id:'123',video:{},images:[{}]}},'unsupported'],
+    [{aweme_detail:{aweme_id:'123',video:{},images:[{}]}},'album'],
   ]){
     const p=page(null,JSON.stringify(body));await p.window.fetch(endpoint);
     await new Promise(resolve=>setImmediate(resolve));

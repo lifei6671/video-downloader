@@ -1,5 +1,15 @@
 import type { Task, Video } from '@/api';
 
+export function taskSourceUrl(task: Task) {
+  return task.source_url || task.telegram_link || task.video?.canonical_url
+    || [...(task.history ?? [])].reverse().find(entry => entry.kind === 'link_added')?.detail || '';
+}
+
+export function isPreparingDownload(task: Task) {
+  return !task.canceling && (task.status === 'parsing' || task.status === 'queued' || task.status === 'ready' && task.download_requested
+    || task.status === 'downloading' && task.bytes === 0 && !task.merging && !task.processing);
+}
+
 export function sameDownloadVariant(old: Video, video: Video) {
   return old.platform === video.platform && old.video_id === video.video_id
     && (old.kind ?? 'video') === (video.kind ?? 'video')

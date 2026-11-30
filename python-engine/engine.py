@@ -37,7 +37,7 @@ import dtk_adapter
 from video_formats import select_format, public_formats
 from dtk.core.errors import DtkError
 
-ENGINE_VERSION = '0.18.1'
+ENGINE_VERSION = '0.18.3'
 PROTOCOL_VERSION = 3
 YTDLP_VERSION = '2026.11.23'
 DEFAULT_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -375,7 +375,7 @@ def metadata(info, platform):
                  and (field == 'filesize_approx' or value == int(value)))
         selected[field] = max(1, round(value)) if valid else None
     return dict(platform=platform, video_id=video_id, canonical_url=canonical,
-                title=info.get('title'), author=info.get('uploader'), cover_url=cover,
+                title=info.get('title'), description=info.get('description'), author=info.get('uploader'), cover_url=cover,
                 author_profile=author_profile.metadata(info, platform),
                 duration_ms=duration_ms, resolver='yt-dlp', kind='video',
                 formats=public_formats(info, platform in ('youtube', 'bilibili')), selected_format_id=info.get('_yingqu_format_id'),

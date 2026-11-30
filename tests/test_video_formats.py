@@ -76,6 +76,26 @@ def test_real_codec_bitrate_and_resolution_variants_are_retained():
     assert {f['codec'] for f in public} == {'h264', 'h265', 'av1'}
 
 
+@pytest.mark.parametrize('audio,expected', [('mp4a.40.2', 'aac'), ('AAC', 'aac'),
+    ('opus', 'opus'), ('vorbis', 'vorbis'), ('mp3', 'mp3'), ('flac', 'flac'), (None, None)])
+def test_public_audio_codec_is_safe_optional_and_does_not_change_source_identity(audio, expected):
+    source = {**fmt('codec', 1920, 1080, 1000), 'acodec': audio}
+    public = public_formats({'formats': [source]})[0]
+    assert public['audio_codec'] == expected
+    assert public['format_id'] == format_key(source)
+    assert 'private' not in json.dumps(public)
+
+
+def test_merged_formats_report_the_audio_track_actually_selected():
+    video = {**fmt('video', 1920, 1080, 1000), 'acodec': 'none'}
+    audio = dict(format_id='audio', protocol='https', ext='m4a', vcodec='none',
+                 acodec='mp4a.40.2', url='https://cdn.invalid/?token=private', filesize=100)
+    public = public_formats({'formats': [video, audio]}, merge=True)
+    assert len(public) == 1 and public[0]['requires_merge']
+    assert public[0]['audio_codec'] == 'aac'
+    assert 'private' not in json.dumps(public)
+
+
 @pytest.mark.parametrize('size,estimate,expected', [(100, 110, (100, None)), (None, 110, (None, 110)),
     (None, None, (None, None)), (float('inf'), -1, (None, None)), (100.5, 120, (None, 120))])
 def test_sizes_remain_exact_estimated_or_unknown(size, estimate, expected):

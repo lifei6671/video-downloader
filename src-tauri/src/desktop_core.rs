@@ -46,6 +46,11 @@ pub enum Status {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Task {
+    // Validated public share URL for display and unresolved-task recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_resolver: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "crate::download_options::OutputPreset::is_original"
@@ -1973,7 +1978,7 @@ impl Core {
                 .find(|task| task.id == id)
                 .context("TASK_NOT_FOUND");
         }
-        let (input, resolver, format_id) = {
+        let (input, resolver, format_id, start_download) = {
             let inner = self.inner.lock().unwrap();
             let task = inner
                 .tasks
@@ -1989,32 +1994,61 @@ impl Core {
             if !matches!(task.status, Status::Failed | Status::Canceled) {
                 bail!("INVALID_STATE");
             }
-            let video: Video =
-                serde_json::from_value(task.video.clone().context("REPARSE_REQUIRED")?)
-                    .context("INVALID_ENGINE_RESULT")?;
-            video.validate()?;
-            (
-                if video.platform == "telegram" {
-                    task.telegram_link
+            if let Some(value) = &task.video {
+                let video: Video =
+                    serde_json::from_value(value.clone()).context("INVALID_ENGINE_RESULT")?;
+                video.validate()?;
+                (
+                    if video.platform == "telegram" {
+                        task.telegram_link
+                            .clone()
+                            .unwrap_or(parse_cache::telegram_source(
+                                &inner.db,
+                                task.video.as_ref().unwrap(),
+                            )?)
+                    } else {
+                        video.canonical_url
+                    },
+                    if video.platform == "telegram" {
+                        "grammers".into()
+                    } else {
+                        video.resolver
+                    },
+                    task.video.as_ref().unwrap()["selected_format_id"]
+                        .as_str()
+                        .map(str::to_owned),
+                    true,
+                )
+            } else {
+                (
+                    task.source_url
                         .clone()
-                        .unwrap_or(parse_cache::telegram_source(
-                            &inner.db,
-                            task.video.as_ref().unwrap(),
-                        )?)
-                } else {
-                    video.canonical_url
-                },
-                if video.platform == "telegram" {
-                    "grammers".into()
-                } else {
-                    video.resolver
-                },
-                task.video.as_ref().unwrap()["selected_format_id"]
-                    .as_str()
-                    .map(str::to_owned),
-            )
+                        .or_else(|| {
+                            task.history
+                                .iter()
+                                .rev()
+                                .find(|entry| entry.kind == "link_added")
+                                .and_then(|entry| entry.detail.as_deref())
+                                .and_then(crate::clipboard_links::candidate)
+                                .map(|link| link.url)
+                        })
+                        .context("REPARSE_REQUIRED")?,
+                    task.source_resolver
+                        .clone()
+                        .unwrap_or_else(|| "auto".into()),
+                    None,
+                    task.download_requested,
+                )
+            }
         };
-        self.resolve_task(input.into(), Some(id), resolver, format_id, true, None)
+        self.resolve_task(
+            input.into(),
+            Some(id),
+            resolver,
+            format_id,
+            start_download,
+            None,
+        )
     }
 
     pub fn remove_history(&self, id: &str) -> Result<()> {
@@ -2426,7 +2460,10 @@ impl Core {
         } else {
             None
         };
-        let mut cached = if telegram {
+        // A retry must re-read metadata with the latest account configuration.
+        // Keep cache acceleration for new previews, including shared-link aliases.
+        let use_cache = !telegram && previous.is_none();
+        let mut cached = if !use_cache {
             None
         } else {
             parse_cache::find(
@@ -2458,6 +2495,8 @@ impl Core {
             settings::snapshot(&inner.settings)?
         };
         let mut task = Task {
+            source_url: crate::clipboard_links::candidate(&input).map(|link| link.url),
+            source_resolver: Some(resolver.clone()),
             output_preset: crate::download_options::OutputPreset::Original,
             history: Vec::new(),
             processing: false,
@@ -2574,7 +2613,7 @@ impl Core {
                 }
                 let engine_input = verified_url.as_deref().unwrap_or(&input);
                 let verified_identity = verified_url.as_deref().map(|url| url.trim_end_matches('/'));
-                if parse_cache::share_url(engine_input).is_some() {
+                if use_cache && parse_cache::share_url(engine_input).is_some() {
                     let has_cache: bool = core.inner.lock().unwrap().db.query_row(
                         "SELECT EXISTS(SELECT 1 FROM parse_cache)", [], |r| r.get(0),
                     ).context("DATABASE_ERROR")?;
@@ -5283,6 +5322,309 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn target_format_selection_keeps_manual_source_and_survives_restart() {
+        use crate::download_options::OutputPreset;
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve("valid".into()).unwrap();
+        wait(&app, &task.id, Status::Ready).await;
+        let h265 = "a".repeat(24);
+        let h264 = "b".repeat(24);
+        {
+            let mut inner = app.inner.lock().unwrap();
+            let mut task = inner
+                .tasks
+                .iter()
+                .find(|t| t.id == task.id)
+                .unwrap()
+                .clone();
+            let video = task.video.as_mut().unwrap();
+            video["formats"] = json!([
+                {"format_id":h265,"container":"mp4","codec":"h265","audio_codec":"aac","width":2160,"height":3840,"filesize":6000},
+                {"format_id":h264,"container":"mp4","codec":"h264","audio_codec":"aac","width":1080,"height":1920,"filesize":8000}
+            ]);
+            apply_video_format(video, &h265).unwrap();
+            parse_cache::save(&mut inner.db, video, Vec::new(), None, now()).unwrap();
+            task.revision += 1;
+            publish(&mut inner, task, &*app.emit).unwrap();
+        }
+        let automatic = app
+            .configure_download(&task.id, OutputPreset::Mp4Best, false)
+            .unwrap();
+        assert_eq!(
+            automatic.video.as_ref().unwrap()["selected_format_id"],
+            h264
+        );
+        assert_eq!(automatic.video.as_ref().unwrap()["width"], 1080);
+        let manual = app.choose_format(&task.id, &h265).unwrap();
+        assert_eq!(manual.video.as_ref().unwrap()["selected_format_id"], h265);
+        assert_eq!(manual.output_preset, OutputPreset::Mp4Best);
+        app.set_download_preferences(Some(OutputPreset::WebmBest), None)
+            .unwrap();
+        app.shutdown().await;
+        drop(app);
+        let reopened = core(root.path());
+        let restored = reopened
+            .list()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .unwrap();
+        assert_eq!(restored.status, Status::Ready);
+        assert_eq!(restored.output_preset, OutputPreset::Mp4Best);
+        assert_eq!(restored.video.as_ref().unwrap()["selected_format_id"], h265);
+        reopened.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unresolved_retry_keeps_intent_history_and_uses_latest_profile_after_restart() {
+        use crate::download_options::OutputPreset;
+        for (start, legacy) in [(false, false), (true, false), (false, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let app = core(root.path());
+            let task = app
+                .resolve_with_resolver(
+                    "https://v.douyin.com/fixture-retry-permission/".into(),
+                    "dtk".into(),
+                )
+                .unwrap();
+            let failed = wait(&app, &task.id, Status::Failed).await;
+            assert!(failed.video.is_none());
+            assert_eq!(failed.error.as_deref(), Some("ACCESS_DENIED"));
+            assert_eq!(failed.source_resolver.as_deref(), Some("dtk"));
+            {
+                let mut inner = app.inner.lock().unwrap();
+                let mut task = failed.clone();
+                // Arrange both persisted submission intents; retry must keep them.
+                task.output_preset = OutputPreset::Mp4_720;
+                task.download_requested = start;
+                if legacy {
+                    task.source_url = None;
+                    task.source_resolver = None;
+                    let mut value = serde_json::to_value(&task).unwrap();
+                    value.as_object_mut().unwrap().remove("source_resolver");
+                    assert!(serde_json::from_value::<Task>(value)
+                        .unwrap()
+                        .source_resolver
+                        .is_none());
+                }
+                task.revision += 1;
+                publish(&mut inner, task, &*app.emit).unwrap();
+                if legacy {
+                    // Simulate a persisted old snapshot with a source log, not a new event.
+                    let mut stored = inner.tasks.iter().find(|t| t.id == failed.id).unwrap().clone();
+                    stored.history.push(crate::task_history::Entry {
+                        at: 1, kind: "link_added".into(),
+                        detail: Some("https://v.douyin.com/fixture-retry-permission/".into()),
+                    });
+                    persist(&inner.db, &stored).unwrap();
+                    *inner.tasks.iter_mut().find(|t| t.id == failed.id).unwrap() = stored;
+                }
+            }
+            let history = app
+                .list()
+                .into_iter()
+                .find(|t| t.id == task.id)
+                .unwrap()
+                .history;
+            app.shutdown().await;
+            drop(app);
+            let app = core(root.path());
+            app.save_profile(settings::ProfileUpdate {
+                platform: "douyin".into(),
+                user_agent: "retry-permission-granted".into(),
+                cookie: None,
+                proxy: None,
+                bypass_proxy: None,
+                http_chunk_size: None,
+            })
+            .unwrap();
+            if start {
+                app.set_max_downloads(1).unwrap();
+                enqueue(&app, "8080").await;
+                started(root.path(), "8080").await;
+            }
+            let retry = app.retry(&task.id).unwrap();
+            assert_eq!(retry.id, task.id);
+            assert_eq!(retry.created_at, task.created_at);
+            assert_eq!(retry.download_requested, start);
+            assert_eq!(retry.output_preset, OutputPreset::Mp4_720);
+            let result = wait(
+                &app,
+                &task.id,
+                if start { Status::Queued } else { Status::Ready },
+            )
+            .await;
+            assert_eq!(
+                result.video.as_ref().unwrap()["fixture_user_agent"],
+                "retry-permission-granted"
+            );
+            assert_eq!(
+                result.video.as_ref().unwrap()["fixture_resolver"],
+                if legacy { "auto" } else { "dtk" }
+            );
+            assert!(result.history.iter().any(|entry| entry.kind == "failed"));
+            assert!(history
+                .iter()
+                .all(|old| result.history.iter().any(|entry| entry.at == old.at
+                    && entry.kind == old.kind
+                    && entry.detail == old.detail)));
+            app.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn account_retry_reparses_cached_metadata_and_downloads_with_current_auth() {
+        use crate::{
+            browser_identity::BrowserIdentity, download_options::OutputPreset,
+            settings::AccountAuth,
+        };
+        for mode in [AccountAuth::Manual, AccountAuth::Login] {
+            for parsed in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let app = core(root.path());
+                app.set_download_preferences(Some(OutputPreset::Original), None)
+                    .unwrap();
+                let canonical = "https://www.douyin.com/video/8091";
+                let input = if parsed {
+                    canonical
+                } else {
+                    "https://v.douyin.com/fixture-account-retry/"
+                };
+                let initial = app
+                    .resolve_with_resolver(input.into(), "dtk".into())
+                    .unwrap();
+                let failed = if parsed {
+                    wait(&app, &initial.id, Status::Ready).await;
+                    app.choose_format(&initial.id, &"2".repeat(24)).unwrap();
+                    app.download(&initial.id, false).unwrap();
+                    wait(&app, &initial.id, Status::Failed).await
+                } else {
+                    let failed = wait(&app, &initial.id, Status::Failed).await;
+                    // Another preview cached the same work, without an alias for the failed short URL.
+                    let seed = app
+                        .resolve_with_resolver(canonical.into(), "dtk".into())
+                        .unwrap();
+                    wait(&app, &seed.id, Status::Ready).await;
+                    app.cancel(&seed.id).await.unwrap();
+                    app.remove_history(&seed.id).unwrap();
+                    let mut inner = app.inner.lock().unwrap();
+                    let mut requested = failed.clone();
+                    requested.download_requested = true;
+                    requested.revision += 1;
+                    publish(&mut inner, requested, &*app.emit).unwrap();
+                    failed
+                };
+                assert_eq!(failed.error.as_deref(), Some("ACCESS_DENIED"));
+                match mode {
+                    AccountAuth::Manual => {
+                        app.save_profile(settings::ProfileUpdate {
+                            platform: "douyin".into(),
+                            user_agent: "fixture-manual-current".into(),
+                            cookie: None,
+                            proxy: Some("http://127.0.0.1:18091".into()),
+                            bypass_proxy: Some(true),
+                            http_chunk_size: None,
+                        })
+                        .unwrap();
+                        app.update_account_auth(
+                            "douyin",
+                            mode,
+                            Some("sessionid=fixture-retry-current".into()),
+                        )
+                        .unwrap();
+                    }
+                    AccountAuth::Login => {
+                        app.save_login_session(
+                            "douyin",
+                            "sessionid=fixture-retry-current".into(),
+                            BrowserIdentity {
+                                user_agent: "fixture-login-current".into(),
+                                client_hints: std::collections::BTreeMap::from([(
+                                    "sec-ch-ua-platform".into(),
+                                    "\"Windows\"".into(),
+                                )]),
+                                environment: None,
+                            },
+                        )
+                        .unwrap();
+                    }
+                }
+                // Persisted account updates must work after restarting as well.
+                app.shutdown().await;
+                drop(app);
+                let app = core(root.path());
+                app.set_max_downloads(1).unwrap();
+                let blocker = enqueue(&app, "8080").await;
+                started(root.path(), "8080").await;
+                let retry = app.retry(&initial.id).unwrap();
+                assert_eq!(retry.id, initial.id);
+                assert_eq!(retry.created_at, initial.created_at);
+                let queued = wait(&app, &initial.id, Status::Queued).await;
+                assert!(!queued.cache_hit);
+                assert_eq!(queued.output_preset, OutputPreset::Original);
+                assert_eq!(
+                    queued.video.as_ref().unwrap()["title"],
+                    "Authenticated fixture"
+                );
+                assert_eq!(
+                    queued.video.as_ref().unwrap()["selected_format_id"],
+                    if parsed {
+                        "2".repeat(24)
+                    } else {
+                        "1".repeat(24)
+                    }
+                );
+                assert!(failed
+                    .history
+                    .iter()
+                    .all(|old| queued.history.iter().any(|entry| entry.at == old.at
+                        && entry.kind == old.kind
+                        && entry.detail == old.detail)));
+                app.cancel(&blocker.id).await.unwrap();
+                started(root.path(), "8091").await;
+                let profile: Value = serde_json::from_slice(
+                    &std::fs::read(root.path().join("started-8091")).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    profile["douyin"]["cookie"],
+                    "sessionid=fixture-retry-current"
+                );
+                assert_eq!(
+                    profile["douyin"]["login_session"],
+                    mode == AccountAuth::Login
+                );
+                assert_eq!(
+                    profile["douyin"]["user_agent"],
+                    if mode == AccountAuth::Login {
+                        "fixture-login-current"
+                    } else {
+                        "fixture-manual-current"
+                    }
+                );
+                if mode == AccountAuth::Login {
+                    assert_eq!(
+                        profile["douyin"]["client_hints"]["sec-ch-ua-platform"],
+                        "\"Windows\""
+                    );
+                } else {
+                    assert!(profile["douyin"]["proxy"].is_null());
+                }
+                release(root.path(), "8091");
+                let completed = wait(&app, &initial.id, Status::Completed).await;
+                assert!(completed
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| Path::new(path).is_file()));
+                assert_eq!(app.list().len(), 2); // The canceled capacity holder and the original task.
+                let display = serde_json::to_string(&completed).unwrap();
+                assert!(!display.contains("sessionid=fixture-retry-current"));
+                app.shutdown().await;
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn output_preferences_keep_partial_updates_and_automatic_download_history() {
         use crate::download_options::OutputPreset;
         let root = tempfile::tempdir().unwrap();
@@ -6325,6 +6667,8 @@ mod tests {
         let target = root.path().join("finished.mp4");
         std::fs::write(&target, b"complete").unwrap();
         let mut task = Task {
+            source_url: None,
+            source_resolver: None,
             output_preset: crate::download_options::OutputPreset::Original,
             history: Vec::new(),
             processing: false,
@@ -7266,7 +7610,8 @@ mod tests {
         let retry = app.retry(&task.id).unwrap();
         assert_eq!(retry.id, task.id);
         assert_eq!(app.list().len(), 3);
-        let retried = app.list().into_iter().find(|t| t.id == task.id).unwrap();
+        assert_eq!(retry.status, Status::Parsing);
+        let retried = wait(&app, &task.id, Status::Queued).await;
         let ahead = app.list().into_iter().find(|t| t.id == queued.id).unwrap();
         assert_eq!(retried.status, Status::Queued);
         assert!(retried.queue_order > ahead.queue_order);
@@ -7833,6 +8178,29 @@ mod tests {
         );
         reopened.shutdown().await;
     }
+    #[tokio::test]
+    async fn pending_task_source_is_public_url_and_survives_restart_without_share_text() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve("分享文案 https://v.douyin.com/fixture-work/ 复制打开".into()).unwrap();
+        assert_eq!(task.source_url.as_deref(), Some("https://v.douyin.com/fixture-work/"));
+        app.cancel(&task.id).await.unwrap();
+        app.shutdown().await;
+        drop(app);
+        let reopened = core(root.path());
+        let restored = reopened.list().into_iter().find(|item| item.id == task.id).unwrap();
+        assert_eq!(restored.source_url, task.source_url);
+        let mut old = serde_json::to_value(restored).unwrap();
+        old.as_object_mut().unwrap().remove("source_url");
+        assert!(serde_json::from_value::<Task>(old).unwrap().source_url.is_none());
+        reopened.shutdown().await;
+        let other = tempfile::tempdir().unwrap();
+        let app = core(other.path());
+        let rejected = app.resolve("https://user:secret@www.douyin.com/video/123".into()).unwrap();
+        assert!(rejected.source_url.is_none());
+        app.shutdown().await;
+    }
+
     #[tokio::test]
     async fn anonymous_douyin_capture_refreshes_for_download_without_persisting_raw_detail() {
         use std::sync::atomic::{AtomicUsize, Ordering};

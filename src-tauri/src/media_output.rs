@@ -84,15 +84,9 @@ pub(crate) async fn prepare(
     let target = preset.container().context("CONFIG_INVALID")?;
     let vcodec = video["codec_name"].as_str().unwrap_or("");
     let acodec = audio.and_then(|s| s["codec_name"].as_str());
-    let compatible = match target {
-        "mp4" => vcodec == "h264" && acodec.is_none_or(|c| c == "aac"),
-        "webm" => {
-            matches!(vcodec, "vp8" | "vp9" | "av1")
-                && acodec.is_none_or(|c| matches!(c, "opus" | "vorbis"))
-        }
-        "mkv" => true,
-        _ => false,
-    };
+    let video_compatible = preset.accepts_video_codec(vcodec);
+    let audio_compatible = acodec.is_none_or(|codec| preset.accepts_audio_codec(codec));
+    let compatible = video_compatible && audio_compatible;
     if !preset.audio() && !resize && compatible && result["container"] == target {
         for field in ["width", "height", "duration_ms"] {
             result[field] = attrs[field].clone();
@@ -117,19 +111,23 @@ pub(crate) async fn prepare(
     if preset.audio() {
         args.extend(["-map", "0:a:0", "-vn"].map(Into::into));
         args.extend(
-            match preset {
-                OutputPreset::Mp3 => vec!["-c:a", "libmp3lame", "-q:a", "2"],
-                OutputPreset::Aac => vec!["-c:a", "aac", "-b:a", "192k"],
-                OutputPreset::Flac => vec!["-c:a", "flac"],
-                _ => unreachable!(),
+            if audio_compatible {
+                vec!["-c:a", "copy"]
+            } else {
+                match preset {
+                    OutputPreset::Mp3 => vec!["-c:a", "libmp3lame", "-q:a", "2"],
+                    OutputPreset::Aac => vec!["-c:a", "aac", "-b:a", "192k"],
+                    OutputPreset::Flac => vec!["-c:a", "flac"],
+                    _ => unreachable!(),
+                }
             }
             .into_iter()
             .map(Into::into),
         );
     } else {
         args.extend(["-map", "0:v:0", "-map", "0:a:0?"].map(Into::into));
-        if compatible && !resize {
-            args.extend(["-c", "copy"].map(Into::into));
+        if video_compatible && !resize {
+            args.extend(["-c:v", "copy"].map(Into::into));
         } else if target == "webm" {
             args.extend(
                 [
@@ -141,8 +139,6 @@ pub(crate) async fn prepare(
                     "0",
                     "-cpu-used",
                     "4",
-                    "-c:a",
-                    "libopus",
                 ]
                 .map(Into::into),
             );
@@ -150,7 +146,21 @@ pub(crate) async fn prepare(
             args.extend(
                 [
                     "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
+                ]
+                .map(Into::into),
+            );
+        }
+        if audio.is_some() {
+            args.extend(
+                [
+                    "-c:a",
+                    if audio_compatible {
+                        "copy"
+                    } else if target == "webm" {
+                        "libopus"
+                    } else {
+                        "aac"
+                    },
                 ]
                 .map(Into::into),
             );
@@ -225,6 +235,198 @@ pub(crate) async fn prepare(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    async fn packet_hashes(tools: &Tools, path: &Path, stream: &str) -> Value {
+        let mut args: Vec<OsString> = [
+            "-v",
+            "error",
+            "-select_streams",
+            stream,
+            "-show_packets",
+            "-show_data_hash",
+            "sha256",
+            "-show_entries",
+            "packet=data_hash",
+            "-of",
+            "json",
+        ]
+        .map(Into::into)
+        .into();
+        args.push(path.as_os_str().into());
+        let output = local_media::run(
+            &tools.ffprobe,
+            &args,
+            Duration::from_secs(20),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        let output: Value = serde_json::from_slice(&output).unwrap();
+        assert!(!output["packets"].as_array().unwrap().is_empty());
+        // Framing/edit-list side data can change between containers; the encoded
+        // payload hashes must stay identical, in order, when a stream is copied.
+        Value::Array(
+            output["packets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|packet| Value::from(packet["data_hash"].as_str().unwrap()))
+                .collect(),
+        )
+    }
+
+    #[tokio::test]
+    #[ignore = "requires existing FFmpeg/FFprobe; run explicitly for stream-copy acceptance"]
+    async fn compatible_streams_keep_encoded_packets_and_avoid_size_inflation() {
+        let root = tempfile::tempdir().unwrap();
+        let (_sender, cancel) = watch::channel(false);
+        let tools = tools(OutputPreset::Mp4Best, false, root.path(), cancel.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let cases = [
+            ("libx264", "aac", "mp4", OutputPreset::Mp4Best, true, true),
+            (
+                "libx264",
+                "libopus",
+                "mkv",
+                OutputPreset::Mp4Best,
+                true,
+                false,
+            ),
+            ("libx265", "aac", "mp4", OutputPreset::Mp4Best, false, true),
+            (
+                "libvpx-vp9",
+                "aac",
+                "mkv",
+                OutputPreset::WebmBest,
+                true,
+                false,
+            ),
+            ("libx264", "aac", "mp4", OutputPreset::MkvBest, true, true),
+            ("libx264", "aac", "mp4", OutputPreset::Aac, false, true),
+            (
+                "libx264",
+                "libmp3lame",
+                "mkv",
+                OutputPreset::Mp3,
+                false,
+                true,
+            ),
+            ("libx264", "flac", "mkv", OutputPreset::Flac, false, true),
+        ];
+        for (index, (vcodec, acodec, container, preset, copy_video, copy_audio)) in
+            cases.into_iter().enumerate()
+        {
+            let dir = root.path().join(index.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            let source = dir.join(format!("video.{container}"));
+            let mut args: Vec<OsString> = [
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=96x160:r=12:d=0.5",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=0.5",
+                "-c:v",
+                vcodec,
+                "-c:a",
+                acodec,
+                "-shortest",
+            ]
+            .map(Into::into)
+            .into();
+            if vcodec == "libx265" {
+                args.extend(
+                    ["-x265-params", "pools=1:frame-threads=1:log-level=error"].map(Into::into),
+                );
+            }
+            args.push(source.as_os_str().into());
+            local_media::run(
+                &tools.ffmpeg,
+                &args,
+                Duration::from_secs(30),
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+            let before = std::fs::read(&source).unwrap();
+            let video_packets = packet_hashes(&tools, &source, "v:0").await;
+            let audio_packets = packet_hashes(&tools, &source, "a:0").await;
+            let result = prepare(preset, Some(&tools), json!({"filename":format!("video.{container}"),"container":container,"bytes":before.len(),"format_id":"source"}), &dir, cancel.clone()).await.unwrap();
+            let output = dir.join(result["filename"].as_str().unwrap());
+            assert_eq!(result["format_id"], "source");
+            if index == 0 {
+                assert_eq!(
+                    std::fs::read(&output).unwrap(),
+                    before,
+                    "compatible MP4 must stay byte-identical"
+                );
+            }
+            if copy_video {
+                assert_eq!(
+                    packet_hashes(&tools, &output, "v:0").await,
+                    video_packets,
+                    "video re-encoded for {preset:?}"
+                );
+            }
+            if copy_audio {
+                let probe_path = if preset == OutputPreset::Aac {
+                    // Strip ADTS framing again before comparing the encoded AAC payload.
+                    let normalized = dir.join("audio.m4a");
+                    let args: Vec<OsString> = vec![
+                        OsString::from("-nostdin"),
+                        "-v".into(),
+                        "error".into(),
+                        "-i".into(),
+                        output.as_os_str().into(),
+                        "-c:a".into(),
+                        "copy".into(),
+                        normalized.as_os_str().into(),
+                    ];
+                    local_media::run(
+                        &tools.ffmpeg,
+                        &args,
+                        Duration::from_secs(20),
+                        std::future::pending(),
+                    )
+                    .await
+                    .unwrap();
+                    normalized
+                } else {
+                    output.clone()
+                };
+                assert_eq!(
+                    packet_hashes(&tools, &probe_path, "a:0").await,
+                    audio_packets,
+                    "audio re-encoded for {preset:?}"
+                );
+            }
+            let actual = local_media::streams(&output, &tools.ffprobe, std::future::pending())
+                .await
+                .unwrap();
+            let streams = actual["streams"].as_array().unwrap();
+            if preset == OutputPreset::Mp4Best {
+                assert_eq!(
+                    streams.iter().find(|s| s["codec_type"] == "video").unwrap()["codec_name"],
+                    "h264"
+                );
+                assert_eq!(
+                    streams.iter().find(|s| s["codec_type"] == "audio").unwrap()["codec_name"],
+                    "aac"
+                );
+            }
+            if preset.audio() {
+                assert!(streams.iter().all(|s| s["codec_type"] == "audio"));
+                assert!(result["width"].is_null() && result["height"].is_null());
+            }
+        }
+    }
     #[tokio::test]
     #[ignore = "requires existing FFmpeg/FFprobe; run explicitly for output acceptance"]
     async fn real_output_presets_audio_validation_and_cancellation() {

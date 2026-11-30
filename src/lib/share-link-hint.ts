@@ -41,8 +41,8 @@ export function shareLinkHint(input:string, preset:OutputPreset):ShareLinkHint|n
       if(!/^\/[\w-]{11}\/?$/.test(path))return null;
       platform='youtube';name='YouTube';kind='video';break;
     case 'tiktok.com':case 'www.tiktok.com':
-      if(!/^\/@[^/]+\/video\/\d+/.test(path))return null;
-      platform='tiktok';name='TikTok';kind='video';break;
+      if(!/^\/@[^/]+\/(video|photo)\/\d+/.test(path))return null;
+      platform='tiktok';name='TikTok';kind=path.includes('/photo/')?'album':'video';break;
     case 'vm.tiktok.com':case 'vt.tiktok.com':
       if(!path.replaceAll('/',''))return null;
       platform='tiktok';name='TikTok';kind='work';break;

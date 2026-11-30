@@ -191,6 +191,7 @@ pub fn associate(db: &Connection, task: &mut Task) -> Result<()> {
         "platform",
         "video_id",
         "title",
+        "description",
         "author",
         "duration_ms",
         "width",

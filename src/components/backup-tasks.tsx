@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Cloud, CircleCheck, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X, MoreHorizontal, Link } from 'lucide-react';
+import { AlertCircle, Cloud, CircleCheck, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X, MoreHorizontal, Link2 } from 'lucide-react';
+import { detailCopy } from '@/lib/detail-copy';
 import { InspectorVideoPreview } from '@/components/inspector-video-preview';
 import { PlatformIcon } from '@/components/platform-icon';
 import { DetailText, DetailSection, DetailLocation, PublicationTime } from '@/components/workspace-detail';
@@ -550,7 +551,7 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
   const [playing,setPlaying]=useState(false);
   const deletion = backupDeletion(backup, asset.asset_id);
   const playable = canPlayBackupAsset(asset, !!deletion, backup.restoring.has(asset.asset_id));
-  const title = asset.metadata.title?.trim() || asset.original_filename;
+  const copy = detailCopy(asset.metadata, asset.original_filename);
   const platform = assetPlatform(asset);
   const source=asset.metadata.canonical_url;
   const duration=asset.metadata.duration_ms;
@@ -558,12 +559,12 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
     {asset.metadata.kind==='image_album'?<div className="detail-cover"><Cover asset={asset} revision={backup.revision}/><Tooltip><TooltipTrigger asChild><Button className="inspector-preview-play" size="icon" variant="outline" aria-label="在这里查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip></div>
       :<InspectorVideoPreview subject={playable?{id:asset.asset_id,path:asset.path,completed_at:null,video:asset.metadata,asset:true}:null} playing={playing} open={open&&!deletion} onPlay={()=>setPlaying(true)} onStop={()=>setPlaying(false)} removedIds={removedIds}
         caption={duration!=null&&<span className="inspector-caption">{Math.floor(duration/60000)}:{String(Math.floor(duration/1000)%60).padStart(2,'0')}</span>}><Cover asset={asset} revision={backup.revision}/></InspectorVideoPreview>}
-    <div className="inspector-heading"><h2><DetailText className="detail-title">{title}</DetailText></h2>{asset.metadata.author&&<p className="text-xs text-muted-foreground">{asset.metadata.author}</p>}
+    <div className="inspector-heading"><h2><DetailText className="detail-title">{copy.title}</DetailText></h2>{copy.description&&<p className="inspector-description">{copy.description}</p>}{asset.metadata.author&&<p className="text-xs text-muted-foreground">{asset.metadata.author}</p>}
     </div>
     <div className="inspector-actions">
       {asset.metadata.kind==='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip>}
       {asset.metadata.kind!=='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看文案" disabled={!!deletion} onClick={event=>openTranscript(event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>}
-      {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={!!deletion} onClick={()=>void navigator.clipboard.writeText(source).then(()=>toast.success('原链接已复制')).catch(error=>toast.error(errorText(error)))}><Link/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
+      {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={!!deletion} onClick={()=>void navigator.clipboard.writeText(source).then(()=>toast.success('原链接已复制')).catch(error=>toast.error(errorText(error)))}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
       <BackupTaskStatus backup={backup} assetId={asset.asset_id}/><BackupAssetMore asset={asset} backup={backup} play={(target,streaming)=>streaming||asset.metadata.kind==='image_album'?play(target,streaming):setPlaying(true)} openTranscript={openTranscript}/>
     </div>
     <DetailSection title="信息"><dl className="inspector-facts">

@@ -22,7 +22,7 @@
     try { payload = JSON.parse(text); } catch {}
     const detail = payload?.aweme_detail;
     if (detail && detail.aweme_id !== expected) return;
-    if (Array.isArray(detail?.images) && detail.images.length) { stop('unsupported'); return; }
+    if (Array.isArray(detail?.images) && detail.images.length) { stop('album'); return; }
     if (!detail || !detail.video) {
       if (payload?.status_code === 0 && payload.aweme_detail === null
         && payload.filter_detail && typeof payload.filter_detail === 'object') stop('unavailable');

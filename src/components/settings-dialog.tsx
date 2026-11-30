@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Dialog } from 'radix-ui';
 import { Search, X, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupButton } from '@/components/ui/input-group';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
+import { useDesktopLayout } from '@/components/desktop-frame';
 
 export function SettingsDialog({open,onClose,section,onSectionChange,categories,children,returnFocus}:{
   open:boolean;onClose:()=>void;section:string;onSectionChange:(id:string)=>void;
@@ -11,6 +12,11 @@ export function SettingsDialog({open,onClose,section,onSectionChange,categories,
   categories:{id:string;label:string;description:string;Icon:LucideIcon}[];children:ReactNode;
 }) {
   const [search,setSearch]=useState('');
+  const {setToastHost}=useDesktopLayout();
+  const attachDialog=useCallback((node:HTMLDivElement|null)=>{
+    setToastHost(open?node:null);
+  },[open,setToastHost]);
+  useLayoutEffect(()=>{if(!open)setToastHost(null);},[open,setToastHost]);
   const searchInput=useRef<HTMLInputElement>(null);
   const heading=useRef<HTMLHeadingElement>(null),previousFocus=useRef<HTMLElement|null>(null),wasOpen=useRef(false);
   useLayoutEffect(()=>{
@@ -29,7 +35,7 @@ export function SettingsDialog({open,onClose,section,onSectionChange,categories,
   return <Dialog.Root open={open} modal={false} onOpenChange={value=>{if(!value&&open)onClose();}}>
     <Dialog.Portal forceMount>
       <div className="settings-dialog-scrim" hidden={!open} data-windows-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined}/>
-      <Dialog.Content forceMount className="settings-dialog" data-windows-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined} aria-describedby={undefined} aria-hidden={!open||undefined} inert={!open} onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()} onEscapeKeyDown={event=>{if(event.isComposing||(event.target instanceof Element&&event.target.closest('.backup-space-name-editor')))event.preventDefault();}} onInteractOutside={event=>{if(open)event.preventDefault();}}>
+      <Dialog.Content forceMount ref={attachDialog} className="settings-dialog" data-windows-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined} aria-describedby={undefined} aria-hidden={!open||undefined} inert={!open} onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()} onEscapeKeyDown={event=>{if(event.isComposing||(event.target instanceof Element&&event.target.closest('.backup-space-name-editor')))event.preventDefault();}} onInteractOutside={event=>{if(open)event.preventDefault();}}>
         <header className="settings-dialog-header"><Dialog.Title asChild><h1 ref={heading} tabIndex={-1}>设置</h1></Dialog.Title>
           <Tooltip><TooltipTrigger asChild><Dialog.Close asChild><Button type="button" variant="ghost" size="icon" aria-label="关闭设置"><X/></Button></Dialog.Close></TooltipTrigger><TooltipContent>关闭设置</TooltipContent></Tooltip>
         </header>

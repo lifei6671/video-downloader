@@ -52,9 +52,15 @@ pub fn candidate(text: &str) -> Option<Candidate> {
             "youtube"
         }
         "youtu.be" if path.trim_matches('/').len() == 11 => "youtube",
-        "tiktok.com" | "www.tiktok.com" if path.contains("/video/") => "tiktok",
+        "tiktok.com" | "www.tiktok.com" if path.contains("/video/") || path.contains("/photo/") => {
+            "tiktok"
+        }
         "vm.tiktok.com" | "vt.tiktok.com" => "tiktok",
-        "bilibili.com" | "www.bilibili.com" if path.starts_with("/video/BV") => "bilibili",
+        "bilibili.com" | "www.bilibili.com" | "m.bilibili.com"
+            if path.starts_with("/video/BV") || path.starts_with("/video/av") =>
+        {
+            "bilibili"
+        }
         "b23.tv" => "bilibili",
         "weixin.qq.com" if crate::files::valid_weixin_share(raw) => "weixin",
         "t.me" | "telegram.me" if crate::telegram_download::message_link(raw).is_ok() => "telegram",
@@ -97,5 +103,17 @@ mod tests {
         ] {
             assert_eq!(candidate(raw).unwrap().platform, "douyin");
         }
+        assert_eq!(
+            candidate("https://www.tiktok.com/@fixture/photo/123")
+                .unwrap()
+                .platform,
+            "tiktok"
+        );
+        assert_eq!(
+            candidate("https://m.bilibili.com/video/av123")
+                .unwrap()
+                .platform,
+            "bilibili"
+        );
     }
 }

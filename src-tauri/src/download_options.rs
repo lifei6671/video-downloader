@@ -42,6 +42,31 @@ impl OutputPreset {
             _ => None,
         }
     }
+    pub(crate) fn accepts_video_codec(self, codec: &str) -> bool {
+        let codec = codec.to_ascii_lowercase();
+        match self {
+            Self::Mp4Best | Self::Mp4_1080 | Self::Mp4_720 => {
+                codec == "h264" || codec == "h.264" || codec.starts_with("avc")
+            }
+            Self::WebmBest => ["vp8", "vp9", "vp09", "av1", "av01"]
+                .iter()
+                .any(|prefix| codec.starts_with(prefix)),
+            Self::MkvBest | Self::Original => true,
+            _ => false,
+        }
+    }
+    pub(crate) fn accepts_audio_codec(self, codec: &str) -> bool {
+        let codec = codec.to_ascii_lowercase();
+        match self {
+            Self::Mp4Best | Self::Mp4_1080 | Self::Mp4_720 | Self::Aac => {
+                codec == "aac" || codec.starts_with("mp4a")
+            }
+            Self::WebmBest => matches!(codec.as_str(), "opus" | "vorbis"),
+            Self::Mp3 => codec == "mp3",
+            Self::Flac => codec == "flac",
+            Self::MkvBest | Self::Original => true,
+        }
+    }
     pub(crate) fn select(self, video: &Value) -> Option<String> {
         if video["kind"] == "image_album" || self.is_original() {
             return None;
@@ -66,16 +91,25 @@ impl OutputPreset {
             .filter(|f| !has_within || within(f))
             .max_by_key(|f| {
                 let size = dimension(f);
-                // Match the requested ceiling first, then container and quality. If
-                // every source exceeds the ceiling, select the closest larger one.
+                let needs_resize = self.ceiling().is_some() && !has_within;
+                // Prefer sources that avoid encoding within the allowed ceiling.
+                // If every source is too large, resizing is unavoidable: take the
+                // closest larger source before comparing codec/container suitability.
                 (
-                    size > 0,
-                    if has_within || self.ceiling().is_none() {
-                        size
-                    } else {
-                        u64::MAX - size
-                    },
+                    // Video dimensions do not decide audio extraction suitability.
+                    !self.audio() && size > 0,
+                    if needs_resize { u64::MAX - size } else { 0 },
+                    self != Self::MkvBest
+                        && !self.audio()
+                        && f["codec"]
+                            .as_str()
+                            .is_some_and(|codec| self.accepts_video_codec(codec)),
+                    self != Self::MkvBest
+                        && f["audio_codec"]
+                            .as_str()
+                            .is_some_and(|codec| self.accepts_audio_codec(codec)),
                     preferred.is_some_and(|ext| f["container"] == ext),
+                    if needs_resize { 0 } else { size },
                     (f["fps"]
                         .as_f64()
                         .filter(|n| n.is_finite() && *n >= 0.0)
@@ -144,10 +178,98 @@ mod tests {
     #[test]
     fn matches_container_and_ceiling_without_changing_legacy_selection() {
         let video = json!({"formats":[{"format_id":"4k","container":"webm","width":3840,"height":2160},{"format_id":"1080","container":"mp4","width":1920,"height":1080},{"format_id":"720","container":"mp4","width":1280,"height":720}]});
-        assert_eq!(OutputPreset::Mp4Best.select(&video).as_deref(), Some("4k"));
+        assert_eq!(
+            OutputPreset::Mp4Best.select(&video).as_deref(),
+            Some("1080")
+        );
         assert_eq!(OutputPreset::Mp4_720.select(&video).as_deref(), Some("720"));
         assert_eq!(OutputPreset::WebmBest.select(&video).as_deref(), Some("4k"));
         assert_eq!(OutputPreset::Original.select(&video), None);
         assert!(serde_json::from_str::<OutputPreset>("\"invalid\"").is_err());
+    }
+    #[test]
+    fn mp4_prefers_copyable_sources_before_resolution_without_removing_other_choices() {
+        let video = json!({"formats":[
+            {"format_id":"hevc","container":"mp4","codec":"h265","audio_codec":"aac","width":2160,"height":3840,"fps":60,"tbr":9000},
+            {"format_id":"h264-opus","container":"mp4","codec":"h264","audio_codec":"opus","width":2160,"height":3840},
+            {"format_id":"h264-aac","container":"mp4","codec":"h264","audio_codec":"aac","width":1080,"height":1920}
+        ]});
+        assert_eq!(
+            OutputPreset::Mp4Best.select(&video).as_deref(),
+            Some("h264-aac")
+        );
+        assert_eq!(
+            OutputPreset::MkvBest.select(&video).as_deref(),
+            Some("hevc")
+        );
+        assert_eq!(OutputPreset::Original.select(&video), None);
+        assert_eq!(video["formats"].as_array().unwrap().len(), 3);
+    }
+    #[test]
+    fn compatibility_never_bypasses_ceiling_and_nearest_larger_source_still_wins() {
+        let video = json!({"formats":[
+            {"format_id":"h264-4k","container":"mp4","codec":"h264","audio_codec":"aac","width":2160,"height":3840},
+            {"format_id":"hevc-1080","container":"mp4","codec":"h265","audio_codec":"aac","width":1080,"height":1920}
+        ]});
+        assert_eq!(
+            OutputPreset::Mp4_1080.select(&video).as_deref(),
+            Some("hevc-1080")
+        );
+        assert_eq!(
+            OutputPreset::Mp4_720.select(&video).as_deref(),
+            Some("hevc-1080")
+        );
+    }
+    #[test]
+    fn webm_and_audio_presets_match_their_own_codecs_not_mp4_rules() {
+        let video = json!({"formats":[
+            {"format_id":"mp4","container":"mp4","codec":"h264","audio_codec":"aac","width":2160,"height":3840},
+            {"format_id":"webm","container":"webm","codec":"vp09.00.51.08","audio_codec":"opus","width":1080,"height":1920},
+            {"format_id":"flac","container":"mp4","codec":"h264","audio_codec":"flac","width":720,"height":1280},
+            {"format_id":"mp3","container":"mp4","codec":"h264","audio_codec":"mp3","width":720,"height":1280}
+        ]});
+        assert_eq!(
+            OutputPreset::WebmBest.select(&video).as_deref(),
+            Some("webm")
+        );
+        assert_eq!(OutputPreset::Aac.select(&video).as_deref(), Some("mp4"));
+        assert_eq!(OutputPreset::Flac.select(&video).as_deref(), Some("flac"));
+        assert_eq!(OutputPreset::Mp3.select(&video).as_deref(), Some("mp3"));
+        assert!(OutputPreset::Mp4Best.accepts_video_codec("avc1.640028"));
+        assert!(OutputPreset::Mp4Best.accepts_audio_codec("mp4a.40.2"));
+    }
+
+    #[test]
+    fn legacy_cached_h264_without_fps_beats_hevc_that_would_need_reencoding() {
+        // Same public source attributes as the reported 6.2MB HEVC / 8.6MB AVC
+        // clip. The missing AVC fps previously let HEVC win and grow to 27.2MB.
+        let video = json!({"formats":[
+            {"format_id":"hevc","container":"mp4","codec":"h265","width":1080,"height":1920,"fps":30,"tbr":3982,"filesize":6156350},
+            {"format_id":"avc","container":"mp4","codec":"h264","width":1080,"height":1920,"fps":null,"tbr":5574,"filesize":8616965},
+            {"format_id":"avc-small","container":"mp4","codec":"h264","width":720,"height":1280,"fps":30,"tbr":3613,"filesize":5586112}
+        ]});
+        for preset in [OutputPreset::Mp4Best, OutputPreset::Mp4_1080] {
+            assert_eq!(preset.select(&video).as_deref(), Some("avc"));
+        }
+        assert_eq!(
+            OutputPreset::Mp4_720.select(&video).as_deref(),
+            Some("avc-small")
+        );
+        assert_eq!(OutputPreset::Original.select(&video), None);
+    }
+
+    #[test]
+    fn audio_matching_does_not_depend_on_video_dimensions() {
+        for (preset, codec, other) in [
+            (OutputPreset::Mp3, "mp3", "aac"),
+            (OutputPreset::Aac, "aac", "opus"),
+            (OutputPreset::Flac, "flac", "aac"),
+        ] {
+            let video = json!({"formats":[
+                {"format_id":"unknown-size-match","container":"mp4","codec":"h264","audio_codec":codec},
+                {"format_id":"known-size-other","container":"mp4","codec":"h264","audio_codec":other,"width":2160,"height":3840}
+            ]});
+            assert_eq!(preset.select(&video).as_deref(), Some("unknown-size-match"));
+        }
     }
 }

@@ -130,7 +130,7 @@ def extract(ydl, platform, video_id, ua, cookies, proxy):
 def metadata(content):
     result = dict(platform=str(content.platform), video_id=content.content_id,
                   canonical_url=content.web_url, resolver='dtk', kind=str(content.kind),
-                  title=content.title, author=content.author.unique_id or content.author.nickname,
+                  title=content.title, description=content.title, author=content.author.unique_id or content.author.nickname,
                   duration_ms=content.duration_ms, cover_url=None)
     if content.created_at:
         result['published_at'] = int(content.created_at.timestamp())

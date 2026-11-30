@@ -49,6 +49,7 @@ fn report(url: &url::Url, video_id: &str) -> Result<Option<Capture>> {
             }
             "/unavailable" => bail!("NOT_FOUND"),
             "/unsupported" => bail!("UNSUPPORTED_CONTENT"),
+            "/album" => bail!("DOUYIN_ALBUM_AUTH_REQUIRED"),
             _ => {}
         }
     }
@@ -126,6 +127,7 @@ async fn capture(app: &tauri::AppHandle, request: Request) -> Result<Capture> {
                             "RISK_CONTROL" => "RISK_CONTROL",
                             "NOT_FOUND" => "NOT_FOUND",
                             "UNSUPPORTED_CONTENT" => "UNSUPPORTED_CONTENT",
+                            "DOUYIN_ALBUM_AUTH_REQUIRED" => "DOUYIN_ALBUM_AUTH_REQUIRED",
                             _ => "INVALID_ENGINE_RESULT",
                         };
                         let _ = sender.try_send(Err(anyhow::anyhow!(code)));
@@ -221,6 +223,7 @@ mod tests {
         for (path, code) in [
             ("unavailable", "NOT_FOUND"),
             ("unsupported", "UNSUPPORTED_CONTENT"),
+            ("album", "DOUYIN_ALBUM_AUTH_REQUIRED"),
         ] {
             let url = format!("https://yingqu-public-page.invalid/{path}")
                 .parse()

@@ -263,7 +263,7 @@ pub fn fields(asset: &Asset) -> FieldPatch {
         source["kind"] = "image_album".into();
         source["album_files"] = m["album_files"].clone();
     }
-    for field in ["output_preset", "output_container", "output_audio"] {
+    for field in ["description", "output_preset", "output_container", "output_audio"] {
         if let Some(value) = m.get(field) {
             source[field] = value.clone();
         }

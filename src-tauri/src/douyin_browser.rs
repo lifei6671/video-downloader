@@ -133,6 +133,7 @@ mod tests {
             ("INVALID_ENGINE_RESULT", 1),
             ("NOT_FOUND", 1),
             ("UNSUPPORTED_CONTENT", 1),
+            ("DOUYIN_ALBUM_AUTH_REQUIRED", 1),
             ("CANCELED", 1),
         ] {
             let calls = Arc::new(AtomicUsize::new(0));

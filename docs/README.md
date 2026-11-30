@@ -1,5 +1,13 @@
 # 技术文档
 
+- [下载失败提示与账号恢复入口验证](2026-11-30-download-problem-guidance-validation.md)：类型说明、平台账号设置、原任务重试及匿名图集提示。
+
+- [目标格式优先与避免重复编码验证](2026-11-30-target-format-selection-validation.md)：MP4/WebM 源适配、独立音视频流复制、清晰度上限与手动规格保留。
+
+- [详情、重复下载清理与设置通知验证](2026-11-30-detail-duplicate-settings-validation.md)：获赞数量、正文层级、通知边界及视频体积差异。
+
+- [下载准备行与扫光效果验证](2026-11-30-download-preparation-validation.md)：平台封面占位、来源 URL、耗时、正式传输前扫光及状态切换。
+
 - [侧栏参考样式校准](2026-11-29-captae-sidebar-reference-validation.md)：对齐品牌区、导航密度、灰度与图标，保留固定宽度和收起交互。
 
 - [下载完成停留与详情记录调整](2026-11-29-download-completion-inspector-validation.md)：保留当前分类、紧凑记录排版及按启用状态展示当前素材备份历史。

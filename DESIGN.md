@@ -184,8 +184,8 @@ motion:
 components:
   app-shell: { brandHeight: 64px, brandIconSize: 28px, headerMinHeight: 60px, headerPaddingBlock: 8px, workspaceInset: 8px, workspaceRounded: "{rounded.lg}" }
   segmented: { height: 32px, padding: 4px, rounded: "{rounded.md}", selectedBackground: "{colors.surface}", selectedText: "{colors.on-surface}" }
-  workspace-detail: { width: 344px, width-medium: 316px, viewportGap: 12px, libraryGap: 8px, padding: 10px, rounded: "{rounded.xl}", coverRatio: "16 / 9", sectionGap: 16px, actionSize: 32px, coverActionSize: 36px }
-  download-row: { minHeight: 88px, coverWidth: 120px, coverHeight: 68px, gap: 14px, padding: 10px, rowGap: 8px, rounded: "{rounded.card}" }
+  workspace-detail: { width: 344px, width-medium: 316px, viewportGap: 12px, libraryGap: 8px, padding: 10px, rounded: "{rounded.xl}", coverRatio: "16 / 9", sectionGap: 16px, actionSize: 32px, actionIconSize: 18px, actionStroke: 1.75, coverActionSize: 36px }
+  download-row: { minHeight: 88px, coverWidth: 120px, coverHeight: 68px, gap: 14px, padding: 10px, rowGap: 8px, pendingIconSize: 24px, pendingBarHeight: 4px, pendingSweepDuration: 1500ms, rounded: "{rounded.card}" }
   workspace-filter: { width: 224px, padding: 12px, gap: 12px, sourceMinHeight: 40px, platformIconSize: 18px, rounded: "{rounded.2xl}" }
   download-composer: { inputHeight: 42px, padding: 12px, gap: 8px, bottomInset: 16px, listGap: 16px, rounded: "{rounded.2xl}" }
   settings-group: { rounded: 14px, paddingInline: 16px, background: "{colors.settings-group}" }
@@ -239,13 +239,14 @@ components:
     paddingInline: "{spacing.md}"
     rounded: "{rounded.md}"
   progress: { height: 4px, rounded: "{rounded.full}", circularSize: 64px, circularTrackWidth: 4px }
+  task-problem: { padding: 10px, gap: 10px, rounded: "{rounded.lg}", iconSize: 16px, controlSize: 28px, actionHeight: 30px, actionRounded: "{rounded.full}" }
   task-menu: { minWidth: 224px, maxWidth: 320px, itemHeight: 34px, padding: 6px, rounded: "{rounded.2xl}", itemRounded: 9px, iconSize: 18px }
   sidebar-toggle: { width: 28px, height: 24px, rounded: "{rounded.sm}" }
   tooltip-layer: { zIndex: 80, windowsTopInset: 40px }
   menu-layer: { zIndex: 70, windowsTopInset: 40px }
   menu: { minWidth: 192px, itemHeight: 32px, padding: "{spacing.xxs}", rounded: "{rounded.xl}" }
   dialog: { width: 480px, maxHeight: 85dvh, viewportGap: 16px, padding: "{spacing.lg}", rounded: "{rounded.2xl}" }
-  toast: { width: 356px, viewportOffset: 24px, minHeight: 36px, paddingBlock: 8px, paddingInline: 14px, paddingEnd: 8px, gap: 10px, rounded: "{rounded.lg}", titleLineHeight: 20px, descriptionLineHeight: 18px, blur: 20px, saturate: 1.6, actionHeight: 26px, actionRounded: "{rounded.md}", closeSize: 24px, closeInset: 8px, titleLines: 1, descriptionLines: 1, loadingIconSize: 16px }
+  toast: { width: 356px, viewportOffset: 24px, settingsOffset: 20px, settingsInlineInset: 24px, minHeight: 36px, paddingBlock: 8px, paddingInline: 14px, paddingEnd: 8px, gap: 10px, rounded: "{rounded.lg}", titleLineHeight: 20px, descriptionLineHeight: 18px, blur: 20px, saturate: 1.6, actionHeight: 26px, actionRounded: "{rounded.md}", closeSize: 24px, closeInset: 8px, titleLines: 1, descriptionLines: 1, loadingIconSize: 16px }
   transcript-dialog: { width: 720px, maxHeight: 85dvh }
   update-dialog: { width: 640px, maxHeight: 85dvh }
   task-media-dialog: { fallbackWidth: 920px, fallbackHeight: 520px, viewportInset: 96px, frameWidth: 2px, minHeight: 300px, minPaneWidth: 168px, detailsWidth: "clamp(260px, 26vw, 320px)", minVideoWidth: 280px, minVideoHeight: 160px, dotSize: 6px, dotHitSize: 24px, dotFooterHeight: 38px, albumTransitionDuration: 180ms }
@@ -426,6 +427,8 @@ Tooltip 通过 Portal 显示，沿用统一层级和窗口碰撞检测；Windows
 
 下载行采用独立白色横向条目：120 × 68px垂直居中封面、弹性信息、右侧操作；内边距10px、列间距14px、条目间距8px、圆角14px，最小高88px，错误和规格可自然增高。第一层为14px/600单行标题，全文由Tooltip及详情保留；第二层为12px作者、平台和规格；第三层为状态、实际字节与下载时间。已完成行右下提供“在文件夹中显示”，右上只留更多操作；播放、文案、封面与备份仍在既有菜单中。已知时长或图集数量放在封面右下，未知不编造。未选中使用gray-5的0.5px边界且无阴影；选中使用gray-8边界、gray-3底和shadow-selected-row，与浮层关联，禁止标题旁状态Badge、整行饱和色和渐变。
 
+正式传输前的解析、自动准备、排队和零字节连接阶段使用同一准备行：标题显示来源 URL，不显示内部任务 UUID；长链接单行省略，Tooltip 保留完整 URL。封面尚不可用时使用 surface-control 占位，居中显示对应平台图标，次行仅保留平台名称和图标。阶段文字旁显示一位小数的秒数，按本轮解析/下载请求时间计时，重试重新计时，不能沿用早先预览的耗时。下方使用4px不确定进度条，禁止编造百分比；仅在条内使用中性渐变亮带，以1500ms线性周期横向扫过并短暂停顿。减少动态效果时静态显示。出现真实下载字节后切回作品标题、正常元数据与实际进度；失败、取消和退出准备状态后移除扫光和计时。手动解析后尚未提交下载的 ready 状态保留原有下载入口。准备阶段的取消沿用既有取消动作，不把取消按钮伪装成暂停功能。
+
 下载列表底色使用download-list-background，以比顶栏更深的中性灰区分白色条目。清理历史图标按实际绘制边界校正SVG视口，保持图形在正圆按钮内居中。
 
 ### 4.2 输入与提交
@@ -458,7 +461,7 @@ Tooltip 通过 Portal 显示，沿用统一层级和窗口碰撞检测；Windows
 
 规格使用现有真实格式列表及稳定 ID，14px 主要尺寸、12px 编码/大小；选择用单选标记与必要蓝色弱强调，长列表最高 196px 后滚动。未知尺寸、总量和速度保持未知，估计大小明确标“约”；下载重新提取后规格失效明确失败，不自动降级。
 
-输入区的“保存成”菜单持久化 MP4 最清晰、1080p、720p、MP3；“其他格式”子菜单提供 WebM 最清晰、MKV 最清晰、保持原来的格式、AAC、FLAC。自动匹配源规格，按短边限制清晰度并保留纵向比例，不放大小尺寸内容；用户不再逐条选择源格式。来源规格仍可在待下载详情的折叠区查看与调整。主列表不铺开格式按钮。作者批次的视频在确认入队时固定当前偏好；图集保留原始文件。
+输入区的“保存成”菜单持久化 MP4 最清晰、1080p、720p、MP3；“其他格式”子菜单提供 WebM 最清晰、MKV 最清晰、保持原来的格式、AAC、FLAC。自动匹配源规格，在清晰度上限内优先适合目标容器和编码的源，再比较清晰度、帧率和码率；MP4 优先 H.264/AAC，WebM 优先兼容的视频编码与 Opus/Vorbis，MKV 与原格式保留各自质量策略。按短边限制清晰度并保留纵向比例，不放大小尺寸内容；用户不再逐条选择源格式。来源规格仍可在待下载详情的折叠区查看与调整。主列表不铺开格式按钮。作者批次的视频在确认入队时固定当前偏好；图集保留原始文件。
 
 线性进度4px，使用 `progress-value` 蓝色。只有核心完成文件及数据库提交才100%，其他最多99%。合并时显示阶段和已接收字节；处理保存格式时显示 Spinner 及“正在处理保存格式”，两者均不继续显示下载百分比、速度或下载 ETA。取消期间显示正在取消，核心确认资源回收后才进入已取消分类。
 
@@ -536,9 +539,11 @@ Tooltip 通过 Portal 显示，沿用统一层级和窗口碰撞检测；Windows
 
 复用 `errorText()`。只有明确认证证据才提供对应平台登录；网络错误可手动重试，依赖错误定位运行依赖，写入错误定位下载目录。一般403不推断Cookie过期，未知原因不编造作品被删除、磁盘已满或自动断点恢复。
 
+详情标题使用 14px 半粗文字，正文独立置于其下，使用 12px 次级灰色文字并保留换行。抖音标题隐藏尾部话题和提及，正文保留完整原文；不修改存储标题与文件命名。旧记录沿用已有文案，不虚构缺失正文。详情图标使用 18px、1.75 线宽的中性灰轮廓，保留圆形按钮和原有操作。
+
 ### 6.3 Toast、加载与键盘
 
-Toast复用Sonner的队列、定时、更新、滑动关闭及动效，默认底部居中，宽356px、边缘24px，下载页按实际底部输入区高度向上避让。参考Captae的unstyled深色提示条：中性深灰82%半透明底、20px模糊与1.6饱和度、0.5px浅边界和12px圆角；标题14px白字，说明12px白色60%透明度，右侧操作按钮为半透明灰底、最小26px高、8px圆角。普通及成功/错误/警告/信息通知不显示前置图标，加载中保留16px Spinner。保留24px关闭入口，置于右上角外侧8px，仅悬停或键盘聚焦时显示，始终支持键盘关闭。标题和说明各保留一行，超长部分使用省略号，不在Toast内滚动；完整文本与操作数据保留，操作按钮始终可见。减少透明度时改为不透明灰底，减少动态效果时停用过渡。下载完成显示“查看”，定位同一素材并在固定右栏展示详情。只反馈一次，历史恢复不重播成功/错误，通知不挤动页面。
+Toast复用Sonner的队列、定时、更新、滑动关闭及动效，默认底部居中，宽356px、边缘24px，下载页按实际底部输入区高度向上避让。参考Captae的unstyled深色提示条：中性深灰82%半透明底、20px模糊与1.6饱和度、0.5px浅边界和12px圆角；标题14px白字，说明12px白色60%透明度，右侧操作按钮为半透明灰底、最小26px高、8px圆角。普通及成功/错误/警告/信息通知不显示前置图标，加载中保留16px Spinner。保留24px关闭入口，置于右上角外侧8px，仅悬停或键盘聚焦时显示，始终支持键盘关闭。标题和说明各保留一行，超长部分使用省略号，不在Toast内滚动；完整文本与操作数据保留，操作按钮始终可见。减少透明度时改为不透明灰底，减少动态效果时停用过渡。下载完成显示“查看”，定位同一素材并在固定右栏展示详情。只反馈一次，历史恢复不重播成功/错误，通知不挤动页面。设置打开时，同一通知队列挂载到设置弹窗内部，底部留 20px、左右各至少 24px；关闭设置时移回主界面，保持通知剩余时长与操作，不遮挡弹窗边框。
 
 输入、按钮、菜单覆盖默认/hover/selected/focus-visible/disabled/busy。Spinner与动作名对应真实请求，重复提交禁用，快请求不闪烁布局。Skeleton不带虚构作者、大小和百分比。
 
@@ -562,7 +567,7 @@ Toast复用Sonner的队列、定时、更新、滑动关闭及动效，默认底
 
 ### 7.2 作者与频道
 
-使用已有 `AuthorInfo`、shadcn Avatar 与 `author_profile`：显示真实昵称/账号名和缓存头像，缺头像回退首字符或中性占位；旧记录可用 `author`，不自动联网补全。详情头像 32px 并保留 ID；任务行优先显示昵称，昵称为空时显示作者/频道 ID；两者均缺失的旧记录沿用账号名或 author 信息。完整 ID 仍可在任务详情查看，其他 compact 场景仍使用 24px。作者长名称省略并提供全文，详情中的 ID 使用 12px，不与标题争主位。
+使用已有 `AuthorInfo`、shadcn Avatar 与 `author_profile`：显示真实昵称/账号名和缓存头像，缺头像回退首字符或中性占位；旧记录可用 `author`，不自动联网补全。详情与任务行优先显示真实昵称，其次为账号名或旧记录中的 author，不将内部作者 ID 当成昵称，也不在详情展示长 ID。缺少可用名称时显示“作者未知”，Telegram 沿用频道名称回退。头像沿用 compact 尺寸，长名称省略并提供全文。作者主页的获赞数量与粉丝数统一按万、千万、亿展示，未知值省略，真实零值保留。
 
 抖音、TikTok、YouTube、小红书保留各自已确认的作者 ID/handle 语义，昵称不统一添加 `@`。Telegram 优先显示 SDK 确认的频道名称，保留稳定频道 ID 作为搜索身份并在任务详情和频道主页展示；历史资料缺失时显示已有名称或公开用户名，否则为“Telegram 频道”，不以 ID 代替名称，不猜个人发帖者或频道头像。昵称只有在可匹配身份时作为本地作者主页入口，详见 [作者资料契约](docs/author-profile.md)；头像失败不影响作品解析/下载。
 
@@ -761,3 +766,7 @@ YAML 必须可解析、无重复键；每个 `{路径}` 引用存在且无循环
 Telegram 任务因连接异常等待时，状态显示“等待连接”，卡片状态行显示“正在重连 Telegram，连接恢复后自动继续”。保留取消入口，速度与预计剩余时间留空；不将等待呈现为红色失败，也不把取消操作提示复制到状态行。恢复连接后沿原任务继续。 远端备份设置中的账号与空间状态沿用相同的重连反馈；网络重试不显示红色“请重试”，连接恢复后清除旧网络错误。认证、权限及索引校验失败仍持续可见。设置页只轮询本机状态，不因此发起连接、上传或删除。
 
 Telegram 新建配置沿用相同的“空间名称 → 备份提供商”顺序。扫码成功自动关闭登录弹窗并读取可访问的私有频道，选定频道后可保存配置；首个成功保存的配置自动成为默认，保存后续配置不替换已有默认空间。已保存配置展示账号和私有频道，不再提供读取频道、修改目标或退出账号按钮；重新连接、非默认空间的“设为默认”和删除配置位于同一操作行。会话失效时可扫码恢复，未配置应用身份时仍可查看及删除本机配置。已保存配置切页只读取本机摘要，不自动枚举频道或发起重连；实际备份连接取得的频道名称保存到本机。新建配置仍自动读取频道，读取、保存及重连分别显示对应进度；后台会话恢复不自动打开登录弹窗，进入扫码或两步验证阶段才显示登录引导。
+
+重复下载确认选择“暂不下载”时，先取消本次已解析预览，再移除其记录；保留之前的下载和本地文件。取消或移除失败时明确反馈并允许重试，不伪装清理成功。
+
+下载失败在列表行与详情中使用同一中性灰提示块：16px 错误图标、14px 原因、12px 次级说明，右侧提供复制错误信息、重试及适用的平台账号入口；空间不足时操作换行，原因保持完整可见，不依赖 Tooltip 或 Toast。匿名图集只在后端确实识别到图片数组时使用图集提示，不按短链接猜测类型。不提供浏览器或插件下载兜底，不承诺登录能解锁所有不支持的内容。点击账号入口定位到对应平台，不自动登录、保存 Cookie 或提交下载。未解析任务仍以来源链接为标题、平台图标作封面占位；详情省略没有依据的格式与文件摘要。重试读取原任务与最新配置，失败保留错误，旧任务没有可恢复来源时继续使用已有重新输入流程。

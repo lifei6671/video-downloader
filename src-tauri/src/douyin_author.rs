@@ -902,6 +902,8 @@ impl Core {
                 video["output_preset"] = serde_json::to_value(task_preset)?;
             }
             let task = Task {
+                source_url: video["canonical_url"].as_str().map(str::to_owned),
+                source_resolver: None,
                 output_preset: task_preset,
                 history: Vec::new(),
                 processing: false,

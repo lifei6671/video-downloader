@@ -44,7 +44,7 @@ export function AuthorInfo({ task, compact = false, showId = true, showAvatar = 
   const channelName = legacyName && legacyName !== authorId ? legacyName : profile?.handle?.trim() || 'Telegram 频道';
   const name = profile?.nickname?.trim() || (telegram
     ? channelName
-    : (!showId && authorId) || profile?.handle || task.video.author || '作者未知');
+    : profile?.handle?.trim() || (legacyName !== authorId ? legacyName : undefined) || '作者未知');
   const bio = task.video.platform === 'bilibili' ? profile?.bio?.trim() : undefined;
   return <div data-author-info="" role="group" aria-label={telegram ? '频道信息' : '作者信息'} className="flex min-w-0 items-center gap-2">
     {showAvatar && <AuthorAvatar task={task} name={name} compact={compact} />}

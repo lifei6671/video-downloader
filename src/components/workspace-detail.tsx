@@ -45,18 +45,18 @@ export function DetailSection({ title, children, open = true, action }: {title:R
   </Accordion>;
 }
 
-export function DownloadSteps({ task, directory }: { task: Task; directory?:string }) {
+export function DownloadSteps({ task, directory, failureMessage }: { task: Task; directory?:string; failureMessage?:string }) {
   const format=task.video?.formats?.find(item=>item.format_id===task.video?.selected_format_id);
   const stopped=task.canceling||task.status==='failed'||task.status==='canceled';
   // Terminal tasks expose only confirmed information and their actual result;
   // the core does not persist which transfer phase an interrupted attempt reached.
-  const steps = stopped?[...(task.video?['已读取作品信息']:[]),...(format?['已选择下载规格']:[]),task.canceling?'正在取消…':task.status==='canceled'?'已取消':task.download_requested?'下载失败':'解析失败']
+  const steps = stopped?[...(task.video?['已读取作品信息']:[]),...(format?['已选择下载规格']:[]),task.canceling?'正在取消…':task.status==='canceled'?'已取消':task.status==='failed'&&!task.video?'读取作品信息':task.download_requested?'下载失败':'解析失败']
     :['读取作品信息', '选择下载规格', '等待下载', '下载文件', ...(task.merging||task.history?.some(entry=>entry.kind==='merging') ? ['合并音视频'] : []), ...(task.processing||task.history?.some(entry=>entry.kind==='processing') ? ['处理保存格式'] : []), '放进素材库'];
   const position = stopped?steps.length-1:task.status === 'completed' ? steps.length : task.status === 'parsing' ? 0 : task.status === 'ready' ? 1
     : task.status === 'queued' ? task.video?2:0 : task.status === 'downloading' ? task.processing ? steps.indexOf('处理保存格式') : task.merging ? 4 : 3 : -1;
   return <DetailSection title="进行到哪一步"><ol className="download-steps">
     {steps.map((step, index) => <li key={step} aria-current={position === index ? 'step' : undefined} data-complete={position > index || undefined} data-result={stopped&&position===index?task.canceling?'canceling':task.status:undefined}>
-      {position > index ? <CircleCheck aria-hidden="true" /> : stopped&&position===index ? task.canceling?<Spinner aria-hidden="true"/>:<CircleX aria-hidden="true"/> : <Circle aria-hidden="true" />}<div><span>{step}</span>{index===0&&task.status==='parsing'&&<ResolveStage task={task}/>}
+      {position > index ? <CircleCheck aria-hidden="true" /> : stopped&&position===index ? task.canceling?<Spinner aria-hidden="true"/>:<CircleX aria-hidden="true"/> : <Circle aria-hidden="true" />}<div><span>{step}</span>{task.status==='failed'&&index===position&&failureMessage&&<small className="download-step-error">{failureMessage}</small>}{index===0&&task.status==='parsing'&&<ResolveStage task={task}/>}
         {!stopped&&index===0&&task.status==='queued'&&!task.video&&<small>等待解析</small>}
         {index===1&&task.output_preset&&task.output_preset!=='original'?<small>{outputLabels[task.output_preset]}</small>:index===1&&format&&<small>{[format.container.toUpperCase(),format.width&&format.height?`${Math.min(format.width,format.height)}p`:null].filter(Boolean).join('，')}</small>}
         {!stopped&&index===steps.length-1&&(task.path||directory)&&<DetailText className="detail-path">{displayPath(task.path||directory)}</DetailText>}

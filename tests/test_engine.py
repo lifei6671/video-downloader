@@ -345,3 +345,11 @@ def test_identification_does_not_fetch_details_or_media(monkeypatch,url,resolver
     result=events[0][1]['result']
     assert result['kind']==kind and result['resolver']==actual
     assert result['video_id']==url.rsplit('/',1)[1]
+
+
+def test_metadata_keeps_full_public_description_separate_from_title():
+    description = '完整正文 ' + '#话题 ' * 40
+    value = engine.metadata({'id': '123', 'webpage_url': 'https://www.douyin.com/video/123',
+                             'title': '简短标题', 'description': description}, 'douyin')
+    assert value['title'] == '简短标题'
+    assert value['description'] == description

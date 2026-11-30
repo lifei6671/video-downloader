@@ -11,7 +11,7 @@ export interface VideoTranscript { task_id: string; operation_id: string; sequen
 export interface RuntimeStatus { platform: string; directory: string; tools: RuntimeTool[] }
 export interface RuntimeProgress { tool: RuntimeTool['id']; phase: 'downloading' | 'verifying' | 'installing'; downloaded_bytes: number; total_bytes: number }
 export interface ImageMeta { width?: number | null; height?: number | null; quality_source: 'original' | 'high_definition'; preview_filename?: string; filename?: string; bytes?: number; sha256?: string; video?: { filename: string; bytes: number; sha256: string } }
-export interface VideoFormat { requires_merge?: boolean; format_id: string; container: string; codec?: string | null; width?: number | null; height?: number | null; filesize?: number | null; filesize_approx?: number | null; fps?: number | null; tbr?: number | null }
+export interface VideoFormat { requires_merge?: boolean; format_id: string; container: string; codec?: string | null; audio_codec?: string | null; width?: number | null; height?: number | null; filesize?: number | null; filesize_approx?: number | null; fps?: number | null; tbr?: number | null }
 export type AuthorDownloadMode = 'full' | 'incremental';
 export interface AuthorBatch { queued: number; skipped: number }
 export interface AuthorScan {
@@ -53,13 +53,13 @@ export interface AuthorProfile {
   ip_location?: string | null;
   profile_updated_at?: number;
 }
-export interface Video { output_preset?:OutputPreset; output_container?:string; output_audio?:boolean; author_scan_id?: string; author_profile?: AuthorProfile; cookie_warning?: string; formats?: VideoFormat[]; selected_format_id?: string | null; platform: string; video_id: string; canonical_url: string; title?: string; author?: string; published_at?: number | null; published_date?: string; cover_url?: string; duration_ms?: number; width?: number | null; height?: number | null; filesize?: number | null; filesize_approx?: number | null; kind?: 'video' | 'image_album'; resolver?: Resolver; images?: ImageMeta[]; music?: { title?: string | null; author?: string | null } }
+export interface Video { output_preset?:OutputPreset; output_container?:string; output_audio?:boolean; author_scan_id?: string; author_profile?: AuthorProfile; cookie_warning?: string; formats?: VideoFormat[]; selected_format_id?: string | null; platform: string; video_id: string; canonical_url: string; title?: string; description?: string; author?: string; published_at?: number | null; published_date?: string; cover_url?: string; duration_ms?: number; width?: number | null; height?: number | null; filesize?: number | null; filesize_approx?: number | null; kind?: 'video' | 'image_album'; resolver?: Resolver; images?: ImageMeta[]; music?: { title?: string | null; author?: string | null } }
 export type ResolvePhase = 'checking_link' | 'checking_cache' | 'starting_engine' | 'loading_configuration' | 'resolving_link' | 'connecting_account' | 'fetching_metadata' | 'selecting_formats' | 'loading_preview' | 'loading_author' | 'finalizing' | 'cache_hit' | 'completed';
 export interface ResolveProgress { phase: ResolvePhase; steps: ResolvePhase[] }
 export type OutputPreset = 'mp4_best'|'mp4_1080'|'mp4_720'|'webm_best'|'mkv_best'|'original'|'mp3'|'aac'|'flac';
 export interface DownloadLog { at:number; kind:string; detail?:string }
 export interface ClipboardLink { url:string; platform:string }
-export interface Task { output_preset?:OutputPreset; history?:DownloadLog[]; processing?:boolean; resolve_progress?: ResolveProgress | null; insertion_id?: number; asset_id?: string | null; total_bytes_estimate?: number | null; telegram_link?: string | null; eta_seconds?: number | null; merging?: boolean; id: string; revision: number; status: Status; video: Video | null; bytes: number; total_bytes: number | null; speed_bps: number | null; error: string | null; path: string | null; created_at: number; download_requested_at?: number | null; completed_at: number | null; canceling: boolean; file_missing: boolean; queue_order: number | null; download_requested: boolean; duplicate_confirmed?: boolean; cover_path: string | null; cover_error: string | null; files: ImageMeta[]; completed_items: number | null; total_items: number | null; cache_hit: boolean; cached_at: number | null; cover_cached: boolean }
+export interface Task { source_url?:string|null; source_resolver?:Resolver|null; output_preset?:OutputPreset; history?:DownloadLog[]; processing?:boolean; resolve_progress?: ResolveProgress | null; insertion_id?: number; asset_id?: string | null; total_bytes_estimate?: number | null; telegram_link?: string | null; eta_seconds?: number | null; merging?: boolean; id: string; revision: number; status: Status; video: Video | null; bytes: number; total_bytes: number | null; speed_bps: number | null; error: string | null; path: string | null; created_at: number; download_requested_at?: number | null; completed_at: number | null; canceling: boolean; file_missing: boolean; queue_order: number | null; download_requested: boolean; duplicate_confirmed?: boolean; cover_path: string | null; cover_error: string | null; files: ImageMeta[]; completed_items: number | null; total_items: number | null; cache_hit: boolean; cached_at: number | null; cover_cached: boolean }
 export type AccountAuth = 'login' | 'manual';
 export interface BrowserIdentity { user_agent: string; client_hints: Record<string, string>; environment?: { platform: string; language: string; timezone: string; screen_width: number; screen_height: number; hardware_concurrency: number | null; device_memory: number | null } }
 export interface Profile { http_chunk_size?: number | null; bypass_proxy?: boolean; platform: string; user_agent: string; proxy: string | null; cookie_configured: boolean; login_configured?: boolean; account_auth?: AccountAuth | null; login_device?: BrowserIdentity }
@@ -439,7 +439,8 @@ const errors: Record<string, string> = {
   BROWSER_COOKIES_UNAVAILABLE: '请在平台账号设置中重新配置认证',
   MEDIA_MERGE_FAILED: 'FFmpeg 合并音视频失败，请检查本机 FFmpeg 和磁盘空间后重试。',
   FORMAT_UNAVAILABLE: '所选视频规格已不可用，请重新解析后选择；未自动降级。',
-  UNSUPPORTED_CONTENT: '此作品或所选引擎不支持解析，图集请使用自动或 DTK',
+  UNSUPPORTED_CONTENT: '当前解析方式暂不支持此作品',
+  DOUYIN_ALBUM_AUTH_REQUIRED: '匿名方式暂不支持此图集，请登录或设置 Cookie 后使用自动解析',
   CONFIG_INVALID: '配置格式有误，请检查 Cookie、代理或 User-Agent',
   NETWORK_ERROR: '网络连接失败，请检查网络或代理设置',
   ACCESS_DENIED: '平台拒绝访问，请检查 Cookie 或稍后重试',
@@ -450,7 +451,7 @@ const errors: Record<string, string> = {
   AUTHOR_SCAN_LIMIT: '已达到本次扫描的处理上限',
   AUTHOR_SCAN_NOT_FOUND: '找不到这次作者扫描',
   AUTHOR_SCOPE_CHANGED: '抖音登录或网络配置已变更，请重新扫描',
-  RISK_CONTROL: '平台要求验证或暂时限制当前网络出口；请在浏览器打开链接完成验证，或切换 TUN/代理出口后重试。',
+  RISK_CONTROL: '平台暂时限制访问，可尝试重新登录、更新 Cookie 或稍后重试',
   NOT_FOUND: '当前视频无法访问',
   TIMEOUT: '请求超时，请检查网络后重新解析',
   BROWSER_UNAVAILABLE: '无法创建公开视频解析窗口，请重新启动应用后重试',
