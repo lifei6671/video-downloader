@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadCategory, matchesDownloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod } from '../src/lib/workspace-views.ts';
+import { downloadCategory, matchesDownloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod, downloadTimestamp } from '../src/lib/workspace-views.ts';
 
 test('initial material selection prefers the latest completed video and supports remote/album-only libraries',()=>{
   const tasks=[{id:'old',completed_at:10,created_at:1,video:{kind:'video'}},{id:'album',completed_at:40,created_at:3,video:{kind:'image_album'}},{id:'new',completed_at:30,created_at:2,video:{kind:'video'}},{id:'audio',completed_at:50,created_at:4,video:{kind:'video',output_audio:true}}];
@@ -52,6 +52,19 @@ test('platform and search intersect without affecting unknown or Telegram identi
   assert.equal(matchesMedia({ id: 'v', video: { platform: 'youtube', title: 'Weekend', author: 'Artist' } }, 'youtube', ' artist '), true);
 });
 
+test('library-only removal retains downloads, prevents remote fallback and allows new downloads', () => {
+  const task={id:'old',status:'completed',download_requested:true,asset_id:'same'};
+  const tasks=[task,{...task,id:'new',asset_id:'another'}];
+  const assets=['same','remote'].map(asset_id=>({asset_id,asset_state:'active'}));
+  const hidden=new Set(['task:old','asset:remote']);
+  const before=structuredClone({tasks,assets});
+  assert.deepEqual(libraryRecords(tasks,assets,hidden),{tasks:[tasks[1]],assets:[]});
+  assert.deepEqual({tasks,assets},before);
+  const redownload={...task,id:'redownload'};
+  assert.deepEqual(libraryRecords([...tasks,redownload],assets,hidden).tasks,[tasks[1],redownload]);
+  assert.equal(libraryRecords(tasks,assets,new Set(['asset:same'])).tasks.length,2);
+});
+
 
 test('material time filters use local calendar days and exclude unknown or future times', () => {
   const now=new Date(2026,10,29,12,0,0),seconds=date=>date.getTime()/1000;
@@ -64,4 +77,14 @@ test('material time filters use local calendar days and exclude unknown or futur
   assert.equal(matchesMaterialPeriod(seconds(new Date(2026,9,31,0,0,0)),'30d',now),true);
   assert.equal(matchesMaterialPeriod(seconds(new Date(2026,9,30,23,59,59)),'30d',now),false);
   assert.equal(matchesMaterialPeriod(seconds(new Date(2026,10,30,0,0,0)),'30d',now),false);
+});
+
+test('download dates convert millisecond submission timestamps and preserve second-based legacy creation', () => {
+  const now=new Date(2026,10,30,12,0,0),today=now.getTime()/1000;
+  const submitted={created_at:today-864000,download_requested_at:now.getTime()-1000};
+  assert.equal(downloadTimestamp(submitted),today-1);
+  for(const period of ['today','7d','30d'])assert.equal(matchesMaterialPeriod(downloadTimestamp(submitted),period,now),true);
+  assert.equal(downloadTimestamp({created_at:today-1}),today-1);
+  assert.equal(downloadTimestamp({created_at:today-1,download_requested_at:null}),today-1);
+  assert.equal(matchesMaterialPeriod(downloadTimestamp({created_at:today-864000}),'7d',now),false);
 });

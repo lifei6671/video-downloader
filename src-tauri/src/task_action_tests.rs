@@ -2,6 +2,74 @@ use super::*;
 use crate::desktop_core::task_actions::Action;
 
 #[tokio::test]
+async fn library_removal_persists_without_touching_downloads_files_or_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let mut task = terminal(&app, "completed");
+    let path = root.path().join("keep.mp4");
+    std::fs::write(&path, b"keep video").unwrap();
+    task.path = Some(path.clone());
+    task.video = Some(
+        json!({"platform":"douyin","video_id":"123","canonical_url":"https://www.douyin.com/video/123","kind":"video"}),
+    );
+    publish(&mut app.inner.lock().unwrap(), task.clone(), &*app.emit).unwrap();
+    let task = app.list().into_iter().find(|t| t.id == task.id).unwrap();
+    let asset_id = task.asset_id.clone().unwrap();
+    let before_task = serde_json::to_value(&task).unwrap();
+    let before_asset = serde_json::to_value(app.backup_asset(&asset_id).unwrap()).unwrap();
+    for key in [format!("task:{}", task.id), format!("asset:{asset_id}")] {
+        app.set_library_record_hidden(&key, true).unwrap();
+        app.set_library_record_hidden(&key, true).unwrap();
+    }
+    assert_eq!(app.library_hidden_records().unwrap().len(), 2);
+    assert_eq!(serde_json::to_value(&app.list()[0]).unwrap(), before_task);
+    assert_eq!(
+        serde_json::to_value(app.backup_asset(&asset_id).unwrap()).unwrap(),
+        before_asset
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep video");
+    app.shutdown().await;
+    drop(app);
+    let app = core(root.path());
+    assert_eq!(app.library_hidden_records().unwrap().len(), 2);
+    assert_eq!(app.list()[0].status, Status::Completed);
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep video");
+    app.set_library_record_hidden(&format!("task:{}", task.id), false)
+        .unwrap();
+    assert_eq!(
+        app.library_hidden_records().unwrap(),
+        vec![format!("asset:{asset_id}")]
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn library_removal_rejects_non_materials_and_keeps_database_failures_visible() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let failed = terminal(&app, "failed");
+    for key in [
+        "invalid".into(),
+        "task:missing".into(),
+        "asset:missing".into(),
+        format!("task:{}", failed.id),
+    ] {
+        assert!(app.set_library_record_hidden(&key, true).is_err());
+    }
+    let task = terminal(&app, "completed");
+    app.inner.lock().unwrap().db.execute_batch("CREATE TRIGGER reject_library_hide BEFORE INSERT ON library_hidden_records BEGIN SELECT RAISE(ABORT,'fixture database failure'); END;").unwrap();
+    assert_eq!(
+        app.set_library_record_hidden(&format!("task:{}", task.id), true)
+            .unwrap_err()
+            .to_string(),
+        "DATABASE_ERROR"
+    );
+    assert!(app.library_hidden_records().unwrap().is_empty());
+    assert_eq!(app.list().len(), 2);
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn invalid_preview_history_is_removable_without_deleting_files() {
     for bulk in [false, true] {
         for video in [

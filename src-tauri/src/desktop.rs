@@ -136,6 +136,14 @@ fn error(error: anyhow::Error) -> String {
         .into()
 }
 #[tauri::command]
+fn library_hidden_records(core: State<AppCore>) -> Result<Vec<String>, String> {
+    core.library_hidden_records().map_err(error)
+}
+#[tauri::command]
+fn set_library_record_hidden(core: State<AppCore>, key: String, hidden: bool) -> Result<(), String> {
+    core.set_library_record_hidden(&key, hidden).map_err(error)
+}
+#[tauri::command]
 fn hide_asset_history(core: State<AppCore>, asset_id: String) -> Result<(), String> {
     yingqu_core::backup::lifecycle::hide_history(&core, &asset_id).map_err(error)
 }
@@ -1481,6 +1489,8 @@ fn main() {
             start_asset_transcription,
             copy_asset_transcript,
             hide_asset_history,
+            library_hidden_records,
+            set_library_record_hidden,
             release_local_video,
             delete_asset_and_backup,
             export_asset_transcript,

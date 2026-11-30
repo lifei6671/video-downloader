@@ -562,7 +562,8 @@ impl Core {
             CREATE TABLE IF NOT EXISTS commit_intents(task_id TEXT PRIMARY KEY,source TEXT NOT NULL,
                 target TEXT NOT NULL,size INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS task_staging(task_id TEXT PRIMARY KEY,path TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS download_replacements(task_id TEXT PRIMARY KEY,original TEXT NOT NULL);",
+            CREATE TABLE IF NOT EXISTS download_replacements(task_id TEXT PRIMARY KEY,original TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS library_hidden_records(record_key TEXT PRIMARY KEY);",
         )
         .context("DATABASE_ERROR")?;
         let has_manifest = schema_tx
@@ -989,6 +990,60 @@ impl Core {
 
     pub fn backup_assets(&self) -> Result<Vec<crate::backup::model::Asset>> {
         crate::backup::repository::list_assets(&self.inner.lock().unwrap().db)
+    }
+
+    /// Local library presentation only; download history and backup state stay intact.
+    pub fn library_hidden_records(&self) -> Result<Vec<String>> {
+        let inner = self.inner.lock().unwrap();
+        let mut query = inner
+            .db
+            .prepare("SELECT record_key FROM library_hidden_records ORDER BY record_key")
+            .context("DATABASE_ERROR")?;
+        let records = query
+            .query_map([], |row| row.get(0))
+            .context("DATABASE_ERROR")?
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .context("DATABASE_ERROR")?;
+        Ok(records)
+    }
+
+    pub fn set_library_record_hidden(&self, key: &str, hidden: bool) -> Result<()> {
+        let inner = self.inner.lock().unwrap();
+        match key.split_once(':') {
+            Some(("task", id)) => {
+                let task = inner
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == id)
+                    .context("TASK_NOT_FOUND")?;
+                if task.status != Status::Completed || !task.download_requested {
+                    bail!("TASK_BUSY");
+                }
+            }
+            Some(("asset", id)) => {
+                crate::backup::repository::asset(&inner.db, id)?
+                    .context("BACKUP_ASSET_NOT_FOUND")?;
+            }
+            _ => bail!("INVALID_INPUT"),
+        }
+        if hidden {
+            inner
+                .db
+                .execute(
+                    "INSERT OR IGNORE INTO library_hidden_records(record_key) VALUES(?)",
+                    [key],
+                )
+                .context("DATABASE_ERROR")?;
+        } else {
+            inner
+                .db
+                .execute(
+                    "DELETE FROM library_hidden_records WHERE record_key=?",
+                    [key],
+                )
+                .context("DATABASE_ERROR")?;
+        }
+        Ok(())
     }
     /// Register local history only while the selected backup worker is ready.
     /// Existing space membership, cancellation and deletion evidence always win.

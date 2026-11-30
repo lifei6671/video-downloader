@@ -9,6 +9,7 @@ let proxies=JSON.parse(sessionStorage.getItem('profile-proxies')||'null')||Objec
 const state={calls:[],loginCalls:[],cancelLogin:false,youtubeOpens:0,failSave:false,failCookie:false,failProxy:false,holdProxy:false,releaseProxy:()=>{},holdSave:false,release:()=>{},snapshot:()=>structuredClone({settings,cookies,proxies})};
 window.platformSettingsTest=state;
 api.settings=async()=>structuredClone(settings);
+api.libraryHidden=async()=>[];
 api.tasks=async()=>[];
 api.subscribe=async()=>()=>{};
 api.cookie=async platform=>{if(state.failCookie)throw 'DATABASE_ERROR';return cookies[platform]};

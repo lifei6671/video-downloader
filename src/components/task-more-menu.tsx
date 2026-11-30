@@ -14,7 +14,7 @@ export type CoverMenuActions = {
   copy: () => void;
 };
 
-export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, removeAction = 'menu', deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children }: {
+export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, removeLabel = '从列表移除', removeAction = 'menu', deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children }: {
   task: Task;
   children?: ReactNode;
   transcript?: { label: string; open: (returnFocus: HTMLElement | null) => void };
@@ -31,6 +31,7 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
   copy: () => void;
   copyPath: () => void;
   remove: () => void;
+  removeLabel?: string;
   removeAction?: 'menu' | 'button' | 'hidden';
   deleteFile?: () => void;
   deleteBackup?: boolean;
@@ -69,7 +70,7 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
       {waitingCancel && <Item onSelect={waitingCancel}><X />取消等待</Item>}
       {cancel && <Item disabled={busy || task.canceling} onSelect={() => cancel(context ? row.current : trigger.current)}><X />{task.canceling ? '正在取消…' : '取消下载'}</Item>}
       {menuRemovable && (hasFile || hasLink || transcript || coverActions) && <Separator />}
-      {menuRemovable && <Item disabled={busy} onSelect={remove}><ListX />从列表移除</Item>}
+      {menuRemovable && <Item disabled={busy} onSelect={remove}><ListX />{removeLabel}</Item>}
       {hasFile && release && <Item disabled={busy} onSelect={release}><Trash2 />释放本机空间</Item>}
       {deleteFile && (hasFile || deleteBackup) && <Item variant="destructive" disabled={busy} onSelect={deleteFile}>
         <Trash2 />{task.video?.kind === 'image_album' ? '删除本地图集' : deleteBackup ? '从当前同步库删除' : '删除本地视频'}

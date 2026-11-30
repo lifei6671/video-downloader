@@ -13,6 +13,7 @@ const rows=['douyin','tiktok','youtube','telegram','legacy','missing','broken','
  id,revision:1,status:id==='telegram'?'queued':'completed',download_requested:true,video:{platform:['legacy','missing','broken','album','broken-album'].includes(id)?'douyin':id,video_id:'123',title:id+' cover'+(fit?' '+ '用于验证封面长标题不应撑宽预览浮层。'.repeat(12):''),kind:id.includes('album')?'image_album':'video',images:id.includes('album')?[{quality_source:'original',filename:'001.png'}]:undefined},
  bytes:100,total_bytes:100,speed_bps:null,error:null,path:null,created_at:10-index,completed_at:20,canceling:false,file_missing:false,queue_order:null,cover_path:id==='legacy'?'C:\\fixture.cover.png':null,cover_error:null,files:[],cache_hit:false,cached_at:null,cover_cached:!['legacy','missing','album'].includes(id)
 }));
+api.libraryHidden=async()=>[];
 api.tasks=async()=>structuredClone(rows);
 api.settings=async()=>({download_directory:'C:\\TestVideos',max_downloads:2,profiles:['douyin','tiktok','youtube'].map(platform=>({platform,user_agent:'fixture',proxy:null,cookie_configured:false}))});
 api.subscribe=async()=>()=>{};

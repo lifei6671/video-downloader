@@ -21,6 +21,16 @@ const control = {loaded:false,calls:[],holdEvents:scenario === 'delayed',holdRef
 window.backgroundTest = control;
 api.openSourceLink = async url => { control.calls.push({type:'open-source',url}); };
 control.api = api;
+let hiddenLibraryRecords=JSON.parse(sessionStorage.getItem('fixture-library-hidden')??'[]');
+api.libraryHidden=async()=>[...hiddenLibraryRecords];
+api.setLibraryHidden=async(key,hidden)=>{
+  control.calls.push({type:'library-hidden',key,hidden});
+  if(control.failLibraryRemoval)throw 'DATABASE_ERROR';
+  const keys=new Set(hiddenLibraryRecords);
+  if(hidden)keys.add(key);else keys.delete(key);
+  hiddenLibraryRecords=[...keys];
+  sessionStorage.setItem('fixture-library-hidden',JSON.stringify(hiddenLibraryRecords));
+};
 control.emit = task => listener(structuredClone(task));
 control.setSnapshot = snapshot => { tasks = structuredClone(snapshot); };
 if (scenario === 'parse-controls') {
@@ -526,5 +536,6 @@ if(['task-problems','account-retry','failure-stages'].includes(scenario)) {
   api.retry=async id=>{control.calls.push({type:'retry',id,accountAuth:profiles[0].account_auth});if(control.retryFailure)throw 'NETWORK_ERROR';const task=tasks.find(t=>t.id===id);Object.assign(task,{status:control.retryReturnedFailure?'failed':'parsing',error:control.retryReturnedFailure?'NETWORK_ERROR':null,revision:task.revision+1});listener(structuredClone(task));return structuredClone(task);};
   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{control.calls.push({type:'copy-error',text});}}});
 }
+if(scenario==='visual-list-library-controls')tasks=tasks.filter(task=>task.status==='completed').slice(0,8);
 await import('/src/main');
 </script></body></html>

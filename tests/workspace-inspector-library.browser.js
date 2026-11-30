@@ -129,11 +129,11 @@ async page=>{
   await load('visual-list');await page.locator('[data-task-id="visual-1"] .task-row-title').click();await detail().waitFor();
   const steps=detail().locator('.download-steps'),body=steps.locator('..');
   await page.waitForFunction(()=>[...document.querySelectorAll('.inspector-section [data-slot=accordion-content]')].every(n=>n.getAnimations().every(a=>a.playState==='finished')));
-  const before=await body.boundingBox();
+  const before=await body.boundingBox(),stageCount=await steps.locator('li').count();
   await page.evaluate(()=>{const task=window.backgroundTest.snapshot().find(t=>t.id==='visual-1');window.backgroundTest.emit({...task,revision:task.revision+1,merging:true});});
   await steps.getByText('合并音视频',{exact:true}).waitFor();
   const after=await body.boundingBox();
-  check(after.height>before.height&&await body.evaluate(n=>n.scrollHeight<=n.clientHeight+1),'expanded information clipped new merge stage');
+  check(await steps.locator('li').count()===stageCount&&after.height>=before.height&&await body.evaluate(n=>n.scrollHeight<=n.clientHeight+1),'complete timeline clipped the updated merge stage');
   await page.emulateMedia({reducedMotion:'reduce'});await detail().getByRole('button',{name:'进行到哪一步',exact:true}).click();
   await detail().locator('[data-slot=accordion-content]').first().waitFor({state:'hidden'});
   await detail().getByRole('button',{name:'进行到哪一步',exact:true}).click();
