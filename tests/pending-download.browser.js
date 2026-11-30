@@ -38,12 +38,20 @@ async page => {
     await page.waitForTimeout(400);check(parseFloat(await clock.textContent())>initial,'elapsed time does not advance');
     const progress=row().getByRole('progressbar');
     check(await progress.getAttribute('aria-valuenow')===null,'preparation invents a percentage');
-    const bar=progress.locator('[data-slot=progress-indicator]');
+    const indicator=progress.locator('[data-slot=progress-indicator]');
+    const bar=progress.locator('[data-slot=progress-shimmer]');
+    check(await indicator.count()===1,'normal progress indicator disappeared');
+    check(await indicator.evaluate(n=>getComputedStyle(n).animationName)==='none','sheen replaced the normal progress indicator');
+    check(await progress.evaluate(n=>getComputedStyle(n).backgroundColor!=='rgba(0, 0, 0, 0)'),'progress track disappeared');
+    check(await bar.evaluate(n=>{
+      const probe=document.createElement('span');probe.style.background='linear-gradient(90deg,transparent,color-mix(in srgb,var(--blue-9) 50%,transparent),transparent)';n.parentElement.append(probe);
+      const ok=getComputedStyle(n).backgroundImage===getComputedStyle(probe).backgroundImage;probe.remove();return ok;
+    }),'sheen lost its translucent blue gradient');
     check(await bar.evaluate(n=>getComputedStyle(n).animationName)==='download-pending-sweep','preparation sheen is missing');
     const before=await bar.evaluate(n=>getComputedStyle(n).transform);await page.waitForTimeout(150);
     check(await bar.evaluate(n=>getComputedStyle(n).transform)!==before,'sheen is not moving');
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'pending row overflows window');
-    await page.screenshot({path:`.local/pending-download/pending-${width}.png`});
+    await page.screenshot({path:`.local/detail-progress/pending-${width}.png`});
     await page.emulateMedia({reducedMotion:'reduce'});
     check(await bar.evaluate(n=>getComputedStyle(n).animationName)==='none','reduced motion still animates');
     await page.emulateMedia({reducedMotion:'no-preference'});
@@ -66,6 +74,8 @@ async page => {
     check(parseFloat(await clock.textContent())<10,'elapsed time incorrectly uses an old preview or creation timestamp');
     await emit({bytes:1024,total_bytes:2048});
     await row().locator('.download-pending-status').waitFor({state:'detached'});
+    check(await row().getByRole('progressbar').getAttribute('aria-valuenow')==='50','normal byte progress was lost');
+    check(await row().locator('[data-slot=progress-shimmer]').count()===0,'preparation sheen survives actual transfer');
     check(await row().locator('.task-row-title').textContent()==='已识别的作品','actual transfer did not restore the video title');
     check(await page.evaluate(()=>window.pendingTimerIds.size)===0,'pending clock survives actual download');
     await emit({status:'parsing',bytes:0,video:null,history:[{kind:'reading',at:Date.now()}]});

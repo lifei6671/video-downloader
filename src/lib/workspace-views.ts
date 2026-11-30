@@ -8,6 +8,11 @@ export function downloadCategory(task: Task): DownloadCategory {
   return 'run';
 }
 
+export function matchesDownloadCategory(task: Task, category: DownloadCategory) {
+  if (task.status === 'failed') return category === 'run' || category === 'failed';
+  return downloadCategory(task) === category;
+}
+
 export function matchesMedia(task: Task, platform: string, query: string) {
   const video = task.video;
   const source = video?.platform ?? (task.telegram_link ? 'telegram' : undefined);

@@ -501,12 +501,21 @@ if(scenario==='inspector-history') {
   api.backupSyncEnabled=async()=>qa.enabled;api.backupAssets=async()=>structuredClone(qa.assets);api.backupOperations=async()=>structuredClone(qa.operations);
   window.inspectorHistory=qa;
 }
-if(['task-problems','account-retry'].includes(scenario)) {
+if(['task-problems','account-retry','failure-stages'].includes(scenario)) {
   const source=(id,error,url)=>({...structuredClone(original),id,status:'failed',download_requested:true,error,video:null,source_url:url});
   tasks=[source('problem-album','DOUYIN_ALBUM_AUTH_REQUIRED','https://v.douyin.com/album-test/'),
     source('problem-unsupported','UNSUPPORTED_CONTENT','https://youtu.be/abcdefghijk'),
     source('problem-protected','WEIXIN_MEDIA_PROTECTED','https://weixin.qq.com/s/fixture'),
     source('problem-network','NETWORK_ERROR','https://www.tiktok.com/@test/video/123')];
+  if(scenario==='failure-stages') {
+    const history=kinds=>kinds.map((kind,index)=>({kind,at:Date.now()-10000+index*1000,...(kind==='failed'?{detail:'NETWORK_ERROR'}:kind==='link_added'?{detail:'https://v.douyin.com/fixture/'}:{})}));
+    tasks=[source('problem-album','DOUYIN_ALBUM_AUTH_REQUIRED','https://v.douyin.com/album-test/'),
+      ...['download','processing','retry'].map(kind=>({...source('problem-'+kind,'NETWORK_ERROR','https://v.douyin.com/fixture/'),video:{...structuredClone(video),platform:'douyin'}}))];
+    tasks[0].history=history(['started','link_added','reading','failed']);
+    tasks[1].history=history(['started','reading','ready','queued','downloading','failed']);
+    tasks[2].history=history(['started','reading','ready','queued','downloading','processing','failed']);
+    tasks[3].history=history(['started','reading','ready','queued','downloading','processing','failed','reading','failed']);
+  }
   const settings=api.settings;
   const profiles=['douyin','youtube','weixin','tiktok','bilibili','xiaohongshu'].map(platform=>({platform,user_agent:'fixture',proxy:null,cookie_configured:false,login_configured:false,account_auth:null}));
   let manualCookie='';

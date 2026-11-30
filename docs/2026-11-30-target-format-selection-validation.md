@@ -39,3 +39,13 @@ FFprobe 探测实际文件后按流决定：同容器且全部兼容时保留原
 Windows 原生预览已启动，PID `11384`；EXE SHA256：`C7024F5DD4C8C01104E5C499F8ECA01E01EE1FF6CF9BC77AFDE9842C4AAE8779`。实际窗口检查记录见本地交付上下文。
 
 独立审查第一轮补齐音频未知视频尺寸边界：目标为音频时，中和排序首项的视频尺寸已知优势，避免已知尺寸但不匹配的音轨优先；MP3/AAC/FLAC 已补对应回归。视频目标的尺寸规则保持原样。
+
+
+## 手动来源与音频时长回归修复
+
+- 重试显式传入的来源 ID 与自动匹配在解析收尾处互斥：显式 ID 优先恢复，未指定才按输出预设选择。普通首次解析保持原自动匹配；来源 ID 不存在时继续返回 FORMAT_UNAVAILABLE，不静默降级。
+- 音频提交只强制清空 width/height；duration_ms 只在输出提供时覆盖，缺失时沿用已知解析时长。不增加探测进程、转码或依赖。
+- `retry_preserves_manual_source_for_non_original_outputs` 在真实 Core、临时数据库和离线引擎中覆盖 MP4 下用户选择 4K H.265、取消/失败后重试继续入队、全局预设变更不影响原任务，以及来源消失时报错。占用队列的原格式夹具避免自动启动高分辨率转码；不触网。
+- `real_audio_output_commits_playable_file_history_and_backup_identity` 显式使用本机已有 FFmpeg/FFprobe，以合成 1 秒视频分别保存 MP3、AAC、FLAC，检查实际文件、宽高清空、任务和素材备份时长，以及重启后的持久值。该集成依赖仍按现有约定默认忽略，须使用 `cargo test --manifest-path src-tauri/Cargo.toml --lib --features desktop,probe real_audio_output_commits -- --ignored` 单独执行。
+- 两项测试均先在旧代码复现失败，再于修复后通过。相关核心回归 130 passed、3 ignored；上述 FFmpeg 音频集成单独执行 1 passed，覆盖三个输出格式；Clippy 与 Windows Debug 编译启动通过。原先“手动来源与重启”测试未覆盖重试，现已补上该缺口。相关回归、Clippy、Windows 编译与进程身份证据保存在 `.local/source-duration/`。
+- 本轮保留此前未提交的失败详情与输入校验工作；不提交、推送、合并或发布。测试不使用真实账号或平台链接下载，macOS 原生未验收。

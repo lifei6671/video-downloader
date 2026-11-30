@@ -857,6 +857,12 @@ async fn resolve_video(
     input: String,
     resolver: Option<String>,
 ) -> Result<Task, String> {
+    if input.trim().is_empty() || input.len() > 8192 {
+        return Err("INVALID_INPUT".into());
+    }
+    if yingqu_core::clipboard_links::candidate(&input).is_none() {
+        return Err("UNSUPPORTED_PLATFORM".into());
+    }
     core.resolve_with_resolver(input, resolver.unwrap_or_else(|| "auto".into()))
         .map_err(error)
 }

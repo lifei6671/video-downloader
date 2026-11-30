@@ -14,7 +14,7 @@ export type CoverMenuActions = {
   copy: () => void;
 };
 
-export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children }: {
+export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, removeAction = 'menu', deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children }: {
   task: Task;
   children?: ReactNode;
   transcript?: { label: string; open: (returnFocus: HTMLElement | null) => void };
@@ -31,6 +31,7 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
   copy: () => void;
   copyPath: () => void;
   remove: () => void;
+  removeAction?: 'menu' | 'button' | 'hidden';
   deleteFile?: () => void;
   deleteBackup?: boolean;
   release?: () => void;
@@ -45,7 +46,9 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
   const hasFile = task.status === 'completed' && !task.file_missing;
   const hasLink = !!(task.video || task.telegram_link);
   const removable = ['completed', 'failed', 'canceled'].includes(task.status);
-  const available = hasFile || hasLink || removable || !!cancel || !!coverActions;
+  const menuRemovable = removable && (context || removeAction === 'menu');
+  const directRemove = !context && removable && removeAction === 'button';
+  const available = hasFile || hasLink || menuRemovable || !!cancel || (!busy && !!waitingCancel) || !!locateMaterial || !!coverActions || !!backupActions;
   const items = <>
       {hasFile && <Item disabled={busy} onSelect={reveal}><FolderOpen />在文件资源管理器中显示</Item>}
       {locateMaterial && <Item disabled={busy} onSelect={locateMaterial}><Library />在素材库查看</Item>}
@@ -65,8 +68,8 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
       </>}
       {waitingCancel && <Item onSelect={waitingCancel}><X />取消等待</Item>}
       {cancel && <Item disabled={busy || task.canceling} onSelect={() => cancel(context ? row.current : trigger.current)}><X />{task.canceling ? '正在取消…' : '取消下载'}</Item>}
-      {removable && (hasFile || hasLink || transcript || coverActions) && <Separator />}
-      {removable && <Item disabled={busy} onSelect={remove}><ListX />从列表移除</Item>}
+      {menuRemovable && (hasFile || hasLink || transcript || coverActions) && <Separator />}
+      {menuRemovable && <Item disabled={busy} onSelect={remove}><ListX />从列表移除</Item>}
       {hasFile && release && <Item disabled={busy} onSelect={release}><Trash2 />释放本机空间</Item>}
       {deleteFile && (hasFile || deleteBackup) && <Item variant="destructive" disabled={busy} onSelect={deleteFile}>
         <Trash2 />{task.video?.kind === 'image_album' ? '删除本地图集' : deleteBackup ? '从当前同步库删除' : '删除本地视频'}
@@ -100,11 +103,13 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
       });
     }}>{items}</ContextMenuContent>
   </ContextMenu>;
-  if (!available) return null;
-  return <DropdownMenu>
+  if (!available && !directRemove) return null;
+  return <>{available&&<DropdownMenu>
     <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
       <Button ref={trigger} className="task-icon-action" size="icon" variant="ghost" aria-label="更多操作" disabled={busy}><MoreHorizontal aria-hidden="true" /></Button>
     </DropdownMenuTrigger></TooltipTrigger><TooltipContent>更多操作</TooltipContent></Tooltip>
     <DropdownMenuContent collisionPadding={8} className="task-action-menu" align="end" aria-label="任务操作">{items}</DropdownMenuContent>
-  </DropdownMenu>;
+  </DropdownMenu>}
+    {directRemove&&<Tooltip><TooltipTrigger asChild><Button className="task-icon-action" size="icon" variant="ghost" aria-label="移除下载记录" disabled={busy} onClick={remove}><Trash2 aria-hidden="true"/></Button></TooltipTrigger><TooltipContent>从下载列表移除</TooltipContent></Tooltip>}
+  </>;
 }

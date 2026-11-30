@@ -478,6 +478,9 @@ impl Core {
         if input.trim().is_empty() || input.len() > 8192 {
             bail!("INVALID_INPUT");
         }
+        if crate::clipboard_links::candidate(&input).is_none() {
+            bail!("UNSUPPORTED_PLATFORM");
+        }
         {
             let mut inner = self.inner.lock().unwrap();
             if inner.author_scan.is_none() {
@@ -490,7 +493,7 @@ impl Core {
             .filter(|url| match url.host_str() {
                 Some("v.douyin.com") => true,
                 Some("douyin.com" | "www.douyin.com") => url.path().starts_with("/user/"),
-                Some("www.iesdouyin.com") => url.path().starts_with("/share/user/"),
+                Some("iesdouyin.com" | "www.iesdouyin.com") => url.path().starts_with("/share/user/"),
                 _ => false,
             });
         if let Some(url) = route {
@@ -951,7 +954,7 @@ impl Core {
             if let Some(original) = original {
                 redownload::remember(&tx, original, None)?;
             }
-            persist_published(&tx, task)?;
+            persist_published(&tx, task, None)?;
         }
         if !queued.is_empty() {
             tx.execute(
@@ -1148,6 +1151,23 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn unsupported_input_never_creates_a_download_task_or_author_draft() {
+        let root = tempfile::tempdir().unwrap();
+        let core = open(root.path(), "tests/fixtures/desktop_engine.py");
+        for input in ["地方", "abc", "https://example.com/video/123", "https://v.douyin.com/", "https://www.douyin.com/video/", "https://www.bilibili.com/video/BV1"] {
+            assert_eq!(core.resolve_download_link(input.into(), "auto".into()).await.err().unwrap().to_string(), "UNSUPPORTED_PLATFORM");
+            assert!(core.list().is_empty());
+            assert!(core.inner.lock().unwrap().author_scan.is_none());
+            assert!(core.inner.lock().unwrap().author_draft.is_none());
+        }
+        let source = "https://v.douyin.com/fixture-retry-permission/";
+        let task = core.resolve_with_resolver(source.into(), "dtk".into()).unwrap();
+        let stored = core.list().into_iter().find(|t|t.id==task.id).unwrap();
+        assert!(stored.history.iter().any(|entry|entry.kind=="link_added" && entry.detail.as_deref()==Some(source)));
+        core.shutdown().await;
     }
 
     #[tokio::test]

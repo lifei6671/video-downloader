@@ -1,4 +1,4 @@
-"""Single-video yt-dlp adapter. No business state, credentials on disk, or raw logs."""
+"""Single-video yt-dlp adapter. No business state or credentials on disk; diagnostics are bounded and sanitized."""
 import functools
 import http.client
 import math
@@ -20,6 +20,7 @@ from yt_dlp.version import __version__
 
 from network import GuardedRH, TargetError, MediaRangeError, validate_client_hints, validate_browser_environment
 from cookie_scope import scoped_jar
+from diagnostics import sanitize_diagnostic
 from douyin import DouyinIE, video_id as douyin_video_id
 from local_tools import installed_tool, javascript_runtime
 import runtime_dependencies
@@ -48,9 +49,10 @@ plugin_dirs.value = []
 
 
 class EngineError(Exception):
-    def __init__(self, code, stage='engine'):
+    def __init__(self, code, stage='engine', diagnostic=None):
         super().__init__(code)
         self.code, self.stage = code, stage
+        self.diagnostic = diagnostic
 
 
 def error_code(error=None, message=''):
@@ -105,18 +107,27 @@ def error_code(error=None, message=''):
 
 
 class SafeLogger:
-    def __init__(self):
+    def __init__(self, params=None):
         self.code = 'UPSTREAM_CHANGED'
+        self.params = params
+        self.messages = []
+
+    @property
+    def diagnostic(self):
+        return '\n'.join(self.messages)[-4096:] or None
 
     def debug(self, message, **kwargs):
         pass
 
     info = debug
-    warning = debug
+    def warning(self, message, **kwargs):
+        if text := sanitize_diagnostic(message, self.params):
+            self.messages.append(text)
+            self.messages = self.messages[-8:]
 
     def error(self, message, **kwargs):
-        # Only stable, bounded codes leave this process. No upstream free text.
         self.code = error_code(sys.exception(), message)
+        self.warning(message)
 
 
 def progress_number(value, maximum, *, integer=False, positive=False):
@@ -401,7 +412,7 @@ def input_identity(platform, url, resolver, source_url):
 
 def operate_weixin(method, params, emit, phase, url, ua, cookies, proxy, preview, stage, expected):
     import local_media
-    logger = SafeLogger()
+    logger = SafeLogger(params)
     downloading = method == 'download_video'
     progress = DownloadProgress(emit)
     options = dict(proxy=proxy or '', http_headers={'User-Agent': ua}, logger=logger,
@@ -484,7 +495,7 @@ def operate_weixin(method, params, emit, phase, url, ua, cookies, proxy, preview
         code = error_code(error)
         if isinstance(error, DownloadError) and code == 'UPSTREAM_CHANGED':
             code = logger.code
-        raise EngineError(code, 'weixin') from None
+        raise EngineError(code, 'weixin', logger.diagnostic) from None
 
 
 def operate(method, params, emit):
@@ -593,7 +604,7 @@ def operate(method, params, emit):
 
     progress = DownloadProgress(emit)
 
-    logger = SafeLogger()
+    logger = SafeLogger(params)
     options = dict(proxy=proxy or '', http_headers={'User-Agent': ua},
         logger=logger, quiet=True, noprogress=True, cachedir=False, noplaylist=True,
         allowed_extractors={'douyin': ['Douyin$'], 'youtube': ['Youtube$'], 'bilibili': ['BiliBili$'],
@@ -787,7 +798,7 @@ def operate(method, params, emit):
         code = error_code(error)
         if code == 'UPSTREAM_CHANGED':
             code = 'MEDIA_MERGE_FAILED' if progress.merging else logger.code
-        raise EngineError(code, 'yt_dlp') from None
+        raise EngineError(code, 'yt_dlp', logger.diagnostic) from None
     except TargetError as error:
         raise EngineError(error.code, 'network_target') from None
     except RequestError as error:

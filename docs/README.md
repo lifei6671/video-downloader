@@ -2,6 +2,8 @@
 
 - [运行依赖自定义下载位置](2026-11-30-runtime-directory-validation.md)：自动创建应用目录、旧依赖复用、选择取消与错误、重启保持及验证范围。
 
+- [下载详情操作与蓝色扫光验证](2026-11-30-download-detail-progress-validation.md)：失败步骤、直接移除、默认展开记录、完成自动收起与保留进度轨道。
+
 - [下载失败提示与账号恢复入口验证](2026-11-30-download-problem-guidance-validation.md)：类型说明、平台账号设置、原任务重试及匿名图集提示。
 
 - [目标格式优先与避免重复编码验证](2026-11-30-target-format-selection-validation.md)：MP4/WebM 源适配、独立音视频流复制、清晰度上限与手动规格保留。
@@ -88,3 +90,5 @@
 - [Fun-ASR-Nano Windows CUDA](cuda-acceleration.md)：独立 VAD、版本选择与下载边界；[本轮验证](nano-cuda-validation.md)。
 
 - [多设备同步使用与维护](multi-device-sync-operations.md)：空间、冲突、删除、v1 升级与隔离验证；[本轮记录](r2-sync-validation.md)。
+
+- [失败详情与输入校验验收](2026-11-30-failure-detail-input-validation.md)

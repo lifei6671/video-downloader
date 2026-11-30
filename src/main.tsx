@@ -6,8 +6,8 @@ import { ComposerLinkHint } from '@/components/composer-link-hint';
 import { shareLinkHint } from '@/lib/share-link-hint';
 import { ClipboardSuggestion } from '@/components/clipboard-suggestion';
 import { DownloadHistory } from '@/components/download-history';
-import { RefreshCw, Cloud, Library, ArrowUp, Plus, LayoutGrid, List, ChevronDown, CircleHelp, SlidersHorizontal } from 'lucide-react';
-import { downloadCategory, matchesMedia, libraryRecords, latestMaterialKey, matchesMaterialPeriod, type MaterialPeriod, type DownloadCategory } from '@/lib/workspace-views';
+import { RefreshCw, Cloud, Library, ArrowUp, Plus, LayoutGrid, List, ChevronDown, CircleHelp, CircleAlert, SlidersHorizontal } from 'lucide-react';
+import { downloadCategory, matchesDownloadCategory, matchesMedia, libraryRecords, latestMaterialKey, matchesMaterialPeriod, type MaterialPeriod, type DownloadCategory } from '@/lib/workspace-views';
 import { WorkspaceDetail, DetailText, DetailLocation, PublicationTime, DownloadSteps, DetailSection } from '@/components/workspace-detail';
 import { DesktopFrame, useDesktopLayout } from '@/components/desktop-frame';
 import { InspectorVideoPreview } from '@/components/inspector-video-preview';
@@ -1031,11 +1031,21 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const [downloadSearch, setDownloadSearch] = useState('');
   const [downloadDetailId, setDownloadDetailId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const inspectorOpen = page === 'tasks' || detailOpen;
   const [inlinePlayback,setInlinePlayback]=useState<string|null>(null);
   const detailTrigger = useRef<HTMLElement | null>(null);
-  useEffect(() => { if (selected) { setDownloadDetailId(selected); setDetailOpen(true); } }, [selected]);
+  useEffect(() => {
+    if (!selected) return;
+    const task = tasksRef.current.find(item => item.id === selected);
+    const submitted = submittedInput.current;
+    const awaitingReplacement = submitted?.taskId === selected && submitted.replacedRequestAt !== undefined && !!task
+      && (task.revision <= submitted.afterRevision || (submitted.replacedRequestAt !== undefined
+        && submitted.replacedRequestAt === (task.download_requested_at ?? null)));
+    setDownloadDetailId(selected);
+    setDetailOpen(awaitingReplacement || task?.status !== 'completed' || !!task.error);
+  }, [selected]);
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
-  useEffect(()=>setInlinePlayback(null),[page,downloadDetailId,selectedRow,detailOpen,mediaEntry]);
+  useEffect(()=>setInlinePlayback(null),[page,downloadDetailId,selectedRow,inspectorOpen,mediaEntry]);
   const [revealMaterialId, setRevealMaterialId] = useState<string | null>(null);
   const [revealMaterialRequest, setRevealMaterialRequest] = useState(0);
   const [clearHistoryPlatform, setClearHistoryPlatform] = useState<string | null>(null);
@@ -1079,6 +1089,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         const previous = lastStatuses.current.get(task.id);
         if (task.status === 'completed') {
           if (!task.error && (previous?.status !== 'completed' || previous.download_requested_at !== task.download_requested_at)) {
+            if (downloadDetailId === task.id) setDetailOpen(false);
             toast.success('下载完成', { id: task.id, description: `${task.video?.title||'视频'}，已放入素材库`, duration: 5000, action:{label:'查看',onClick:()=>showMaterial(task)} });
           } else if (previous && task.error && task.error !== 'CANCELED'
             && (previous.status !== 'completed' || previous.error !== task.error)) {
@@ -1101,7 +1112,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       }
       setSelected(null);
     }
-  }, [tasks, connected, selectedTask]);
+  }, [tasks, connected, selectedTask, downloadDetailId]);
   useEffect(() => {
     if (author || current?.status !== 'ready' || promptedDuplicates.current.has(duplicatePromptKey(current))) return;
     const previous = previousDownload(tasks, current);
@@ -1322,6 +1333,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     event?.preventDefault();
     if (pasting || busy || parsing || authorScanning) return;
     if (!source.trim()) { toast.info('请输入分享链接', { id: 'empty-share-link' }); inputRef.current?.focus(); return; }
+    if (!shareLinkHint(source, settings.output_preset??'mp4_best')) { toast.error('链接不完整或暂不支持，请检查分享链接', {id:'unsupported-share-link'}); inputRef.current?.focus(); return; }
     const generation = ++authorParseGeneration.current;
     setDownloadStatus('run'); setDownloadPlatform('all'); setDownloadSearch(''); setResolveSource(source); setResolveSubmitting(true); setResolveRequestError(''); setBusy(true);
     setAuthorResult(null);
@@ -1397,27 +1409,27 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const resetDownloadFilters=()=>{setDownloadSearch('');setDownloadPlatform('all');requestAnimationFrame(()=>taskSearchRef.current?.focus());};
   const filteredDownloads = allTaskRows.filter(task => matchesMedia(task, downloadPlatform, downloadSearch));
   const downloadCounts: Record<TaskStatusFilter, number> = { run: 0, completed: 0, failed: 0, canceled: 0 };
-  for (const task of filteredDownloads) if (!removedIds.current.has(task.id)) downloadCounts[downloadCategory(task)]++;
-  const downloadRows = filteredDownloads.filter(task => downloadCategory(task) === downloadStatus).sort(orderedTasks);
+  for (const task of filteredDownloads) if (!removedIds.current.has(task.id)) {
+    for (const category of ['run','completed','failed','canceled'] as const) if (matchesDownloadCategory(task,category)) downloadCounts[category]++;
+  }
+  const downloadRows = filteredDownloads.filter(task => matchesDownloadCategory(task,downloadStatus)).sort(orderedTasks);
   const libraryTask = materials.tasks.find(task => task.id === selectedRow && !removedIds.current.has(task.id));
   const libraryAsset = materials.assets.find(asset => `asset:${asset.asset_id}` === selectedRow);
   const latestMaterial = latestMaterialKey(materials.tasks,materials.assets);
   useEffect(()=>{
     if(page!=='tasks'||activeAuthor)return;
     if(!libraryTask&&!libraryAsset)setSelectedRow(latestMaterial);
-    setDetailOpen(true);
   },[page,!!activeAuthor,libraryTask?.id,libraryAsset?.asset_id,latestMaterial]);
   const inspectedTask = page === 'download'
     ? allTaskRows.find(task => task.id === downloadDetailId && !removedIds.current.has(task.id))
     : libraryTask;
   const inspectedAsset = page === 'tasks' ? libraryAsset : undefined;
   function showMaterial(task: Task) {
-    setSearch('');setTaskPlatform('all');setTaskStatus('all');setMaterialKind('all');setMaterialPeriod('all');setSelectedRow(task.id);setRevealMaterialId(task.id);setRevealMaterialRequest(value=>value+1);setPage('tasks');setDetailOpen(true);
+    setSearch('');setTaskPlatform('all');setTaskStatus('all');setMaterialKind('all');setMaterialPeriod('all');setSelectedRow(task.id);setRevealMaterialId(task.id);setRevealMaterialRequest(value=>value+1);setPage('tasks');
   }
   function inspect(id: string) {
     detailTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (page === 'download') setDownloadDetailId(id); else setSelectedRow(id);
-    setDetailOpen(true);
+    if (page === 'download') { setDownloadDetailId(id); setDetailOpen(true); } else setSelectedRow(id);
   }
   function adjacentMedia(direction: MediaDirection): TaskMediaEntry | undefined {
     if (!taskListPage || mediaEntry?.streamStep === undefined || busy) return;
@@ -1501,7 +1513,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         toast.success('本机副本已释放');
       });
     } : undefined;
-    return <TaskMoreMenu locateMaterial={task.status==='completed'&&page==='download'?()=>showMaterial(task):undefined} openSource={task.video?.canonical_url||task.telegram_link?()=>{void run(()=>api.openSourceLink(task.video?.canonical_url??task.telegram_link!));}:undefined} stream={stream} children={children} backupActions={task.asset_id ? <BackupTransferMenuItems backup={backup} assetId={task.asset_id} context={children !== undefined} /> : undefined} coverActions={coverActions} task={task} play={canPlayTask(task) ? () => {if(inline)setInlinePlayback(task.id);else playTask(task);} : undefined} deleteBackup={deleteFromBackup} release={releaseLocalCopy} busy={busy || !!deleting || waitingTaskActions.has(task.id)} waitingCancel={waitingTaskActions.has(task.id) ? () => { void api.cancel(task.id).catch(reportActionError); } : undefined} cancel={taskListPage && ['parsing','ready','queued','downloading'].includes(task.status) ? returnFocus => requestCancel(task, returnFocus) : undefined} transcript={task.status === 'completed' && task.video?.kind !== 'image_album' && (!task.file_missing || videoTranscripts.values[task.id]?.has_result || !!asset && (asset.has_transcript || asset.in_current_space !== false && !asset.remote_deleted)) ? { label: videoTranscripts.values[task.id]?.state === 'running' ? '正在提取文案' : videoTranscripts.values[task.id]?.has_result || asset?.has_transcript ? '查看文案' : '提取文案', open: returnFocus => videoTranscripts.open(task.id, returnFocus) } : undefined} reveal={() => { void run(() => api.reveal(task.id)); }} copy={() => { void run(async() => {await navigator.clipboard.writeText(task.video?.canonical_url ?? task.telegram_link!);toast.success('原链接已复制');}); }} copyPath={() => { void run(async () => { await navigator.clipboard.writeText(displayPath(task.path)); toast.success('本地地址已复制'); }); }} remove={() => { void runTaskAction(task.id, () => removeTask(task.id)); }} deleteFile={deleteUnavailable ? undefined : deleteFromBackup ? () => { void backup.deleteAsset(task.asset_id!); } : () => { void runTaskAction(task.id, () => removeTask(task.id, true)); }} />;
+    return <TaskMoreMenu removeAction={page==='download'&&children===undefined?(inline?'hidden':task.status==='failed'?'button':'menu'):'menu'} locateMaterial={task.status==='completed'&&page==='download'?()=>showMaterial(task):undefined} openSource={task.video?.canonical_url||task.telegram_link?()=>{void run(()=>api.openSourceLink(task.video?.canonical_url??task.telegram_link!));}:undefined} stream={stream} children={children} backupActions={task.asset_id ? <BackupTransferMenuItems backup={backup} assetId={task.asset_id} context={children !== undefined} /> : undefined} coverActions={coverActions} task={task} play={canPlayTask(task) ? () => {if(inline)setInlinePlayback(task.id);else playTask(task);} : undefined} deleteBackup={deleteFromBackup} release={releaseLocalCopy} busy={busy || !!deleting || waitingTaskActions.has(task.id)} waitingCancel={waitingTaskActions.has(task.id) ? () => { void api.cancel(task.id).catch(reportActionError); } : undefined} cancel={taskListPage && ['parsing','ready','queued','downloading'].includes(task.status) ? returnFocus => requestCancel(task, returnFocus) : undefined} transcript={task.status === 'completed' && task.video?.kind !== 'image_album' && (!task.file_missing || videoTranscripts.values[task.id]?.has_result || !!asset && (asset.has_transcript || asset.in_current_space !== false && !asset.remote_deleted)) ? { label: videoTranscripts.values[task.id]?.state === 'running' ? '正在提取文案' : videoTranscripts.values[task.id]?.has_result || asset?.has_transcript ? '查看文案' : '提取文案', open: returnFocus => videoTranscripts.open(task.id, returnFocus) } : undefined} reveal={() => { void run(() => api.reveal(task.id)); }} copy={() => { void run(async() => {await navigator.clipboard.writeText(task.video?.canonical_url ?? task.telegram_link!);toast.success('原链接已复制');}); }} copyPath={() => { void run(async () => { await navigator.clipboard.writeText(displayPath(task.path)); toast.success('本地地址已复制'); }); }} remove={() => { void runTaskAction(task.id, () => removeTask(task.id)); }} deleteFile={deleteUnavailable ? undefined : deleteFromBackup ? () => { void backup.deleteAsset(task.asset_id!); } : () => { void runTaskAction(task.id, () => removeTask(task.id, true)); }} />;
   }
   function canPlayTask(task: Task) {
     if (task.status !== 'completed' || !task.video || task.video.kind === 'image_album') return false;
@@ -1660,6 +1672,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   function renderTaskDetails(task: Task) {
     const copy = detailCopy(task.video, taskTitle(task));
     const problem = taskProblem(task,settings.profiles,errorText(task.error));
+    const accountPlatform = problem?.accountPlatform;
     const weixinTask = task.video?.platform === 'weixin' || task.id === selected && isWeixinShare(resolveSource);
     const actionBlocked = busy || waitingTaskActions.has(task.id) || !!(task.asset_id && backupDeletion(backup, task.asset_id));
     const linkedAsset = backup.assetsById.get(task.asset_id ?? '');
@@ -1674,12 +1687,12 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     const previewSubject=canPlayTask(task)?task.file_missing?assetPlayback(linkedAsset!):task:null;
     return <div className="task-inspector" key={`${page}:${task.id}`}>
       {!task.video?<div className="inspector-preview inspector-platform-cover" role="img" aria-label={`${platformName(problemPlatform(task))}封面占位`}><PlatformIcon platform={problemPlatform(task)}/></div>:isAlbum?<div className="inspector-preview is-album">{albumImageCount(task)?<AlbumGallery key={task.id} task={task}/>:<VideoCover task={task} operations={coverOperations}/>}</div>
-        :<InspectorVideoPreview subject={previewSubject} playing={inlinePlayback===task.id} open={detailOpen&&!mediaEntry} onPlay={()=>setInlinePlayback(task.id)} onStop={()=>setInlinePlayback(null)} removedIds={removedIds.current}
+        :<InspectorVideoPreview subject={previewSubject} playing={inlinePlayback===task.id} open={inspectorOpen&&!mediaEntry} onPlay={()=>setInlinePlayback(task.id)} onStop={()=>setInlinePlayback(null)} removedIds={removedIds.current}
           caption={task.video?.duration_ms!=null&&<span className="inspector-caption">{duration(task.video.duration_ms)}</span>}><VideoCover task={task} operations={coverOperations}/></InspectorVideoPreview>}
       <div className="inspector-heading"><h2><DetailText className="detail-title">{copy.title}</DetailText></h2>
         {copy.description&&<p className="inspector-description">{copy.description}</p>}
         <AuthorInfo task={task} compact showId={false} triggerRef={previewAuthorRef} onAuthorClick={authorSearch(task.video) ? trigger=>showAuthorPage(task,trigger) : undefined}/>
-        {page==='download'&&source&&task.video&&<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={actionBlocked} onClick={()=>void run(()=>api.openSourceLink(source))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>在浏览器中打开来源</TooltipContent></Tooltip>}
+        {page==='download'&&source&&<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={actionBlocked} onClick={()=>void run(()=>api.openSourceLink(source))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>在浏览器中打开来源</TooltipContent></Tooltip>}
       </div>
       <div className={cn('inspector-actions',task.status==='completed'&&page==='download'&&'inspector-download-actions')}>
         {task.status==='completed'&&page==='download'&&<Button className="inspector-material-link" onClick={()=>showMaterial(task)}><Library/><span>在素材库查看</span></Button>}
@@ -1688,17 +1701,22 @@ function App({ initialSettings }: { initialSettings: Settings }) {
           {taskMenu(task,undefined,undefined,true)}
         </>:<>
         {!problem&&taskActions(task,true)}
+        {problem&&<>
+          {accountPlatform&&<Button className="inspector-account" variant="outline" disabled={actionBlocked} aria-label={`设置${platformName(accountPlatform)}账号`} onClick={()=>{setSettingsPlatform(accountPlatform);setSettingsSection('accounts');openSettings();}}>{problem.accountLabel??'账号设置'}</Button>}
+          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label={task.video||task.telegram_link&&task.download_requested?'重试下载':'重新解析'} disabled={actionBlocked} onClick={()=>void retryTask(task)}><RotateCcw/></Button></TooltipTrigger><TooltipContent>{task.video||task.telegram_link&&task.download_requested?'重试下载':'重新解析'}</TooltipContent></Tooltip>
+        </>}
         {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={actionBlocked} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(source);toast.success('原链接已复制');})}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
         {task.status==='completed'&&task.path&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="打开文件夹" disabled={actionBlocked||task.file_missing} onClick={()=>void run(()=>api.reveal(task.id))}><Folder/></Button></TooltipTrigger><TooltipContent>打开文件夹</TooltipContent></Tooltip>}
         {task.status==='completed'&&!isAlbum&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label={videoTranscripts.values[task.id]?.has_result?'查看文案':'提取文案'} disabled={actionBlocked||!transcriptAvailable} onClick={event=>videoTranscripts.open(task.id,event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>视频文案</TooltipContent></Tooltip>}
         {task.asset_id&&<BackupTaskStatus backup={backup} assetId={task.asset_id}/>}{taskMenu(task,undefined,undefined,true)}
         </>}
+        {page==='download'&&['completed','failed','canceled'].includes(task.status)&&<Tooltip><TooltipTrigger asChild><Button className="inspector-remove" size="icon" variant="ghost" aria-label="移除下载记录" disabled={actionBlocked} onClick={()=>void run(()=>removeTask(task.id))}><Trash2/></Button></TooltipTrigger><TooltipContent>从下载列表移除</TooltipContent></Tooltip>}
       </div>
-      {problem?taskProblemPanel(task,problem):task.error&&<div className={cn('inspector-notice',task.error==='TELEGRAM_RECONNECTING'&&'is-info')} role={task.error==='TELEGRAM_RECONNECTING'?'status':'alert'}><AlertCircle/><span>{task.error==='TELEGRAM_RECONNECTING'?'正在重连 Telegram，连接恢复后自动继续':errorText(task.error)}</span></div>}
+      {!problem&&task.error&&<div className={cn('inspector-notice',task.error==='TELEGRAM_RECONNECTING'&&'is-info')} role={task.error==='TELEGRAM_RECONNECTING'?'status':'alert'}><AlertCircle/><span>{task.error==='TELEGRAM_RECONNECTING'?'正在重连 Telegram，连接恢复后自动继续':errorText(task.error)}</span></div>}
       {task.file_missing&&<div className="inspector-notice" role="alert"><AlertCircle/><span>文件已移动或删除</span></div>}
       {task.video?.cookie_warning&&<div className="inspector-notice is-warning" role="alert"><AlertCircle/><span>{errorText(task.video.cookie_warning)}</span></div>}
       {weixinTask&&!problem?.accountPlatform&&isWeixinAuthError(task.error)&&weixinLoginActions(!task.video&&task.id===selected?()=>void parse():undefined)}
-      {page==='download'&&<DownloadSteps task={task} directory={settings.download_directory} failureMessage={problem?.title}/>}
+      {page==='download'&&<DownloadSteps task={task} directory={settings.download_directory} failureMessage={problem?[problem.title,problem.hint].filter(Boolean).join('，'):undefined}/>}
       {task.status==='ready'&&!!task.video?.formats?.length&&<DetailSection title="来源规格" open={false}>
         <ToggleGroup type="single" variant="outline" data-media-formats="" aria-label="下载视频规格" value={task.video.selected_format_id??''} disabled={busy} onValueChange={value=>{if(value)void run(async()=>{const chosen=await api.chooseFormat(task.id,value);setTasks(old=>mergeTasks(old,[chosen],removedIds.current));});}} className="inspector-formats">
           {task.video.formats.map(format=><Tooltip key={format.format_id}><TooltipTrigger asChild><ToggleGroupItem value={format.format_id}><span>{format.format_id==='original'?'原始文件':format.width&&format.height?`${Math.min(format.width,format.height)}p`:'清晰度未知'} <b>{format.container.toUpperCase()}</b></span><small>{[format.codec?.toUpperCase(),format.fps?`${format.fps} fps`:null,format.tbr?`${(format.tbr/1000).toFixed(2)} Mbps`:null,format.filesize!=null?bytes(format.filesize):format.filesize_approx!=null?'约 '+bytes(format.filesize_approx):'大小未知',format.requires_merge?'需合并':null].filter(Boolean).join('，')}</small></ToggleGroupItem></TooltipTrigger><TooltipContent collisionPadding={12}>{format.width&&format.height?`${format.width} × ${format.height}，`:''}{format.container.toUpperCase()}，{format.codec||'编码未知'}，规格 {format.format_id}</TooltipContent></Tooltip>)}
@@ -1722,9 +1740,9 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   }
   function renderWorkspaceDetails() {
     if (page!=='tasks'&&!inspectedTask&&!inspectedAsset) return null;
-    return <WorkspaceDetail download={page==='download'} docked={page==='tasks'} open={detailOpen && !!(inspectedTask || inspectedAsset)} onOpenChange={setDetailOpen}
+    return <WorkspaceDetail download={page==='download'} docked={page==='tasks'} open={inspectorOpen && !!(inspectedTask || inspectedAsset)} onOpenChange={setDetailOpen}
       label={page === 'download' ? '任务详情' : '素材详情'} returnFocus={() => detailTrigger.current?.isConnected ? detailTrigger.current : currentTaskList()}>
-      {inspectedTask ? renderTaskDetails(inspectedTask) : inspectedAsset ? <BackupAssetDetails key={inspectedAsset.asset_id} asset={inspectedAsset} backup={backup} open={detailOpen&&!mediaEntry} removedIds={removedIds.current}
+      {inspectedTask ? renderTaskDetails(inspectedTask) : inspectedAsset ? <BackupAssetDetails key={inspectedAsset.asset_id} asset={inspectedAsset} backup={backup} open={inspectorOpen&&!mediaEntry} removedIds={removedIds.current}
         play={(target, streaming) => setMediaEntry({kind: 'asset', id: inspectedAsset.asset_id, returnFocus: target, streamStep: streaming ? 0 : undefined, asset: assetPlayback(inspectedAsset)})}
         openTranscript={target => videoTranscripts.open(inspectedAsset.asset_id, target)} />
         : <div className="workspace-detail-empty"><Info aria-hidden="true" /><p>暂无素材详情</p></div>}
@@ -1772,12 +1790,12 @@ function App({ initialSettings }: { initialSettings: Settings }) {
           {resolveSubmitting&&!resolveRequestError&&<div className="composer-request-status" role="status"><Spinner/><span>正在创建解析任务…</span></div>}
           <form onSubmit={event=>void parse(event)}>
             <FieldLabel className="sr-only" htmlFor="video-input">作品分享链接</FieldLabel>
-            <InputGroup className="composer-input"><ShareLinkInput value={input} onChange={setInput} inputRef={inputRef} describedBy={composerHint?'composer-link-hint':undefined} placeholder="粘贴作品或抖音主页分享链接" disabled={busy||parsing||authorScanning}/></InputGroup>
+            <InputGroup className="composer-input"><ShareLinkInput value={input} onChange={setInput} inputRef={inputRef} describedBy={input.trim()?'composer-link-hint':undefined} placeholder="粘贴作品或抖音主页分享链接" disabled={busy||parsing||authorScanning}/></InputGroup>
             <div className="composer-toolbar"><Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label={pasting?'粘贴中…':'粘贴链接'} disabled={busy||pasting||parsing||authorScanning} onClick={()=>void pasteLink()}>{pasting?<Spinner/>:<Plus/>}</Button></TooltipTrigger><TooltipContent>粘贴链接</TooltipContent></Tooltip>
-              {composerHint&&<ComposerLinkHint hint={composerHint}/>}
+              {composerHint?<ComposerLinkHint hint={composerHint}/>:input.trim()&&<span id="composer-link-hint" className="composer-link-hint composer-link-invalid" role="status"><CircleAlert aria-hidden="true"/><span>链接不完整或暂不支持</span></span>}
               <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" className={cn('composer-location',composerHint&&'composer-location-compact')} aria-label="修改下载目录" onClick={()=>{setSettingsSection('download');openSettings();}}><FolderOpen/>{!composerHint&&<span>{displayPath(settings.download_directory).split(/[\\/]/).filter(Boolean).pop()}</span>}</Button></TooltipTrigger><TooltipContent>{displayPath(settings.download_directory)}</TooltipContent></Tooltip>
               <div className="composer-options"><OutputPresetControl value={settings.output_preset??'mp4_best'} disabled={busy||parsing} onChange={value=>void run(async()=>{setBusy(true);try{setSettings(await api.downloadPreferences(value));toast.success('保存格式已更新');}finally{setBusy(false);}})}/>{!author&&<Select value={effectiveResolver} onValueChange={value=>{if(Object.hasOwn(resolverLabels,value))setResolver(value as Resolver);}} disabled={busy||parsing||effectiveResolver==='weixin'}><SelectTrigger size="sm" aria-label="解析引擎"><SelectValue>{resolverLabels[effectiveResolver]}</SelectValue></SelectTrigger><SelectContent><SelectItem value="auto">自动解析</SelectItem><SelectItem value="yt-dlp">yt-dlp</SelectItem><SelectItem value="dtk">DTK</SelectItem><SelectItem value="grammers">Telegram</SelectItem>{effectiveResolver==='weixin'&&<SelectItem value="weixin">微信视频号</SelectItem>}</SelectContent></Select>}
-              <Tooltip><TooltipTrigger asChild><Button type="submit" size="icon" className="composer-submit" aria-label={parsing||resolveSubmitting?'正在解析…':author?'重新解析':'开始下载'} disabled={!connected||busy||pasting||parsing||authorScanning}>{parsing||resolveSubmitting?<Spinner/>:<ArrowUp/>}</Button></TooltipTrigger><TooltipContent>{author?'重新解析':'开始下载'}</TooltipContent></Tooltip></div>
+              <Tooltip><TooltipTrigger asChild><Button type="submit" size="icon" className="composer-submit" aria-label={parsing||resolveSubmitting?'正在解析…':author?'重新解析':'开始下载'} disabled={!composerHint||!connected||busy||pasting||parsing||authorScanning}>{parsing||resolveSubmitting?<Spinner/>:<ArrowUp/>}</Button></TooltipTrigger><TooltipContent>{author?'重新解析':'开始下载'}</TooltipContent></Tooltip></div>
             </div>
           </form>
         </div>

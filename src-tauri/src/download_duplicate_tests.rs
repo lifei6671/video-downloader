@@ -167,6 +167,7 @@ async fn redownload_rollback_failure_is_retained_even_when_canceling() {
         &original.id,
         Err(anyhow::anyhow!("REDOWNLOAD_RESTORE_FAILED")),
         true,
+        None,
     );
     let failed = wait(&app, &original.id, Status::Failed).await;
     assert_eq!(failed.error.as_deref(), Some("REDOWNLOAD_RESTORE_FAILED"));

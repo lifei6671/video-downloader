@@ -48,7 +48,7 @@ export function TaskRow({ task, selected, onSelect, onPlay, cover, coverBadge, c
   queuePosition: number;
 }) {
   const reconnecting = task.error === 'TELEGRAM_RECONNECTING' && ['parsing', 'queued', 'downloading'].includes(task.status);
-  const visibleError = statusOverride || waitingForResources || hidePreviousError || reconnecting ? null : task.error;
+  const visibleError = statusOverride || hidePreviousError || reconnecting ? null : task.error;
   const interrupted = task.status === 'failed' && task.error === 'INTERRUPTED';
   const badgeVariant = statusOverride?.variant ?? (waitingForResources || task.canceling || reconnecting ? 'warning' : statusVariant[task.status]);
   const statusLabel = statusOverride?.label ?? (reconnecting && !task.canceling ? '等待连接' : waitingForResources ? labels.queued : task.canceling ? '正在取消…' : interrupted ? '已中断' : task.status === 'queued' && !task.video && task.telegram_link ? '等待解析' : task.status === 'downloading' && task.processing ? '处理中' : task.status === 'downloading' && task.merging ? '合并中' : task.status === 'failed' ? task.download_requested ? '下载失败' : '解析失败' : labels[task.status]);
@@ -72,7 +72,7 @@ export function TaskRow({ task, selected, onSelect, onPlay, cover, coverBadge, c
         {formats}
         {progress}
         {download && !preparing && task.status !== 'downloading' && <div className="download-row-state" data-tone={badgeVariant}><span className="download-state-label"><span className="status-dot" />{statusLabel}</span>{task.status==='queued'&&<span>队列第 {queuePosition} 位</span>}{stateMetadata}{stateAction&&<div className="download-state-action">{stateAction}</div>}</div>}
-        <TaskCardFeedback>{(statusOverride || !waitingForResources) && <>{visibleError ? errorNotice ?? <TaskCardNotice message={errorText(visibleError)} /> : <>{task.cover_error && <TaskCardNotice message="封面未保存" warning />}{task.file_missing && <TaskCardNotice message="文件不存在" warning />}{reconnecting ? <TaskCardMessage message="正在重连 Telegram，连接恢复后自动继续" /> : feedback}{!feed && task.status === 'queued' && !task.video && task.telegram_link && <TaskCardMessage message="等待 Telegram 服务空闲后自动解析并下载" />}</>}</>}</TaskCardFeedback>
+        <TaskCardFeedback>{(visibleError || statusOverride || !waitingForResources) && <>{visibleError ? errorNotice ?? <TaskCardNotice message={errorText(visibleError)} /> : <>{task.cover_error && <TaskCardNotice message="封面未保存" warning />}{task.file_missing && <TaskCardNotice message="文件不存在" warning />}{reconnecting ? <TaskCardMessage message="正在重连 Telegram，连接恢复后自动继续" /> : feedback}{!feed && task.status === 'queued' && !task.video && task.telegram_link && <TaskCardMessage message="等待 Telegram 服务空闲后自动解析并下载" />}</>}</>}</TaskCardFeedback>
       </div>
       {!feed && <div className="task-row-footer">{!download && <div className="task-row-status">
         <Badge variant={badgeVariant}>{statusLabel}</Badge>

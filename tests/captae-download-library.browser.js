@@ -6,8 +6,8 @@ async page=>{
   const nav=name=>page.locator('.workspace-sidebar').getByRole('button',{name,exact:true});
   const detail=()=>page.locator('.workspace-detail:visible,.workspace-detail-sheet:visible');
   const search=()=>page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true});
-  const load=async scenario=>{await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);await page.waitForFunction(()=>window.backgroundTest.loaded);};
-  const closeSheet=async()=>{const open=page.locator('.workspace-detail[data-state=open]:visible');if(await open.count())await page.keyboard.press('Escape');await page.locator('.workspace-detail').waitFor({state:'hidden'});};
+  const load=async scenario=>{await page.evaluate(()=>sessionStorage.removeItem('fixture-library-hidden'));await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);await page.waitForFunction(()=>window.backgroundTest.loaded);};
+  const closeSheet=async()=>{if(await page.locator('.library-workspace').count()){const selected=await page.locator('.library-workspace [data-selected=true]').getAttribute('data-task-id');await page.keyboard.press('Escape');check(await detail().isVisible(),'Escape hid the fixed library pane');check(await page.locator('.library-workspace [data-selected=true]').getAttribute('data-task-id')===selected,'Escape cleared library selection');return;}const open=page.locator('.workspace-detail[data-state=open]:visible');if(await open.count())await page.keyboard.press('Escape');await page.locator('.workspace-detail').waitFor({state:'hidden'});};
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   const trace=[];page.on('framenavigated',frame=>{if(frame===page.mainFrame())trace.push('navigate '+frame.url());});
   const cases=[];
@@ -30,10 +30,11 @@ async page=>{
     check(boxes.every(box=>box&&Math.abs(box.y-boxes[0].y)<1),'completed inspector actions wrapped');
     check(await actions.evaluate(el=>el.scrollWidth<=el.clientWidth),'completed inspector actions overflow');
     await actions.getByRole('button',{name:'更多操作',exact:true}).click();
-    for(const name of ['播放视频','提取文案','复制原链接','从列表移除'])await page.getByRole('menuitem',{name,exact:true}).waitFor();
+    for(const name of ['播放视频','提取文案','复制原链接'])await page.getByRole('menuitem',{name,exact:true}).waitFor();
+    check(await page.getByRole('menuitem',{name:'从列表移除',exact:true}).count()===0,'menu duplicated direct removal');
     await page.keyboard.press('Escape');await page.getByRole('menu').waitFor({state:'hidden'});
     await closeSheet();
-    await page.screenshot({path:'.local/captae-ui-final-pass/verified-download-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-final-pass/verified-download-'+width+'.png'});
 
     await nav('素材库').click();
     await search().fill('__no_matching_material__');
@@ -78,19 +79,23 @@ async page=>{
     const selected=await list.locator('[data-selected=true]').getAttribute('data-task-id');
     await items.nth(0).locator('.task-row-title').focus();await page.keyboard.press('ArrowDown');
     check(await list.locator('[data-selected=true]').getAttribute('data-task-id')===selected,'list navigation hijacked nested control keys');
-    await page.screenshot({path:'.local/captae-ui-final-pass/verified-library-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-final-pass/verified-library-'+width+'.png'});
 
     await load('visual-list');await page.getByRole('radio',{name:'失败',exact:true}).click();
     await page.locator('.download-task-card').first().locator('.task-row-title').click();
+    await detail().getByText('失败阶段未记录',{exact:true}).waitFor();
+    check(await detail().locator('.download-steps [data-complete]').count()===2,'legacy failure lost confirmed metadata');
+    check(await detail().locator('.download-steps [data-result=failed]').count()===0,'legacy failure invented a phase');
+    await page.evaluate(()=>{const task=window.backgroundTest.snapshot().find(t=>t.status==='failed');window.backgroundTest.emit({...task,revision:task.revision+1,history:[{kind:'reading',at:1},{kind:'ready',at:2},{kind:'queued',at:3},{kind:'downloading',at:4},{kind:'failed',at:5,detail:'NETWORK_ERROR'}]});});
     await detail().locator('.download-steps [data-result=failed]').waitFor();
-    check(await detail().locator('.download-steps [data-complete]').count()===2,'failed transfer lost confirmed metadata');
+    check(await detail().locator('.download-steps [data-complete]').count()===3,'recorded transfer lost confirmed stages');
     await closeSheet();
-    await page.evaluate(()=>{const task=window.backgroundTest.snapshot()[0];window.backgroundTest.emit({...task,id:'canceled-followup',status:'canceled',canceling:false,error:null,download_requested:true});});
+    await page.evaluate(()=>{const task=window.backgroundTest.snapshot()[0];window.backgroundTest.emit({...task,id:'canceled-followup',status:'canceled',canceling:false,error:null,download_requested:true,history:[{kind:'reading',at:1},{kind:'queued',at:2},{kind:'downloading',at:3},{kind:'canceled',at:4}]});});
     await page.getByRole('radio',{name:'已取消',exact:true}).click();
     await page.locator('.download-task-card').first().locator('.task-row-title').click();
     await detail().locator('.download-steps [data-result=canceled]').waitFor();
     await closeSheet();
-    await page.screenshot({path:'.local/captae-ui-final-pass/verified-canceled-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-final-pass/verified-canceled-'+width+'.png'});
     cases.push(width+': compact rows, reveal, retained actions, counts, reset, source radio, shortcuts, list/grid arrows and truthful terminal steps');
   }
   await load('visual-list');
@@ -100,7 +105,8 @@ async page=>{
     task.video.formats.push(...Array.from({length:6},(_,index)=>({...task.video.formats[0],format_id:'extra-'+index,codec:index%2?'av1':'h264'})));
     window.backgroundTest.setSnapshot(tasks);window.backgroundTest.emit(task);
   });
-  await page.getByRole('button',{name:'全部规格 8',exact:true}).click();
+  await page.locator('.download-task-card[data-task-id="visual-0"]').locator('.task-row-title').click();
+  await detail().getByRole('button',{name:'来源规格',exact:true}).click();
   const formats=detail().locator('.inspector-formats');
   const readBackground=locator=>locator.evaluate(el=>getComputedStyle(el).backgroundColor);
   check(await readBackground(formats.getByRole('radio').first())!==await readBackground(formats.getByRole('radio').last()),'selected format is visually indistinguishable');
@@ -117,7 +123,7 @@ async page=>{
   check(await detail().locator('.download-steps [data-complete]').count()===0,'Telegram waiting for metadata fabricated completed stages');
   await detail().getByText('等待解析',{exact:true}).waitFor();
   await page.evaluate(()=>{const task=window.backgroundTest.snapshot()[0];window.backgroundTest.emit({...task,revision:3,status:'canceled',video:null,canceling:true,download_requested:true});});
-  await detail().locator('.download-steps [data-result=canceling]').waitFor();
+  await detail().locator('.download-steps [data-state=canceling]').waitFor();
   check(await detail().locator('.download-steps [data-result=canceled]').count()===0,'cancellation reported complete before resource cleanup');
   await page.evaluate(()=>{const task=window.backgroundTest.snapshot()[0];window.backgroundTest.emit({...task,revision:4,status:'canceled',video:null,canceling:false,download_requested:true});});
   await detail().locator('.download-steps [data-result=canceled]').waitFor();
@@ -137,7 +143,7 @@ async page=>{
   await load('empty');await nav('素材库').click();
   await page.getByRole('button',{name:'去下载',exact:true}).click();
   await page.waitForFunction(()=>document.activeElement?.id==='video-input');
-  await page.screenshot({path:'.local/captae-ui-final-pass/verified-empty.png'});
+  await page.screenshot({path:'.local/ui-final-pass/verified-empty.png'});
   check(errors.length===0,errors.join('\n'));
   return {passed:6,cases,checks:['three reference viewports','all formats and bounded scrolling','mixed local and remote keyboard navigation','empty library returns to download composer'],pageErrors:errors.length};
   } catch(error){throw Error(error.message+'\n'+trace.join('\n'));}

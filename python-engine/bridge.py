@@ -5,6 +5,7 @@ import sys
 import threading
 
 from engine import ENGINE_VERSION, YTDLP_VERSION, EngineError, PROTOCOL_VERSION, dtk_adapter, check_version, operate
+from diagnostics import exception_diagnostic
 
 MAX_LINE = 1024 * 1024
 
@@ -23,6 +24,8 @@ def watch_input():
 
 def main():
     request_id = None
+    request = None
+    diagnostic = None
     try:
         check_version()
         emit(dict(protocol_version=PROTOCOL_VERSION, type='ready', engine_version=ENGINE_VERSION,
@@ -46,6 +49,7 @@ def main():
         return 0
     except EngineError as error:
         code, stage = error.code, error.stage
+        diagnostic = exception_diagnostic(error, request.get('params') if isinstance(request, dict) else None)
     except (ValueError, UnicodeError, TypeError):
         code, stage = 'ENGINE_PROTOCOL_ERROR', 'protocol'
     except OSError:
@@ -53,7 +57,7 @@ def main():
     except Exception:
         code, stage = 'ENGINE_PROTOCOL_ERROR', 'internal'
     emit(dict(protocol_version=PROTOCOL_VERSION, id=request_id, type='error',
-              error=dict(code=code, message=code, stage=stage)))
+              error=dict(code=code, message=code, stage=stage, **({'diagnostic': diagnostic} if diagnostic else {}))))
     return 1
 
 

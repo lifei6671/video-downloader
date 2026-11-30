@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod } from '../src/lib/workspace-views.ts';
+import { downloadCategory, matchesDownloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod } from '../src/lib/workspace-views.ts';
 
 test('initial material selection prefers the latest completed video and supports remote/album-only libraries',()=>{
   const tasks=[{id:'old',completed_at:10,created_at:1,video:{kind:'video'}},{id:'album',completed_at:40,created_at:3,video:{kind:'image_album'}},{id:'new',completed_at:30,created_at:2,video:{kind:'video'}},{id:'audio',completed_at:50,created_at:4,video:{kind:'video',output_audio:true}}];
@@ -10,10 +10,23 @@ test('initial material selection prefers the latest completed video and supports
   assert.equal(latestMaterialKey([],[]),null);
 });
 
-test('all seven states have one download category; cancellation waits for resource release', () => {
+test('canonical task categories remain stable; cancellation waits for resource release', () => {
   const states = { parsing: 'run', ready: 'run', queued: 'run', downloading: 'run', completed: 'completed', failed: 'failed', canceled: 'canceled' };
   for (const [status, expected] of Object.entries(states)) assert.equal(downloadCategory({ status }), expected);
   assert.equal(downloadCategory({ status: 'canceled', canceling: true }), 'run');
+});
+
+test('failed tasks belong to both ongoing and failed views without changing actual task state', () => {
+  const categories=['run','completed','failed','canceled'];
+  for(const status of ['parsing','ready','queued','downloading','completed','failed','canceled']) {
+    const task={status,bytes:0,video:null};
+    const before=structuredClone(task);
+    assert.deepEqual(categories.filter(category=>matchesDownloadCategory(task,category)),status==='failed'?['run','failed']:[downloadCategory(task)]);
+    assert.deepEqual(task,before);
+  }
+  assert.equal(matchesDownloadCategory({status:'failed',canceling:true},'failed'),true);
+  assert.equal(matchesDownloadCategory({status:'canceled',canceling:true},'run'),true);
+  assert.equal(matchesDownloadCategory({status:'canceled',canceling:true},'canceled'),false);
 });
 
 test('materials exclude unsuccessful downloads, deduplicate exact asset IDs, and retain replacement originals', () => {

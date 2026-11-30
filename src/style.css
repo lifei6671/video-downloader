@@ -62,6 +62,7 @@
   --surface-input: var(--gray-1);
   --surface-subtle: var(--gray-2);
   --surface-control: var(--gray-3);
+  --task-problem-selected-background: var(--gray-5);
   --surface-hover: var(--gray-4);
   --surface-pressed: var(--gray-5);
   --surface-selected: var(--gray-5);
@@ -970,6 +971,8 @@ button.task-icon-action[data-variant][data-size] { border-radius:50%; padding:0;
 .inspector-source svg { width:12px; height:12px; flex:none; }
 .inspector-actions { display:flex; align-items:center; gap:6px; padding:6px 4px 12px; flex-wrap:wrap; }
 .inspector-actions .task-actions { display:contents; }
+.inspector-actions .inspector-remove { margin-left:auto; flex:none; }
+.task-inspector .inspector-actions .inspector-account[data-slot][data-size] { border-radius:var(--task-problem-action-radius); }
 .inspector-download-actions { flex-wrap:nowrap; gap:6px; }
 .inspector-download-actions>.inspector-material-link[data-slot][data-size] { flex:0 1 auto; min-width:0; padding-inline:10px; border-radius:999px; font-size:12px; }
 .inspector-download-actions .inspector-reveal-wrap { flex:1; min-width:0; }
@@ -1001,7 +1004,13 @@ button.task-icon-action[data-variant][data-size] { border-radius:50%; padding:0;
 .download-steps li>div { min-width:0; }
 .download-steps small { display:block; color:var(--gray-9); font-size:12px; line-height:18px; margin-top:2px; font-weight:400; }
 .download-steps [aria-current] svg { color:var(--blue-9); }.download-steps [data-complete] { color:var(--on-surface); }.download-steps [data-complete] svg { color:var(--on-surface); }
-.download-steps [data-result=failed],.download-steps [data-result=failed] svg { color:var(--error); }.download-steps [data-result=canceled] svg { color:var(--gray-11); }
+.download-steps [data-result=failed] { color:var(--on-surface); }
+.download-steps [data-result=failed] svg { color:var(--warning); }.download-steps [data-result=canceled] svg { color:var(--gray-11); }
+.download-steps li { align-items:flex-start; padding:8px 0; min-height:44px; }
+.download-steps li>svg { margin-top:1px; }
+.download-steps li:not(:last-child):after { top:26px; height:calc(100% - 18px); }
+.download-step-unknown { color:var(--on-surface-secondary); font-size:12px; margin-bottom:8px; overflow-wrap:anywhere; }
+.composer-link-invalid>svg { color:var(--warning); }
 .inspector-file { display:grid; grid-template-columns:38px minmax(0,1fr); align-items:center; gap:10px; min-width:0; }
 .inspector-file>div:last-child { min-width:0; }
 .inspector-file strong { display:block; font-size:14px; font-weight:600; line-height:22px; }
@@ -1095,9 +1104,9 @@ button.task-icon-action[data-variant][data-size] { border-radius:50%; padding:0;
 .download-pending-stats { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; color:var(--muted-foreground); font-size:12px; line-height:18px; }
 .download-pending-stats time { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .download-pending-progress[data-slot=progress] { height:var(--download-pending-bar-height); background:var(--surface-control); }
-.download-pending-progress [data-slot=progress-indicator] { background:linear-gradient(90deg,transparent,var(--border),transparent); animation:download-pending-sweep var(--download-pending-sweep-duration) linear infinite; }
+.download-pending-progress [data-slot=progress-shimmer] { position:absolute; inset:0; background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--blue-9) 50%,transparent),transparent); animation:download-pending-sweep var(--download-pending-sweep-duration) linear infinite; }
 @keyframes download-pending-sweep { from { transform:translateX(-100%); } 75%,to { transform:translateX(100%); } }
-@media (prefers-reduced-motion:reduce) { .download-pending-progress [data-slot=progress-indicator] { animation:none; transform:none !important; opacity:0.5; } }
+@media (prefers-reduced-motion:reduce) { .download-pending-progress [data-slot=progress-shimmer] { animation:none; transform:none; opacity:0.5; } }
 .download-steps li:has(.resolve-stage) { min-height:52px; }
 .download-steps li:not(:last-child):after { height:calc(100% - 18px); }
 .inspector-notice.is-info { color:var(--on-surface-secondary); }
@@ -1300,6 +1309,7 @@ button.task-icon-action[data-variant][data-size] { border-radius:50%; padding:0;
 .download-event-log li { display:grid; grid-template-columns:58px minmax(0,1fr); gap:8px; align-items:baseline; }
 .download-event-log time { font-family:var(--font-mono); font-size:inherit; font-variant-numeric:tabular-nums; color:var(--on-disabled); white-space:nowrap; }
 .download-event-log span { overflow-wrap:anywhere; white-space:pre-wrap; }
+.download-event-log [data-level=error]>span { color:var(--error); }
 @media (max-width:760px) { .clipboard-label { display:none; } .composer-options { flex-wrap:wrap; } .composer-options .output-preset-trigger[data-variant] { max-width:180px; overflow:hidden; } }
 
 .composer-link-hint { display:flex; flex:1; align-items:center; gap:6px; min-width:0; font-size:12px; line-height:18px; color:var(--on-surface-secondary); }
@@ -1312,6 +1322,7 @@ button.task-icon-action[data-variant][data-size] { border-radius:50%; padding:0;
 
 /* Persistent, actionable download failures share the same surface in rows and details. */
 .task-problem-notice { display:grid; grid-template-columns:var(--task-problem-icon-size) minmax(0,1fr) auto; align-items:center; gap:var(--task-problem-gap); width:100%; min-width:0; padding:var(--task-problem-padding); border-radius:var(--task-problem-radius); background:var(--surface-control); color:var(--on-surface); }
+.download-task-card[data-selected=true] .task-problem-notice { background:var(--task-problem-selected-background); }
 .task-problem-icon { width:var(--task-problem-icon-size); height:var(--task-problem-icon-size); color:var(--error); }
 .task-problem-body { min-width:0; overflow-wrap:anywhere; }
 .task-problem-title { margin:0; font-size:14px; line-height:20px; font-weight:500; }

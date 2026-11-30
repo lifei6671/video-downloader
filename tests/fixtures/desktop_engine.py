@@ -200,6 +200,9 @@ if request["method"] == "resolve_video" and source.path == '/fixture-retry-permi
             formats=[dict(format_id='1'*24,container='mp4',codec='h264',width=720,height=1280)],
             fixture_user_agent=agent,fixture_resolver=params['resolver']))
     sys.exit(0)
+if request["method"] == "resolve_video" and source.path.endswith('/991001'):
+    emit('error', error={'code':'ACCESS_DENIED','diagnostic':'WARNING: extractor fallback\nERROR: HTTP Error 403: Forbidden'})
+    sys.exit(1)
 if request["method"] == "resolve_video":
     if params.get('report_resolve_progress'):
         emit('resolve_progress', phase='loading_configuration')
@@ -240,14 +243,25 @@ if request["method"] == "resolve_video":
             if params.get('report_resolve_progress'): emit('resolve_progress', phase='loading_author')
             (Path(params['preview_dir'])/'author-avatar').write_bytes(image)
             cover.update(author_avatar_filename='author-avatar',author_avatar_bytes=len(image))
+        formats=[dict(format_id="1"*24,container="mp4",width=1080,height=1920,filesize=40),
+                 dict(format_id="2"*24,container="mp4",width=720,height=1280,filesize=20)]
+        if video_id == '8611':
+            formats=[dict(format_id='a'*24,container='mp4',codec='h265',audio_codec='aac',width=2160,height=3840,filesize=6000),
+                     dict(format_id='b'*24,container='mp4',codec='h264',audio_codec='aac',width=1080,height=1920,filesize=8000)]
+            if (Path(params['runtime_directory']).parent / 'manual-source-unavailable').exists():
+                formats=formats[1:]
         emit("resolved", result=dict(platform=platform, video_id=video_id,
             canonical_url=params['input'] if platform != 'douyin' else "https://www.douyin.com/video/" + video_id,
-            title="离线生命周期验证", author="fixture", author_profile=dict(id='fixture-author',nickname='作者昵称',handle='fixture',kind='user'), duration_ms=1000, resolver=params.get("resolver") if params.get("resolver") in ("dtk","yt-dlp") else "yt-dlp",kind="video", width=1080, height=1920, selected_format_id="1"*24,
-            formats=[dict(format_id="1"*24,container="mp4",width=1080,height=1920,filesize=40),
-                     dict(format_id="2"*24,container="mp4",width=720,height=1280,filesize=20)], **cover))
+            title="离线生命周期验证", author="fixture", author_profile=dict(id='fixture-author',nickname='作者昵称',handle='fixture',kind='user'), duration_ms=1000, resolver=params.get("resolver") if params.get("resolver") in ("dtk","yt-dlp") else "yt-dlp",kind="video", width=formats[0]['width'], height=formats[0]['height'], selected_format_id=formats[0]['format_id'],
+            formats=formats, **cover))
 else:
     stage = Path(params["staging_dir"])
     video_id = params["expected"]["video_id"]
+    fixture_root = Path(params['runtime_directory']).parent
+    if video_id == '991002' or video_id == '991003' and (fixture_root / 'raw-error-replacement').exists():
+        emit('progress', downloaded_bytes=7, total_bytes=None, speed_bps=None)
+        emit('error', error={'code':'NETWORK_ERROR','diagnostic':'ERROR: connection closed before media completed'})
+        sys.exit(1)
     if video_id == '8091' and params['profiles']['douyin'].get('cookie') != 'sessionid=fixture-retry-current':
         emit('error', error={'code':'ACCESS_DENIED'})
         sys.exit(0)

@@ -441,15 +441,23 @@ fn persist_new_attempt(db: &Connection, task: &mut Task) -> Result<()> {
     tx.commit().context("DATABASE_ERROR")?;
     Ok(())
 }
-fn publish(inner: &mut Inner, mut task: Task, emit: &dyn Fn(TaskEvent)) -> Result<()> {
+fn publish(inner: &mut Inner, task: Task, emit: &dyn Fn(TaskEvent)) -> Result<()> {
+    publish_with_diagnostic(inner, task, emit, None)
+}
+fn publish_with_diagnostic(
+    inner: &mut Inner,
+    mut task: Task,
+    emit: &dyn Fn(TaskEvent),
+    diagnostic: Option<&str>,
+) -> Result<()> {
     let tx = inner.db.transaction().context("DATABASE_ERROR")?;
-    persist_published(&tx, &mut task)?;
+    persist_published(&tx, &mut task, diagnostic)?;
     tx.commit().context("DATABASE_ERROR")?;
     emit_published(inner, task, emit);
     Ok(())
 }
-fn persist_published(tx: &Connection, task: &mut Task) -> Result<()> {
-    crate::task_history::capture(tx, task)?;
+fn persist_published(tx: &Connection, task: &mut Task, diagnostic: Option<&str>) -> Result<()> {
+    crate::task_history::capture_with_diagnostic(tx, task, diagnostic)?;
     crate::backup::repository::associate(tx, task)?;
     persist(tx, task)?;
     let insertion_id = tx
@@ -487,6 +495,7 @@ fn restore_original_task(
     inner: &mut Inner,
     attempt: &Task,
     emit: &dyn Fn(TaskEvent),
+    diagnostic: Option<&str>,
 ) -> Result<bool> {
     let Some(mut original) = redownload::original(&inner.db, &attempt.id)? else {
         return Ok(false);
@@ -495,7 +504,7 @@ fn restore_original_task(
     original.error = attempt.error.clone().or_else(|| Some("CANCELED".into()));
     let tx = inner.db.transaction().context("DATABASE_ERROR")?;
     let mut stopped = attempt.clone();
-    crate::task_history::capture(&tx, &mut stopped)?;
+    crate::task_history::capture_with_diagnostic(&tx, &mut stopped, diagnostic)?;
     original.history = stopped.history;
     redownload::forget(&tx, &attempt.id)?;
     persist(&tx, &original)?;
@@ -2628,7 +2637,7 @@ impl Core {
             let displayed = authors::display_task(&inner.db, task.clone());
             drop(inner);
             if download_after_resolve {
-                self.finish(&task.id, Ok(task.video.clone().unwrap()), false);
+                self.finish(&task.id, Ok(task.video.clone().unwrap()), false, requested_format.as_deref());
             }
             return Ok(displayed);
         }
@@ -2744,20 +2753,20 @@ impl Core {
                 ).context("DATABASE_ERROR")?;
                 result
             }.await;
-            let result = result.and_then(|mut video| {
-                if let Some(format_id) = requested_format {
-                    apply_video_format(&mut video, &format_id)?;
-                }
-                Ok(video)
-            });
-            core.finish(&id, result, false);
+            core.finish(&id, result, false, requested_format.as_deref());
             let _ = done.send(true);
         });
         inner.workers.push(worker);
         Ok(authors::display_task(&inner.db, task))
     }
 
-    fn finish(self: &Arc<Self>, id: &str, result: Result<Value>, downloading: bool) {
+    fn finish(
+        self: &Arc<Self>,
+        id: &str,
+        result: Result<Value>,
+        downloading: bool,
+        requested_format: Option<&str>,
+    ) {
         let mut inner = self.inner.lock().unwrap();
         let mut task = inner
             .tasks
@@ -2774,7 +2783,9 @@ impl Core {
                         .context("INVALID_ENGINE_RESULT")?
                         .remove("output_preset");
                 }
-                if let Some(format) = task.output_preset.select(&video) {
+                if let Some(format) = requested_format {
+                    apply_video_format(&mut video, format)?;
+                } else if let Some(format) = task.output_preset.select(&video) {
                     apply_video_format(&mut video, &format)?;
                 }
                 if !task.output_preset.is_original() {
@@ -2785,6 +2796,9 @@ impl Core {
         } else {
             result
         };
+        let diagnostic = result.as_ref().err()
+            .and_then(|error| error.downcast_ref::<crate::python_bridge::EngineFailure>())
+            .and_then(|error| error.diagnostic.clone());
         if result
             .as_ref()
             .is_err_and(|error| error.to_string() == "REDOWNLOAD_RESTORE_FAILED")
@@ -2855,15 +2869,15 @@ impl Core {
             && matches!(task.status, Status::Failed | Status::Canceled)
             && task.error.as_deref() != Some("REDOWNLOAD_RESTORE_FAILED")
         {
-            restore_original_task(&mut inner, &task, &*self.emit).and_then(|restored| {
+            restore_original_task(&mut inner, &task, &*self.emit, diagnostic.as_deref()).and_then(|restored| {
                 if restored {
                     Ok(())
                 } else {
-                    publish(&mut inner, task.clone(), &*self.emit)
+                    publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
                 }
             })
         } else {
-            publish(&mut inner, task.clone(), &*self.emit)
+            publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
         };
         if saved.is_err() {
             task.status = Status::Failed;
@@ -3218,7 +3232,7 @@ impl Core {
                 task.status = Status::Failed;
                 task.error = Some(error.to_string());
                 task.revision += 1;
-                let _ = restore_original_task(inner, &task, &*self.emit).and_then(|restored| {
+                let _ = restore_original_task(inner, &task, &*self.emit, None).and_then(|restored| {
                     if restored {
                         Ok(())
                     } else {
@@ -3287,7 +3301,7 @@ impl Core {
                 task.status = Status::Failed;
                 task.error = Some("DATABASE_ERROR".into());
                 task.revision += 1;
-                let saved = restore_original_task(inner, &task, &*self.emit).and_then(|restored| {
+                let saved = restore_original_task(inner, &task, &*self.emit, None).and_then(|restored| {
                     if restored {
                         Ok(())
                     } else {
@@ -3454,7 +3468,7 @@ impl Core {
         inner.workers.push(tokio::spawn(async move {
             let result = core.resolve_telegram(&input, &id, cancellation).await;
             core.inner.lock().unwrap().downloads.remove(&id);
-            core.finish(&id, result, false);
+            core.finish(&id, result, false, None);
             let _ = done.send(true);
         }));
         Ok(())
@@ -3644,7 +3658,8 @@ impl Core {
                     if !task.output_preset.is_original() && video["kind"]!="image_album" {
                         video["output_preset"]=serde_json::to_value(task.output_preset).unwrap();
                         video["output_container"]=result["container"].clone();video["output_audio"]=task.output_preset.audio().into();
-                        for field in ["width","height","duration_ms"] {if !result[field].is_null()||task.output_preset.audio(){video[field]=result[field].clone();}}
+                        for field in ["width","height"] {if !result[field].is_null()||task.output_preset.audio(){video[field]=result[field].clone();}}
+                        if !result["duration_ms"].is_null(){video["duration_ms"]=result["duration_ms"].clone();}
                         task.video=Some(video.clone());
                     }
                     let relative = if replacement.is_none() {
@@ -3770,7 +3785,7 @@ impl Core {
                             task.asset_id = Some(Uuid::new_v4().to_string());
                         }
                     }
-                    persist_published(&tx, &mut task)?;
+                    persist_published(&tx, &mut task, None)?;
                     if let Some(profile) = downloaded_profile {
                         authors::save_downloaded_profile(&tx, profile, completed_at)?;
                     }
@@ -3806,7 +3821,7 @@ impl Core {
                 .iter()
                 .any(|task| task.id == id && task.status == Status::Completed);
             if !completed {
-                core.finish(&id, result, true);
+                core.finish(&id, result, true, None);
             }
             {
                 let mut inner = core.inner.lock().unwrap();
@@ -3839,7 +3854,7 @@ impl Core {
             if matches!(task.status, Status::Ready | Status::Queued) {
                 task.status = Status::Canceled;
                 task.revision += 1;
-                if !restore_original_task(&mut inner, &task, &*self.emit)? {
+                if !restore_original_task(&mut inner, &task, &*self.emit, None)? {
                     publish(&mut inner, task, &*self.emit)?;
                 }
                 inner.active.remove(id);
@@ -5355,6 +5370,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retry_preserves_manual_source_for_non_original_outputs() {
+        use crate::download_options::OutputPreset;
+        for (failed, missing) in [(false, false), (true, false), (false, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let app = core(root.path());
+            app.set_max_downloads(1).unwrap();
+            let blocker = enqueue(&app, "8080").await;
+            started(root.path(), "8080").await;
+            let task = app
+                .resolve("https://www.douyin.com/video/8611".into())
+                .unwrap();
+            wait(&app, &task.id, Status::Ready).await;
+            let auto = app
+                .configure_download(&task.id, OutputPreset::Mp4Best, false)
+                .unwrap();
+            assert_eq!(
+                auto.video.as_ref().unwrap()["selected_format_id"],
+                "b".repeat(24)
+            );
+            app.choose_format(&task.id, &"a".repeat(24)).unwrap();
+            app.download(&task.id, false).unwrap();
+            app.cancel(&task.id).await.unwrap();
+            if failed {
+                let mut inner = app.inner.lock().unwrap();
+                let mut task = inner
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == task.id)
+                    .unwrap()
+                    .clone();
+                task.status = Status::Failed;
+                task.error = Some("NETWORK_ERROR".into());
+                task.revision += 1;
+                publish(&mut inner, task, &*app.emit).unwrap();
+            }
+            if missing {
+                std::fs::write(root.path().join("manual-source-unavailable"), b"fixture").unwrap();
+            }
+            app.set_download_preferences(Some(OutputPreset::WebmBest), None)
+                .unwrap();
+            let retried = app.retry(&task.id).unwrap();
+            let result = wait(
+                &app,
+                &task.id,
+                if missing {
+                    Status::Failed
+                } else {
+                    Status::Queued
+                },
+            )
+            .await;
+            let blocker_state = app
+                .list()
+                .into_iter()
+                .find(|t| t.id == blocker.id)
+                .unwrap()
+                .status;
+            app.shutdown().await;
+            assert_eq!(retried.id, task.id);
+            assert_eq!(result.output_preset, OutputPreset::Mp4Best);
+            assert_eq!(blocker_state, Status::Downloading);
+            if missing {
+                assert_eq!(result.error.as_deref(), Some("FORMAT_UNAVAILABLE"));
+            } else {
+                let video = result.video.as_ref().unwrap();
+                assert_eq!(video["selected_format_id"], "a".repeat(24));
+                assert_eq!(video["width"], 2160);
+                assert_eq!(video["height"], 3840);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn target_format_selection_keeps_manual_source_and_survives_restart() {
         use crate::download_options::OutputPreset;
         let root = tempfile::tempdir().unwrap();
@@ -5721,7 +5809,7 @@ mod tests {
         std::fs::write(&target, bytes).unwrap();
         let source = root.path().join("moved/video.flac");
         let tx = db.unchecked_transaction().unwrap();
-        persist_published(&tx, &mut task).unwrap();
+        persist_published(&tx, &mut task, None).unwrap();
         tx.execute(
             "INSERT INTO commit_intents(task_id,source,target,size) VALUES(?1,?2,?3,?4)",
             params![
@@ -5751,68 +5839,87 @@ mod tests {
     #[ignore = "requires existing FFmpeg/FFprobe; explicit desktop output integration"]
     async fn real_audio_output_commits_playable_file_history_and_backup_identity() {
         use crate::download_options::OutputPreset;
-        let root = tempfile::tempdir().unwrap();
-        let ffmpeg = crate::local_media::tool("ffmpeg", &[root.path().to_owned()], std::future::pending())
+        for preset in [OutputPreset::Mp3, OutputPreset::Aac, OutputPreset::Flac] {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = crate::local_media::tool("ffmpeg", &[root.path().to_owned()], std::future::pending())
+                .await
+                .unwrap();
+            let mut args: Vec<std::ffi::OsString> = [
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=64x48:r=5:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ]
+            .map(Into::into)
+            .into();
+            args.push(root.path().join("output-fixture.mp4").into_os_string());
+            crate::local_media::run(
+                &ffmpeg,
+                &args,
+                Duration::from_secs(20),
+                std::future::pending(),
+            )
             .await
             .unwrap();
-        let mut args: Vec<std::ffi::OsString> = [
-            "-nostdin",
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=blue:s=64x48:r=5:d=0.4",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:duration=0.4",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-shortest",
-        ]
-        .map(Into::into)
-        .into();
-        args.push(root.path().join("output-fixture.mp4").into_os_string());
-        crate::local_media::run(
-            &ffmpeg,
-            &args,
-            Duration::from_secs(20),
-            std::future::pending(),
-        )
-        .await
-        .unwrap();
-        let app = core(root.path());
-        let task = app.resolve("valid".into()).unwrap();
-        app.configure_download(&task.id, OutputPreset::Mp3, true)
-            .unwrap();
-        let done = wait(&app, &task.id, Status::Completed).await;
-        assert!(!done.processing);
-        assert_eq!(done.output_preset, OutputPreset::Mp3);
-        let path = app.playback_path(&done.id).unwrap();
-        assert_eq!(path.extension().unwrap(), "mp3");
-        assert!(crate::files::video_recovery_valid(&path, done.bytes));
-        assert_eq!(done.video.as_ref().unwrap()["output_audio"], true);
-        assert!(done.video.as_ref().unwrap()["width"].is_null());
-        assert!(done.history.iter().any(|e| e.kind == "processing"));
-        assert_eq!(done.history.last().unwrap().kind, "completed");
-        let asset = app
-            .backup_asset(done.asset_id.as_deref().unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(asset.metadata["output_audio"], true);
-        assert_eq!(asset.metadata["output_container"], "mp3");
-        app.shutdown().await;
-        drop(app);
-        let app = core(root.path());
-        let saved = app.list().into_iter().find(|t| t.id == task.id).unwrap();
-        assert_eq!(saved.history.len(), done.history.len());
-        assert_eq!(app.playback_path(&saved.id).unwrap(), path);
-        app.shutdown().await;
+            let app = core(root.path());
+            let task = app.resolve("valid".into()).unwrap();
+            app.configure_download(&task.id, preset, true).unwrap();
+            let done = wait(&app, &task.id, Status::Completed).await;
+            assert!(!done.processing);
+            assert_eq!(done.output_preset, preset);
+            let path = app.playback_path(&done.id).unwrap();
+            assert_eq!(path.extension().unwrap(), preset.container().unwrap());
+            assert!(crate::files::video_recovery_valid(&path, done.bytes));
+            assert_eq!(done.video.as_ref().unwrap()["output_audio"], true);
+            assert!(done.video.as_ref().unwrap()["width"].is_null());
+            assert!(done.history.iter().any(|e| e.kind == "processing"));
+            assert_eq!(done.history.last().unwrap().kind, "completed");
+            let asset = app
+                .backup_asset(done.asset_id.as_deref().unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(asset.metadata["output_audio"], true);
+            assert_eq!(
+                asset.metadata["output_container"],
+                preset.container().unwrap()
+            );
+            app.shutdown().await;
+            assert_eq!(
+                done.video.as_ref().unwrap()["duration_ms"],
+                1000,
+                "known source duration lost for {preset:?}"
+            );
+            assert_eq!(asset.metadata["duration_ms"], 1000);
+            assert!(asset.metadata["height"].is_null());
+            drop(app);
+            let app = core(root.path());
+            let saved = app.list().into_iter().find(|t| t.id == task.id).unwrap();
+            assert_eq!(saved.history.len(), done.history.len());
+            assert_eq!(saved.video.as_ref().unwrap()["duration_ms"], 1000);
+            assert_eq!(
+                app.backup_asset(done.asset_id.as_deref().unwrap())
+                    .unwrap()
+                    .unwrap()
+                    .metadata["duration_ms"],
+                1000
+            );
+            assert_eq!(app.playback_path(&saved.id).unwrap(), path);
+            app.shutdown().await;
+        }
     }
 
     #[tokio::test]
@@ -5899,6 +6006,123 @@ mod tests {
         );
         app.shutdown().await;
     }
+    #[tokio::test]
+    async fn raw_engine_errors_survive_parse_download_retry_and_restart() {
+        for (video_id, download, expected) in [
+            ("991001", false, "HTTP Error 403"),
+            ("991002", true, "connection closed"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let app = core(root.path());
+            let task = app
+                .resolve(format!("https://www.tiktok.com/@fixture/video/{video_id}"))
+                .unwrap();
+            if download {
+                wait(&app, &task.id, Status::Ready).await;
+                app.configure_download(
+                    &task.id,
+                    crate::download_options::OutputPreset::Original,
+                    true,
+                )
+                .unwrap();
+            }
+            let failed = wait(&app, &task.id, Status::Failed).await;
+            assert_eq!(
+                failed.error.as_deref(),
+                Some(if download {
+                    "NETWORK_ERROR"
+                } else {
+                    "ACCESS_DENIED"
+                })
+            );
+            let raw: Vec<_> = failed
+                .history
+                .iter()
+                .filter(|e| e.kind == "raw_error")
+                .collect();
+            assert_eq!(raw.len(), 1);
+            assert!(raw[0].detail.as_deref().unwrap().contains(expected));
+            assert_eq!(failed.history.last().unwrap().kind, "raw_error");
+            app.retry(&task.id).unwrap();
+            let retried = wait(&app, &task.id, Status::Failed).await;
+            assert_eq!(retried.id, failed.id);
+            assert_eq!(
+                retried
+                    .history
+                    .iter()
+                    .filter(|e| e.kind == "raw_error")
+                    .count(),
+                2
+            );
+            app.shutdown().await;
+            drop(app);
+            let reopened = core(root.path());
+            let saved = reopened
+                .list()
+                .into_iter()
+                .find(|t| t.id == task.id)
+                .unwrap();
+            assert_eq!(
+                saved
+                    .history
+                    .iter()
+                    .filter(|e| e.kind == "raw_error")
+                    .count(),
+                2
+            );
+            assert_eq!(saved.error, retried.error);
+            reopened.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn raw_engine_errors_preserve_original_file_after_failed_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let url = "https://www.tiktok.com/@fixture/video/991003";
+        let task = app.resolve(url.into()).unwrap();
+        wait(&app, &task.id, Status::Ready).await;
+        app.configure_download(
+            &task.id,
+            crate::download_options::OutputPreset::Original,
+            true,
+        )
+        .unwrap();
+        let original = wait(&app, &task.id, Status::Completed).await;
+        let bytes = std::fs::read(original.path.as_ref().unwrap()).unwrap();
+        std::fs::write(root.path().join("raw-error-replacement"), []).unwrap();
+        let preview = app.resolve(url.into()).unwrap();
+        wait(&app, &preview.id, Status::Ready).await;
+        app.submit_download(&preview.id, true, Some(&task.id))
+            .unwrap();
+        let restored = wait(&app, &task.id, Status::Completed).await;
+        assert_eq!(restored.error.as_deref(), Some("NETWORK_ERROR"));
+        assert_eq!(restored.path, original.path);
+        assert_eq!(
+            std::fs::read(restored.path.as_ref().unwrap()).unwrap(),
+            bytes
+        );
+        assert_eq!(restored.history.last().unwrap().kind, "raw_error");
+        assert!(restored
+            .history
+            .last()
+            .unwrap()
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("connection closed"));
+        app.shutdown().await;
+        drop(app);
+        let reopened = core(root.path());
+        let saved = reopened
+            .list()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .unwrap();
+        assert_eq!(saved.history.last().unwrap().kind, "raw_error");
+        reopened.shutdown().await;
+    }
+
     fn core(root: &Path) -> Arc<Core> {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let python = project.join(if cfg!(windows) {
