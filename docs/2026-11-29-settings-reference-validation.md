@@ -32,23 +32,21 @@
 | 关闭、分类导航、隐藏轮询暂停、返回刷新 | `backup-settings-navigation-browser.mjs` 三视口通过 |
 | S3及Telegram数据库密码、备份、取消、恢复和嵌套标题按钮 | `database-backup-browser.mjs` 通过 |
 | 依赖分项下载、进度、取消、修复、模型版本和未知大小 | `runtime-dependencies.browser.js` 7组通过 |
-| 下载/素材详情、来源、筛选、播放、侧栏与设置 | `captae-page-completion.browser.js` 8组通过 |
+| 下载/素材详情、来源、筛选、播放、侧栏与设置 | `workspace-page-completion.browser.js` 8组通过 |
 | 列表/卡片选择和重载记忆 | `task-view-memory.browser.js` 4组通过 |
 | 自绘标题栏命令、错误、启动窗口与原生分支 | `windows-titlebar.browser.js` 9组通过 |
 | 生产资源严格CSP、通知、内部滚动、键盘 | `settings-layout-browser.mjs` 三视口通过 |
 
-日志与渲染截图位于本机忽略目录 `.local/captae-ui-page-audit/`。最终有效日志使用 `settings-*` 前缀；失败迭代日志保留以区分旧选择器、热更新干扰及实际修复，不作为通过证据。
+日志与渲染截图位于本机忽略目录 本机验收目录。最终有效日志使用 `settings-*` 前缀；失败迭代日志保留以区分旧选择器、热更新干扰及实际修复，不作为通过证据。
 
 ## 编译与原生窗口
 
 `npm run build` 类型检查与生产构建通过。Windows隔离预览使用：
 
-```powershell
-npm run desktop:build -- --debug --config .local/captae-ui-delivery/tauri.preview.json -- --locked
-```
+使用本机隔离预览配置执行 Windows Debug 桌面构建（锁定依赖）。
 
 构建成功并已启动 `src-tauri/target/debug/yingqu.exe`，窗口“映取 UI 预览”，应用标识 `me.disign.yingqu.ui-preview`。实际观察下载设置、真实命名预览、运行依赖检测，以及关闭后返回工作区并重新打开；保留该窗口供用户查看。未改正式应用标识、正式数据库或凭据，未新增演示记录。
 
-构建保留现有chunk体积、STATIC_VCRUNTIME弃用及proc-macro-error2未来兼容提示，不影响本轮构建成功。此前同一交付的Rust检查见 [整体重构验证](2026-11-29-captae-ui-rebuild-validation.md)，本轮设置修订没有新增Rust或协议改动。
+构建保留现有chunk体积、STATIC_VCRUNTIME弃用及proc-macro-error2未来兼容提示，不影响本轮构建成功。此前同一交付的Rust检查见 [整体重构验证](2026-11-29-ui-rebuild-validation.md)，本轮设置修订没有新增Rust或协议改动。
 
 真实下载、真实备份连接、原生数据库恢复、macOS Intel/Apple Silicon、Windows125%/150%专项与安装器：NOT_RUN。未提交、推送或发布。

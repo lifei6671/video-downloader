@@ -620,7 +620,7 @@ button[data-variant][data-size][data-author-action]:active { background: color-m
 .task-row-metadata > span > svg { display: none; }
 .task-row-status { display: flex; flex-direction: column; gap: 4px; align-items: center; justify-content: center; }
 .task-queue-position { white-space: nowrap; font-size: 12px; color: var(--muted-foreground); }
-/* Captae reference surface, retaining Radix menu semantics and collision handling. */
+/* Shared menu surface with Radix semantics and viewport collision handling. */
 :is([data-slot="dropdown-menu-content"], [data-slot="context-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-sub-content"]) {
   z-index:70; min-width:192px; max-width:min(320px,calc(100vw - 24px)); padding:6px; border-radius:20px;
   background:var(--glass-strong); border:0.5px solid var(--gray-5); box-shadow:var(--shadow-task-menu);
@@ -813,7 +813,7 @@ body:has(.windows-titlebar) .stream-playback-dialog[data-slot="dialog-content"] 
 .task-details-fields dd, .task-details-title { overflow-wrap: anywhere; }
 .download-progress { padding-top: 4px; }
 
-/* Captae workspace reconstruction. Structure and spacing follow the reference screens. */
+/* Workspace surfaces and spacing share the application design tokens. */
 .workspace-shell { display:flex; width:100%; height:var(--app-content-height,100dvh); min-width:0; overflow:hidden; background:var(--sidebar); font-size:14px; }
 .workspace-shell button { transition-property:background-color,color,border-color,opacity; transition-duration:120ms; transition-timing-function:ease-out; }
 .workspace-sidebar { width:var(--sidebar-width); flex:none; display:flex; min-height:0; overflow:hidden; color:var(--on-surface); transition:width var(--motion-duration) ease-out; }

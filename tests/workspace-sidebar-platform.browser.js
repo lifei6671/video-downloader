@@ -53,7 +53,7 @@ async page=>{
       check(await card.locator('.task-row-platform .platform-icon path').count()===1,'local card source icon missing');
       const icon=await card.locator('.task-row-platform .platform-icon').boundingBox();check(icon.width===18&&icon.height===18,'source icon size differs');
     }
-    await page.screenshot({path:'.local/captae-sidebar-platform/cards-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-sidebar-platform/cards-'+width+'.png'});
     results.push(width+': fixed 244px content, 250ms transition, reversal, reduced motion and local source icons');
   }
   await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-media-wheel');await page.waitForFunction(()=>window.backgroundTest.loaded);
@@ -62,6 +62,6 @@ async page=>{
   check(await remote.locator('.task-row-platform .platform-icon path').count()===1,'remote card source icon missing');
   check((await remote.locator('.task-row-platform').innerText()).trim().length>0,'remote platform label missing');
   await remote.scrollIntoViewIfNeeded();
-  await page.screenshot({path:'.local/captae-sidebar-platform/remote.png'});
+  await page.screenshot({path:'.local/ui-sidebar-platform/remote.png'});
   return{passed:results,remotePlatform:true};
 }

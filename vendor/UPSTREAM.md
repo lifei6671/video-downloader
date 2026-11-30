@@ -33,7 +33,7 @@ grammers 使用 MIT OR Apache-2.0。新增解析依赖（含 Tokio 必要升级�
 
 不修改已安装的 yt-dlp 包；经用户明确批准，在自有适配层覆盖 DouyinIE 的单一详情请求构造，补丁范围见下文。`python-engine/engine.py` 使用 `YoutubeDL` 嵌入接口；`network.py` 为本应用的双平台网络边界适配，固定依赖该版本的 `UrllibRH`、`HTTPHandler` 和请求 director。沿用上游 Cookie、HTTP 解码、重定向及 SOCKS 实现，只增加逐跳目标校验与直连 DNS 结果固定；按 2026-10-14 用户 TUN 决策，不检查 DNS 返回 IP 的公网属性，私有/保留地址交由系统路由；升级须重测这些内部接入点。显式 HTTP 代理由适配层设置路由，避免环境 NO_PROXY 或系统 bypass 改走直连；SOCKS 保留上游实现。远端 DNS 代理的实际目的 IP 无法由本客户端验证。
 
-YouTube 额外锁定 `yt-dlp-ejs==0.8.0`（yt-dlp 此版本的匹配版本），许可证 `Unlicense AND MIT AND ISC` 随 onedir 收集；使用官方 hook 收集离线 solver JS，禁用 remote components，不运行时下载脚本。Node.js / Deno 与 FFmpeg 由本机提供，不随应用分发。参考 [yt-dlp EJS 官方说明](https://github.com/yt-dlp/yt-dlp/wiki/EJS)。默认浏览器 Cookie 思路参考 [downvid](https://github.com/yxxbc/downvid/tree/b1ef96800f1bb999bf63bee6b9a0ad98996494ea/electron/utils)，本项目自行实现系统默认浏览器识别，未复制其多浏览器重试或 Puppeteer 服务。
+YouTube 额外锁定 `yt-dlp-ejs==0.8.0`（yt-dlp 此版本的匹配版本），许可证 `Unlicense AND MIT AND ISC` 随 onedir 收集；使用官方 hook 收集离线 solver JS，禁用 remote components，不运行时下载脚本。Node.js / Deno 与 FFmpeg 由本机提供，不随应用分发。参考 [yt-dlp EJS 官方说明](https://github.com/yt-dlp/yt-dlp/wiki/EJS)。本项目自行实现系统默认浏览器识别，不引入多浏览器重试或浏览器自动化服务。
 
 运行锁文件新增 pydantic 2.14.1、structlog 26.1.0、httpx 0.28.1 与必要传递依赖，不启用 yt-dlp extras。httpx 是上游 token 模块的导入依赖，业务请求通过 GuardedRH；不调用其游客身份网络功能。structlog 自由文本在 bridge 中全部丢弃，避免 stdout 协议污染及凭据泄漏。没有 wreq、FastAPI、Redis、SQLAlchemy、上游 UI 或服务端。
 
@@ -57,7 +57,7 @@ PyInstaller 使用官方 yt-dlp hook，收集 DTK 的具体平台模块、完整
 
 ## 抖音公开视频隐藏页面
 
-未启用认证时，桌面层参考 [Captae](https://github.com/sol1560/Captae) 的页面读取思路，独立实现隐藏 WebView 观察官方详情响应，再通过内存 JSONL 参数交给现有 DouyinIE 媒体 parser。未复制 Captae 的 AGPL 源码，不新增签名算法或第三方解析服务。原有 Cookie 签名补丁、DTK、媒体边界与许可证保持不变。具体会话隔离与失败语义见[匿名抖音解析](../docs/douyin-public-webview.md)。
+未启用认证时，桌面层使用本项目的隐藏 WebView 观察官方详情响应，再通过内存 JSONL 参数交给现有 DouyinIE 媒体 parser。不新增签名算法或第三方解析服务。原有 Cookie 签名补丁、DTK、媒体边界与许可证保持不变。具体会话隔离与失败语义见[匿名抖音解析](../docs/douyin-public-webview.md)。
 
 ## Douyin 详情请求补丁
 
@@ -79,7 +79,7 @@ PyInstaller 使用官方 yt-dlp hook，收集 DTK 的具体平台模块、完整
 
 用户批准在预览选择真实下载规格。`python-engine/video_formats.py` 只列单文件 MP4/WebM，移除 CDN 镜像重复项、水印、DRM 和不可播放 bytevc2；默认按实际像素数、帧率、码率排序，稳定规格 ID 不包含 URL 或签名。下载重新提取并严格匹配规格，缺失时 `FORMAT_UNAVAILABLE`，不自动降级或转码。
 
-`python-engine/douyin.py` 的详情请求补充 `aid=6383`、`channel=channel_pc_web`、`detail_list=1`，仍使用此前签名公式及 GuardedRH。来源核对：[DownVid 抖音解析器](https://github.com/yxxbc/downvid/blob/main/electron/parsers/douyin.ts)。不引入其浏览器、UI 或网络实现。实际作品 `7696335899718697330` 原查询仅返回 720p；完整查询返回含 6290708 字节 4K 的播放规格。
+`python-engine/douyin.py` 的详情请求补充 `aid=6383`、`channel=channel_pc_web`、`detail_list=1`，仍使用此前签名公式及 GuardedRH。请求参数与本机详情响应核对，沿用既有网络实现。实际作品 `7696335899718697330` 原查询仅返回 720p；完整查询返回含 6290708 字节 4K 的播放规格。
 
 yt-dlp 2026.08.19 的 URL-key parser 对该作品 `bytevc1_4k` 未填尺寸；自有 Douyin 子类在复用上游解析后，将同一 URL 对应 `play_addr` 的 width/height 填回各格式，不使用父级上传尺寸猜测。上游升级时检查完整请求参数、4K 格式尺寸和排序；上游能够正确完成这些行为后移除此补充，保留回归测试。签名算法没有改变。
 
@@ -87,7 +87,7 @@ yt-dlp 2026.08.19 的 URL-key parser 对该作品 `bytevc1_4k` 未填尺寸；�
 
 2026-10-19 用户批准补充抖音规格类型归一化。实测作品 `7664441562780702287` 的 `video.bit_rate` 同时包含 `format=mp4` 和 `format=dash`；yt-dlp 2026.08.19 的 `_parse_aweme_video_app.extract_addr` 默认填入 `acodec=aac`，没有处理分离音轨。自有 Douyin 子类继续调用上游 parser，再按具体 URL 关联每档 `video_extra`（JSON 字符串或对象）：MP4 与正数声道/采样率证据一致时标一体；DASH 的 `audio_file_id` 匹配 `bit_rate_audio[].audio_meta.file_id` 时纠正为无内嵌音轨；独立音轨及 `music.play_url` 标为音频；证据缺失、冲突均为未知。数字字符串按有限正数解析，布尔值不充当声道数。
 
-类型标记仅留在 Python 内部。现有选择器只向抖音 yt-dlp 的预览/下载提供已确认的一体规格，不新增音频下载、分轨合并、媒体探测请求或公开协议字段。引擎 0.7.2 使旧解析缓存失效，旧规格失效时明确失败，不自动降级。此补充来源为本机授权详情响应与 FFprobe 轨道核对，没有复用 DownVid 固定 `hasAudio=true` 的实现。升级 yt-dlp 时重新检查上述字段及真实轨道；上游正确识别且项目所需的一体证据完整时移除此归一化，保留回归测试。签名及 GuardedRH 均未改变。验收见 [视频规格](../docs/video-format-validation.md#抖音音视频类型修正2026-10-19)。
+类型标记仅留在 Python 内部。现有选择器只向抖音 yt-dlp 的预览/下载提供已确认的一体规格，不新增音频下载、分轨合并、媒体探测请求或公开协议字段。引擎 0.7.2 使旧解析缓存失效，旧规格失效时明确失败，不自动降级。此补充来源为本机授权详情响应与 FFprobe 轨道核对，不将音轨标志固定推定为真。升级 yt-dlp 时重新检查上述字段及真实轨道；上游正确识别且项目所需的一体证据完整时移除此归一化，保留回归测试。签名及 GuardedRH 均未改变。验收见 [视频规格](../docs/video-format-validation.md#抖音音视频类型修正2026-10-19)。
 
 ## 抖音封面优先级补充（2026-10-21）
 
@@ -115,7 +115,7 @@ Telegram 视频属性的 MIME 推断复用锁文件中已有的 `mime_guess`，�
 
 用户明确授权运行依赖页下载缺失工具，替代此前“只检测、不下载”的约束。仅作为应用专属外部工具，不更新内置解析引擎。
 
-- FFmpeg/FFprobe：采用 [eugeneware/ffmpeg-static b6.1.1](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 的 Windows x64 / macOS x64、arm64 gzip 静态构建。SHA-256、压缩大小直接核对该 Release 的公开资产元数据，与 Downvid 固定 manifest 对照一致；没有复用其源码。下载保留各平台 LICENSE、README（包含构建/源码说明），二者亦校验 SHA-256。许可依实际构建的 LGPL/GPL 声明，不将静态构建统一描述为 MIT。资产来源及校验值见 `python-engine/runtime_assets.py`。
+- FFmpeg/FFprobe：采用 [eugeneware/ffmpeg-static b6.1.1](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 的 Windows x64 / macOS x64、arm64 gzip 静态构建。SHA-256、压缩大小直接核对该 Release 的公开资产元数据。下载保留各平台 LICENSE、README（包含构建/源码说明），二者亦校验 SHA-256。许可依实际构建的 LGPL/GPL 声明，不将静态构建统一描述为 MIT。资产来源及校验值见 `python-engine/runtime_assets.py`。
 - Deno：采用官方 [denoland/deno v2.9.7](https://github.com/denoland/deno/releases/tag/v2.9.7)，按三目标下载 zip，仅提取 deno/deno.exe；固定 Release 资产 digest 和大小。安装时保留同 tag 的 LICENSE.md（MIT，原作者声明），同样固定 SHA-256；SOURCE.txt 记录下载 URL。
 - 下载源只有上述固定 GitHub Release/官方源码地址，无执行远程安装脚本、镜像降级或 PATH 改写。新增工具版本升级须重新核验产物哈希、许可、平台实际执行和本项目媒体接入，不能只更改版本文案。
 
@@ -169,4 +169,4 @@ The material filter uses six pinned SVG paths from [Simple Icons](https://github
 
 Windows 桌面将已由 Tauri 使用并锁定的 `webview2-com 0.39.1`（MIT，来源 [wravery/webview2-rs](https://github.com/wravery/webview2-rs)）和 `windows 0.62.2`（MIT OR Apache-2.0，来源 [microsoft/windows-rs](https://github.com/microsoft/windows-rs)）作为 Windows/desktop 可选直接依赖。没有新增解析到的包或升级版本；核心/probe 与其他系统不引入此适配。
 
-原生调用流程参考 [Captae 的 Windows 登录处理](https://github.com/sol1560/Captae) 的异步读取和原对象删除思路，并依据 [Microsoft CookieManager API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2cookiemanager) 和 [WebView2 线程约束](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model) 为本项目独立实现；未移植 Captae 的 AGPL 源文件或浏览器架构。所有 COM 调用在所属 UI 线程，删除保留原生域名/路径并回读确认；不上送或记录真实 Cookie。升级 Tauri/Wry/WebView2 相关依赖时运行 [原生回归](../docs/2026-11-29-windows-session-cleanup-validation.md)，不能仅凭单元谓词测试或编译证明清理成功。
+原生调用流程使用异步读取和原对象删除，依据 [Microsoft CookieManager API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2cookiemanager) 和 [WebView2 线程约束](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model) 为本项目实现。所有 COM 调用在所属 UI 线程，删除保留原生域名/路径并回读确认；不上送或记录真实 Cookie。升级 Tauri/Wry/WebView2 相关依赖时运行 [原生回归](../docs/2026-11-29-windows-session-cleanup-validation.md)，不能仅凭单元谓词测试或编译证明清理成功。

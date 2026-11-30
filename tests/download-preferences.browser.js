@@ -37,7 +37,7 @@ async page=>{
     await page.evaluate(()=>window.backgroundTest.clipboard={url:'https://youtu.be/abcdefghijk',platform:'youtube'});
     const suggestion=page.locator('.clipboard-suggestion');await suggestion.waitFor();
     await outside(emptyComposer,suggestion);
-    await page.screenshot({path:`.local/captae-clipboard-outside/empty-${width}.png`});
+    await page.screenshot({path:`.local/ui-clipboard-outside/empty-${width}.png`});
     check(await suggestion.locator('.platform-icon').count()===1,'clipboard platform icon missing');
     check(await input.inputValue()==='保留我正在输入的内容','clipboard overwrote input');
     check(await page.evaluate(()=>window.backgroundTest.calls.filter(c=>c.type==='resolve').length)===0,'clipboard downloaded automatically');
@@ -78,7 +78,7 @@ async page=>{
     const dockedComposer=await page.locator('.download-composer').boundingBox();
     await page.evaluate(()=>window.backgroundTest.clipboard={url:'https://youtu.be/ZYXWVUTSRQP',platform:'youtube'});
     await suggestion.waitFor();await outside(dockedComposer,suggestion);
-    await page.screenshot({path:`.local/captae-clipboard-outside/docked-${width}.png`});
+    await page.screenshot({path:`.local/ui-clipboard-outside/docked-${width}.png`});
     await suggestion.locator('.clipboard-link').click();
     check(await input.inputValue()==='https://youtu.be/ZYXWVUTSRQP','floating link fill failed');
     await input.fill('保留我正在输入的内容');
@@ -106,7 +106,7 @@ async page=>{
     await page.waitForTimeout(1000);
     check(await page.evaluate(()=>window.backgroundTest.clipboardReads)===before,'disabled clipboard still polled');
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'horizontal overflow');
-    await page.screenshot({path:`.local/captae-download-preferences/download-${width}.png`});
+    await page.screenshot({path:`.local/ui-download-preferences/download-${width}.png`});
     results.push({width,height,clipboard:true,preset:true,history:true});
   }
   check(!errors.length,errors.join('\n'));return {passed:results,errors};

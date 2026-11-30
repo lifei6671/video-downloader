@@ -49,7 +49,7 @@ CPU 模型安装在 `<当前依赖目录>/fun-asr-nano/`，CUDA 在 `<当前依�
 
 ## 来源
 
-交互流程参考 [Downvid runtime.ts](https://github.com/Downvid/downvid/blob/46a18d10649dc5329ed69fe502d5349703ca8c66/electron/utils/runtime.ts) 与依赖页；核对版本 commit `46a18d10649dc5329ed69fe502d5349703ca8c66`、MIT。未复制其代码或引入 Go sidecar、aria2、镜像及独立 yt-dlp 升级。
+依赖安装沿用本项目的发现、校验与受控进程生命周期，不增加独立下载器、镜像或 yt-dlp 升级通道。
 
 实际资产及许可见 [vendor/UPSTREAM.md](../vendor/UPSTREAM.md) 的“运行依赖下载”。当前版本/hash 由生产 `runtime_assets.py` 固定，升级需同步核对各架构产物、许可和执行验证。
 

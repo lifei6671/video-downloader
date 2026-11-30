@@ -1,4 +1,4 @@
-// Floating inspector and Captae menu acceptance, synthetic IPC only.
+// Floating inspector and workspace menu acceptance, synthetic IPC only.
 async page=>{
   page.setDefaultTimeout(12000);
   const base=page.url().split('/').slice(0,3).join('/');
@@ -60,7 +60,7 @@ async page=>{
     check(menuStyle.radius==='20px'&&menuStyle.shadow!=='none'&&menuStyle.blur.includes('blur'),'menu differs from reference surface');
     check(menuStyle.z>60&&menuStyle.box.top>=40&&menuStyle.box.bottom<=height,'menu collides with titlebar or viewport');
     for(const name of ['在文件资源管理器中显示','在素材库查看','复制原链接','在浏览器中打开','播放视频','提取文案','从列表移除'])await page.getByRole('menuitem',{name,exact:true}).waitFor();
-    await page.screenshot({path:'.local/captae-ui-overlays/download-menu-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-overlays/download-menu-'+width+'.png'});
     await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});check(await detail.count()===0,'right-click opened inspector');
     await page.waitForFunction(()=>document.activeElement?.classList.contains('task-context-target'));
     await rows.first().locator('.task-row-title').click();

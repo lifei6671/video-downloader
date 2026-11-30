@@ -25,7 +25,7 @@ async page=>{
     await page.waitForFunction(()=>document.querySelector('[role=tab][aria-label="小红书"]')?.dataset.state==='active');
     await page.emulateMedia({reducedMotion:'reduce'});check(await dot('YouTube').evaluate(n=>getComputedStyle(n).animationName)==='none','reduced motion did not stop breathing');await page.emulateMedia({reducedMotion:'no-preference'});
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'account tabs overflow viewport');
-    await page.screenshot({path:'.local/captae-settings-capabilities/accounts-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-settings-capabilities/accounts-'+width+'.png'});
     results.push(width+': platform icons, configured/unconfigured colors, real save/clear changes, Telegram login/logout, keyboard and reduced motion');
   }
   return{passed:results};

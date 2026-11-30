@@ -1,4 +1,4 @@
-// playwright-cli --session captae-migration run-code --filename tests/workspace-migration.browser.js
+// playwright-cli --session ui-migration run-code --filename tests/workspace-migration.browser.js
 async page => {
   page.setDefaultTimeout(12000);
   const base = page.url().split('/').slice(0,3).join('/');
@@ -54,15 +54,15 @@ async page => {
     assert(await material.getByRole('button', { name: '更多操作', exact: true }).count() === 1, 'material actions require an undiscoverable context menu');
     if (width <= 1100) await page.keyboard.press('Escape');
     assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'horizontal viewport overflow');
-    await page.screenshot({ path: `.local/captae-ui-delivery/library-${width}.png` });
+    await page.screenshot({ path: `.local/ui-delivery/library-${width}.png` });
     await nav('下载').click();
     assert(await search.inputValue() === '山间' && await rows().count() === 1, 'navigation lost independent download query');
     await search.fill('');
-    await page.screenshot({ path: `.local/captae-ui-delivery/download-${width}.png` });
+    await page.screenshot({ path: `.local/ui-delivery/download-${width}.png` });
     await nav('设置').click();
     await page.getByRole('navigation', { name: '设置分类' }).waitFor();
     assert(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'settings overflowed');
-    await page.screenshot({ path: `.local/captae-ui-delivery/settings-${width}.png` });
+    await page.screenshot({ path: `.local/ui-delivery/settings-${width}.png` });
     results.push(`${width}: categories, parse failure, cancellation, details, search isolation, cards, settings and viewport`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });

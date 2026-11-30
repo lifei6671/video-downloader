@@ -49,11 +49,11 @@ async page => {
   await button('设置').click();await button('远端备份').click();
   await page.getByRole('tab',{name:'新建空间',exact:true}).click();
   await page.getByRole('textbox',{name:/空间名称/}).waitFor();
-  await page.screenshot({path:'.local/captae-ui-page-audit/reference-backup-1024.png'});
+  await page.screenshot({path:'.local/ui-page-audit/reference-backup-1024.png'});
   await button('运行依赖').click();
   await page.getByRole('heading',{name:'下载与媒体',exact:true}).waitFor();
   await page.getByText('FFmpeg',{exact:true}).waitFor();
-  await page.screenshot({path:'.local/captae-ui-page-audit/reference-runtime-1024.png'});
+  await page.screenshot({path:'.local/ui-page-audit/reference-runtime-1024.png'});
   check(errors.length===0,errors.join('\n'));
   return {passed:4,cases,pageErrors:errors.length};
 }

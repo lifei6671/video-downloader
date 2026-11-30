@@ -84,7 +84,7 @@ async page=>{
     const filteredCard=await rows.first().boundingBox(),filteredPanel=await detail().boundingBox();
     check(filteredPanel.x>=filteredCard.x+filteredCard.width-1,'filter reflow left detail over selected card');
     await search.fill('');await close();
-    await page.screenshot({path:'.local/captae-inspector-library/cards-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-inspector-library/cards-'+width+'.png'});
 
     // Controlled completion dates distinguish source facets from filtered rows.
     await load('visual-list-completed&filter-dates=1');await nav('素材库').click();
@@ -99,7 +99,7 @@ async page=>{
     await panel.getByRole('button',{name:'重置筛选',exact:true}).click();
     await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===4);
     check(await panel.getByRole('radio',{name:'任何时间',exact:true}).isChecked()&&await panel.getByRole('radio',{name:'全部平台',exact:true}).isChecked(),'reset did not restore all facets');
-    await page.screenshot({path:'.local/captae-inspector-library/filters-'+width+'.png'});await page.keyboard.press('Escape');
+    await page.screenshot({path:'.local/ui-inspector-library/filters-'+width+'.png'});await page.keyboard.press('Escape');
     checks.push(width+': fixed right pane, persistent selection, circular/glass actions, inline playback cleanup, accordion transitions, original cards without overlap, source counts and date intersections');
   }
   await load('visual-media-wheel');await nav('素材库').click();

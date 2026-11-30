@@ -13,7 +13,7 @@ async page=>{
     await close(notices);
     await page.getByRole('button',{name:'action',exact:true}).click();await notices.waitFor();await page.waitForTimeout(450);
     check(await notices.evaluate(n=>{const r=n.getBoundingClientRect(),c=n.querySelector('[data-content]').getBoundingClientRect(),a=n.querySelector('[data-button]').getBoundingClientRect();return c.right<a.left&&a.right<=r.right&&a.height>=26;}),'description and action overlap');
-    await page.screenshot({path:'.local/captae-toast/action-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-toast/action-'+width+'.png'});
     await notices.getByRole('button',{name:'查看更新',exact:true}).press('Enter');await notices.waitFor({state:'detached'});
     check(await page.evaluate(()=>window.toastActionCount)===1,'toast action did not execute exactly once');
     for(const type of ['default','success','error','warning','info']){

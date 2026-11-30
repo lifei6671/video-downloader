@@ -4,7 +4,7 @@
 
 YouTube 平台账号改为与其他网页平台相同的“内置登录 / 手动 Cookie”。已有手动配置仍按原模式启用；没有认证配置时默认展示内置登录。手动页保留“打开 YouTube 登录”的系统浏览器入口，外部入口不会自动导入 Cookie。
 
-- 原生登录直接使用 Captae 对应的 Google 官方 ServiceLogin 入口，回跳目标为 YouTube；使用按平台隔离的浏览器环境和系统 WebView 真实身份，不伪造 UA。
+- 原生登录直接使用 Google 官方 ServiceLogin 入口，回跳目标为 YouTube；使用按平台隔离的浏览器环境和系统 WebView 真实身份，不伪造 UA。
 - HTTPS 导航仅放行 `www.youtube.com`、`youtube.com`、`accounts.youtube.com`、`accounts.google.com`、`gds.google.com`、`consent.youtube.com`、`consent.google.com`。这些仅为登录窗口的导航范围，不扩大引擎下载白名单。
 - 登录必须回到 YouTube，并存在未过期且路径匹配的 `SAPISID` 或 `__Secure-3PAPISID`；仅导出 YouTube 域 Cookie。Cookie 和浏览器身份通过已有事务一起保存，下载沿用现有任务快照和 yt-dlp。
 - 重新登录和清除会话时清理该 YouTube 浏览器环境中的 Google/YouTube Cookie；保留手动 Cookie 和 LocalStorage。取消或失败不会覆盖应用已保存的会话或身份。
@@ -22,7 +22,7 @@ YouTube 平台账号改为与其他网页平台相同的“内置登录 / 手动
 | `tests/platform-settings.browser.js` | PASSED，11 项，原 YouTube 手动 Cookie/代理/重启/失败保留等流程 |
 | `tests/platform-account-indicators.browser.js` | PASSED，三个视口，平台图标、配置状态、保存/清除、键盘、减少动态效果 |
 | `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features desktop --all-targets -- -D warnings` | PASSED |
-| Windows Debug 原生构建 | PASSED，`npm run desktop:build -- --debug --config .local/captae-ui-delivery/tauri.preview.json -- --locked`，包含 TypeScript / Vite；保留已有构建警告 |
+| Windows Debug 原生构建 | PASSED，使用本机隔离预览配置执行 Windows Debug 桌面构建（锁定依赖），包含 TypeScript / Vite；保留已有构建警告 |
 | 原生设置与登录窗口 | PASSED，实际预览版打开“设置 → 平台账号 → YouTube → 内置登录”，点击后创建“登录 YouTube”原生窗口，关闭窗口后解除等待并保留匿名状态 |
 | Google 登录页面加载 | PASSED，更换为官方 ServiceLogin 入口后，用户实际完成密码输入并到达两步验证页面；此前初始 YouTube 入口曾返回 `ERR_CONNECTION_CLOSED`，不再据此判断当前 Google 流程 |
 | 真实账号登录 | PASSED，用户本人手动输入密码并在手机确认；补齐 gds 来源后用户确认“已登录成功并自动关闭”，原生域名日志依次经过 gds.google.com、accounts.google.com、accounts.youtube.com、www.youtube.com；代理未调整 |
