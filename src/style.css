@@ -367,6 +367,9 @@
   translate: none; transform: none;
 }
 :is(button, a)[data-variant][data-size][data-size="sm"], :is(button, a)[data-variant][data-size][data-size="xs"] { height: 28px; border-radius: 6px; }
+.runtime-directory-row { display:flex; align-items:center; gap:12px; min-width:0; font-size:12px; line-height:18px; }
+.runtime-directory-row > svg { width:16px; height:16px; flex-shrink:0; color:var(--on-surface-secondary); }
+.runtime-directory-path { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--on-surface-secondary); }
 :is(button, a)[data-variant][data-size][data-size^="icon"] { width: 32px; height: 32px; padding: 0; }
 :is(button, a)[data-variant][data-size][data-variant="link"] { height: auto; border: 0; padding: 0; color: var(--accent-text); }
 :is(button, a)[data-variant][data-size][data-variant="default"], [data-slot="alert-dialog-action"] { background: var(--primary); color: var(--primary-foreground); }

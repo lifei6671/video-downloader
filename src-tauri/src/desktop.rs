@@ -1203,6 +1203,24 @@ async fn check_runtime_dependencies(core: State<'_, AppCore>) -> Result<RuntimeS
     serde_json::from_value(result).map_err(|_| "ENGINE_PROTOCOL_ERROR".into())
 }
 #[tauri::command]
+async fn select_runtime_directory(
+    app: tauri::AppHandle,
+    core: State<'_, AppCore>,
+) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |folder| {
+        let _ = tx.send(folder);
+    });
+    let Some(folder) = rx.await.map_err(|_| "IO_ERROR")? else {
+        return Ok(None);
+    };
+    let root = folder.into_path().map_err(|_| "IO_ERROR")?;
+    let directory = core
+        .set_runtime_directory(&root, &app.config().identifier)
+        .map_err(error)?;
+    Ok(Some(directory.to_string_lossy().into_owned()))
+}
+#[tauri::command]
 async fn install_runtime_dependency(
     core: State<'_, AppCore>,
     tool: String,
@@ -1545,6 +1563,7 @@ fn main() {
             cancel_update_download,
             open_update_installer,
             check_runtime_dependencies,
+            select_runtime_directory,
             install_runtime_dependency,
             cancel_runtime_dependency
         ])

@@ -216,7 +216,21 @@ if (scenario.startsWith('runtime-')) {
   let rejectInstall;
   Object.assign(tools.find(t=>t.id==='fun-asr-nano'),{variants:scenario==='runtime-mac'?['cpu']:['cpu','cuda'],variant_model_bytes:{cuda:1047054944},variant_download_bytes:{cuda:2118597225}});
   if(scenario==='runtime-cuda')Object.assign(tools.find(t=>t.id==='fun-asr-nano'),{available:true,provider:'cuda',download_bytes:1047054944});
-  api.checkRuntimeDependencies=async()=>({platform:scenario==='runtime-mac'?'darwin-arm64':'win32-x64',directory:'C:\\runtime',tools:structuredClone(tools)});
+  let runtimeDirectory=sessionStorage.getItem('fixture-runtime-directory')??'C:\\runtime';
+  api.checkRuntimeDependencies=async()=>{
+    control.calls.push({type:'check-runtime',directory:runtimeDirectory});
+    if(control.failRuntimeCheck)throw 'IO_ERROR';
+    return {platform:scenario==='runtime-mac'?'darwin-arm64':'win32-x64',directory:runtimeDirectory,tools:structuredClone(tools)};
+  };
+  api.selectRuntimeDirectory=async()=>{
+    control.calls.push({type:'choose-runtime-directory'});
+    if(control.holdRuntimeDirectory)await new Promise(resolve=>control.releaseRuntimeDirectory=resolve);
+    if(control.cancelRuntimeDirectory)return null;
+    if(control.failRuntimeDirectory)throw 'IO_ERROR';
+    runtimeDirectory=(control.runtimeDirectoryRoot??'E:\\用户依赖')+'\\me.disign.yingqu.ui-preview\\runtime';
+    sessionStorage.setItem('fixture-runtime-directory',runtimeDirectory);
+    return runtimeDirectory;
+  };
   api.installRuntimeDependency=async(tool,progress,variant)=>{
     control.calls.push({type:'install-runtime',tool,variant});
     if(scenario==='runtime-cuda-incompatible' && variant==='cuda')throw 'CUDA_UNSUPPORTED_GPU';

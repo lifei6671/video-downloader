@@ -1,9 +1,94 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct RuntimeDirectories {
+    pub directory: PathBuf,
+    pub fallbacks: Vec<PathBuf>,
+}
+
+impl RuntimeDirectories {
+    pub fn init(db: &Connection) -> Result<()> {
+        db.execute_batch("CREATE TABLE IF NOT EXISTS runtime_directory_preferences(id INTEGER PRIMARY KEY CHECK(id=1), configuration TEXT NOT NULL)")
+            .context("DATABASE_ERROR")?;
+        Ok(())
+    }
+
+    pub fn load(db: &Connection, default: PathBuf) -> Result<Self> {
+        let saved: Option<String> = db
+            .query_row(
+                "SELECT configuration FROM runtime_directory_preferences WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .context("DATABASE_ERROR")?;
+        let directories = match saved {
+            Some(saved) => serde_json::from_str::<Self>(&saved).context("DATABASE_ERROR")?,
+            None => Self {
+                directory: default,
+                fallbacks: vec![],
+            },
+        };
+        if directories.roots().iter().any(|path| !path.is_absolute()) {
+            bail!("DATABASE_ERROR");
+        }
+        Ok(directories)
+    }
+
+    pub fn select(&self, root: &Path, identifier: &str) -> Result<Self> {
+        let root = root.canonicalize().context("IO_ERROR")?;
+        if !root.is_dir()
+            || identifier.is_empty()
+            || identifier.contains(['/', '\\'])
+            || matches!(identifier, "." | "..")
+        {
+            bail!("INVALID_INPUT");
+        }
+        let directory = root.join(identifier).join("runtime");
+        std::fs::create_dir_all(&directory).context("IO_ERROR")?;
+        tempfile::NamedTempFile::new_in(&directory)
+            .context("IO_ERROR")?
+            .close()
+            .context("IO_ERROR")?;
+        let fallbacks = self
+            .roots()
+            .into_iter()
+            .filter(|path| path != &directory)
+            .collect();
+        Ok(Self {
+            directory,
+            fallbacks,
+        })
+    }
+
+    pub fn save(&self, db: &Connection) -> Result<()> {
+        db.execute("INSERT INTO runtime_directory_preferences(id,configuration) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET configuration=excluded.configuration",
+            [serde_json::to_string(self).context("IO_ERROR")?]).context("DATABASE_ERROR")?;
+        Ok(())
+    }
+
+    pub fn roots(&self) -> Vec<PathBuf> {
+        let mut roots = vec![self.directory.clone()];
+        for path in &self.fallbacks {
+            if !roots.contains(path) {
+                roots.push(path.clone());
+            }
+        }
+        roots
+    }
+
+    pub fn params(&self, mut params: serde_json::Value) -> serde_json::Value {
+        params["runtime_directory"] = serde_json::json!(self.directory);
+        params["runtime_fallback_directories"] = serde_json::json!(self.fallbacks);
+        params
+    }
+}
 
 /// Rust retains the pre-install state because killing a sidecar bypasses its
 /// Python exception rollback. Called only for Core's validated dependency IDs.

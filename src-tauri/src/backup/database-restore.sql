@@ -35,3 +35,5 @@ UPDATE backup_spaces SET credential_ref=NULL,enabled=0;
 DELETE FROM backup_current_space;
 DELETE FROM backup_sync_preference;
 DELETE FROM backup_databases;
+
+DELETE FROM runtime_directory_preferences;

@@ -37,7 +37,7 @@ import dtk_adapter
 from video_formats import select_format, public_formats
 from dtk.core.errors import DtkError
 
-ENGINE_VERSION = '0.18.3'
+ENGINE_VERSION = '0.18.5'
 PROTOCOL_VERSION = 3
 YTDLP_VERSION = '2026.11.23'
 DEFAULT_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -496,7 +496,7 @@ def operate(method, params, emit):
         operation(params, emit)
         return
     try:
-        runtime_dependencies.configure(params.get('runtime_directory'))
+        runtime_dependencies.configure(params.get('runtime_directory'), params.get('runtime_fallback_directories'))
         if method == 'transcribe_video':
             emit('transcribed', **transcription.transcribe(params, emit))
             return

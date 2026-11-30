@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 dtk = json.loads((Path(__file__).resolve().parents[2] / "vendor/dtk/manifest.json").read_text())
-print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.18.3", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
+print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.18.5", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
 request = json.loads(sys.stdin.buffer.readline())
 params = request["params"]
 source = urlsplit(params.get('input', ''))
@@ -91,7 +91,7 @@ if request['method'] == 'scan_author_posts':
     emit('author_scan_finished', result={'pages': 2})
     sys.exit(0)
 if request['method'] in ('check_dependencies', 'install_dependency'):
-    assert set(params).issubset({'runtime_directory', 'tool', 'staging_dir', 'variant'})
+    assert set(params).issubset({'runtime_directory', 'runtime_fallback_directories', 'tool', 'staging_dir', 'variant'})
     assert Path(params['runtime_directory']).is_absolute()
     if request['method'] == 'install_dependency':
         assert Path(params['staging_dir']).parent == Path(params['runtime_directory'])
@@ -115,10 +115,11 @@ if request['method'] in ('check_dependencies', 'install_dependency'):
             (root / 'fun-asr-nano-backend.json').write_text(json.dumps(dict(variant=params.get('variant'))))
             mode_file.with_name('dependency-commit-started').write_text('ready')
             time.sleep(120)
-    emit('dependencies', result=dict(platform='fixture', directory=params['runtime_directory'], tools=[]))
+    emit('dependencies', result=dict(platform='fixture', directory=params['runtime_directory'], fallback_directories=params.get('runtime_fallback_directories',[]), tools=[]))
     sys.exit(0)
 if request['method'] == 'transcribe_video':
-    assert set(params) == {'source', 'staging_dir', 'runtime_directory'}
+    assert set(params) == {'source', 'staging_dir', 'runtime_directory', 'runtime_fallback_directories'}
+    assert all(Path(path).is_absolute() for path in params['runtime_fallback_directories'])
     stage = Path(params['staging_dir'])
     mode = Path(params['source']).stem
     backend = 'cuda' if mode.startswith('cuda') else 'cpu'

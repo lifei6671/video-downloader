@@ -37,7 +37,8 @@ def downloads():
 
 
 def directory():
-    return local_tools.MANAGED_DIR / 'fun-asr-nano-cuda'
+    candidates = [root / 'fun-asr-nano-cuda' for root in local_tools.managed_roots()]
+    return next((path for path in candidates if available(path)), local_tools.MANAGED_DIR / 'fun-asr-nano-cuda')
 
 
 def selection_file():
@@ -45,13 +46,15 @@ def selection_file():
 
 
 def selected():
-    try:
-        value = json.loads(selection_file().read_text('utf-8'))
-    except FileNotFoundError:
-        return 'cpu'
-    except (OSError, ValueError):
-        return None
-    return value.get('variant') if isinstance(value, dict) and value.get('variant') in ('cpu', 'cuda') else None
+    for root in local_tools.managed_roots():
+        try:
+            value = json.loads((root / selection_file().name).read_text('utf-8'))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return None
+        return value.get('variant') if isinstance(value, dict) and value.get('variant') in ('cpu', 'cuda') else None
+    return 'cpu'
 
 
 def available(root=None):

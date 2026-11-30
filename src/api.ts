@@ -180,6 +180,7 @@ export const api = {
   openUpdateInstaller: (downloadId: string) => invoke<void>('open_update_installer', { downloadId }),
   subscribeUpdateDownload: (callback: (status: UpdateDownload) => void) => listen<UpdateDownload>('update_download', event => callback(event.payload)),
   checkRuntimeDependencies: () => invoke<RuntimeStatus>('check_runtime_dependencies'),
+  selectRuntimeDirectory: () => invoke<string | null>('select_runtime_directory'),
   installRuntimeDependency: (tool: RuntimeTool['id'], progress: (value: RuntimeProgress) => void, variant?: ModelVariant) => {
     const onProgress = new Channel<RuntimeProgress>();
     onProgress.onmessage = progress;

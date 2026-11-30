@@ -338,7 +338,7 @@ pub struct Core {
     douyin_page_reader: Mutex<Option<crate::douyin_browser::Reader>>,
     program: String,
     args: Vec<String>,
-    runtime_directory: PathBuf,
+    runtime_directories: Mutex<crate::runtime_dependencies::RuntimeDirectories>,
     #[cfg(test)]
     pub(crate) telegram_source: Mutex<Option<telegram_download::Factory>>,
     #[cfg(test)]
@@ -568,6 +568,7 @@ impl Core {
         let migrate_cache = parse_cache::init(&schema_tx)?;
         transcription::init(&schema_tx)?;
         settings::init(&schema_tx)?;
+        crate::runtime_dependencies::RuntimeDirectories::init(&schema_tx)?;
         douyin_author::init(&schema_tx)?;
         authors::apply_migration(&schema_tx, author_migration)?;
         crate::backup::repository::init_in_transaction(&schema_tx, backup_migration)?;
@@ -826,6 +827,10 @@ impl Core {
         }
         let backup_wake = Arc::new(tokio::sync::Notify::new());
         let author_paused = douyin_author::paused(&db)?;
+        let runtime_directories = crate::runtime_dependencies::RuntimeDirectories::load(
+            &db,
+            db_path.parent().context("IO_ERROR")?.join("runtime"),
+        )?;
         Ok(Arc::new(Self {
             author_download_finished: Default::default(),
             telegram_accounts,
@@ -870,7 +875,7 @@ impl Core {
             douyin_page_reader: Mutex::new(None),
             program,
             args,
-            runtime_directory: db_path.parent().context("IO_ERROR")?.join("runtime"),
+            runtime_directories: Mutex::new(runtime_directories),
             backup_file_presence: Mutex::default(),
             backup_display_db: Mutex::new(Connection::open_with_flags(
                 db_path,
@@ -884,6 +889,29 @@ impl Core {
         }))
     }
 
+    pub(crate) fn runtime_directories(&self) -> crate::runtime_dependencies::RuntimeDirectories {
+        self.runtime_directories.lock().unwrap().clone()
+    }
+
+    pub(crate) fn runtime_params(&self, params: Value) -> Value {
+        self.runtime_directories().params(params)
+    }
+
+    pub fn set_runtime_directory(&self, root: &Path, identifier: &str) -> Result<PathBuf> {
+        let inner = self.inner.lock().unwrap();
+        if inner.closing {
+            bail!("CANCELED");
+        }
+        if inner.dependency_cancel.is_some() {
+            bail!("DEPENDENCY_BUSY");
+        }
+        let mut directories = self.runtime_directories.lock().unwrap();
+        let next = directories.select(root, identifier)?;
+        next.save(&inner.db)?;
+        let path = next.directory.clone();
+        *directories = next;
+        Ok(path)
+    }
     pub fn set_douyin_page_reader(&self, reader: crate::douyin_browser::Reader) {
         *self.douyin_page_reader.lock().unwrap() = Some(reader);
     }
@@ -899,7 +927,7 @@ impl Core {
         if *cancel.borrow() { bail!("CANCELED"); }
         let identified = PythonBridge::operation_cancellable(
             &self.program, &self.args, id, "identify_input",
-            json!({"input":params["input"],"profiles":params["profiles"],"resolver":params["resolver"],"runtime_directory":self.runtime_directory}),
+            self.runtime_params(json!({"input":params["input"],"profiles":params["profiles"],"resolver":params["resolver"]})),
             |_| {}, async { let _ = cancel.wait_for(|value| *value).await; },
         ).await?;
         let identity: Video = serde_json::from_value(identified["result"].clone()).context("INVALID_ENGINE_RESULT")?;
@@ -1389,14 +1417,14 @@ impl Core {
         if let Some(fixture) = self.local_media_fixture.lock().unwrap().clone() {
             return fixture("probe", source);
         }
-        crate::local_media::probe(source, &self.runtime_directory, cancel).await
+        crate::local_media::probe(source, &self.runtime_directories().roots(), cancel).await
     }
     pub(crate) async fn album_photo_preview(
         &self,
         source: &Path,
         cancel: impl std::future::Future<Output = ()>,
     ) -> Result<Vec<u8>> {
-        crate::local_media::photo_preview(source, &self.runtime_directory, cancel).await
+        crate::local_media::photo_preview(source, &self.runtime_directories().roots(), cancel).await
     }
     async fn extract_telegram_cover(
         &self,
@@ -1407,7 +1435,7 @@ impl Core {
         if let Some(fixture) = self.local_media_fixture.lock().unwrap().clone() {
             return fixture("cover", source);
         }
-        crate::local_media::extract(source, &self.runtime_directory, cancel).await
+        crate::local_media::extract(source, &self.runtime_directories().roots(), cancel).await
     }
 
     pub async fn ensure_local_video(self: &Arc<Self>, asset_id: &str) -> Result<PathBuf> {
@@ -1650,18 +1678,19 @@ impl Core {
             inner.workers.retain(|worker| !worker.is_finished());
             inner.workers.push(tokio::spawn(async move {
                 let result = async {
-                    let mut params = json!({"runtime_directory":core.runtime_directory});
+                    let runtime = core.runtime_directories();
+                    let mut params = runtime.params(json!({}));
                     let mut rollback = None;
                     let stage = if let Some(tool) = tool {
-                        std::fs::create_dir_all(&core.runtime_directory).context("IO_ERROR")?;
+                        std::fs::create_dir_all(&runtime.directory).context("IO_ERROR")?;
                         rollback = Some(crate::runtime_dependencies::InstallRollback::capture(
-                            &core.runtime_directory,
+                            &runtime.directory,
                             &tool,
                             variant.as_deref(),
                         )?);
                         let stage = tempfile::Builder::new()
                             .prefix(".install-")
-                            .tempdir_in(&core.runtime_directory)
+                            .tempdir_in(&runtime.directory)
                             .context("IO_ERROR")?;
                         params["tool"] = tool.into();
                         params["variant"] = json!(variant);
@@ -2621,7 +2650,7 @@ impl Core {
                         core.resolve_progress(&id, ResolvePhase::StartingEngine);
                         let identified = PythonBridge::operation_cancellable(
                             &core.program, &core.args, &id, "identify_input",
-                            json!({"input":engine_input,"profiles":profiles,"resolver":resolver,"runtime_directory":core.runtime_directory,"report_resolve_progress":true}),
+                            core.runtime_params(json!({"input":engine_input,"profiles":profiles,"resolver":resolver,"report_resolve_progress":true})),
                             |event| core.resolve_event(&id, &event), async { let _ = cancellation.wait_for(|v| *v).await; },
                         ).await?;
                         let identity: Video = serde_json::from_value(identified["result"].clone())
@@ -2653,7 +2682,7 @@ impl Core {
                         }
                     }
                 }
-                let mut engine_params = json!({"input":engine_input,"profiles":profiles,"resolver":resolver,"format_id":requested_format,"runtime_directory":core.runtime_directory,"report_resolve_progress":true});
+                let mut engine_params = core.runtime_params(json!({"input":engine_input,"profiles":profiles,"resolver":resolver,"format_id":requested_format,"report_resolve_progress":true}));
                 core.prepare_douyin_page(&id, &mut engine_params, cancellation.clone()).await?;
                 std::fs::create_dir_all(&directory).context("IO_ERROR")?;
                 let stage = tempfile::Builder::new().prefix(&format!("yingqu-{id}-"))
@@ -3473,14 +3502,15 @@ impl Core {
                         _ = cancellation.wait_for(|v| *v) => bail!("CANCELED"),
                     }
                 }
-                let mut engine_params = json!({"input":video["canonical_url"],"profiles":profiles.as_ref(),"runtime_directory":core.runtime_directory,
+                let runtime = core.runtime_directories();
+                let mut engine_params = runtime.params(json!({"input":video["canonical_url"],"profiles":profiles.as_ref(),
                     "resolver":video["resolver"].as_str().unwrap_or("yt-dlp"),
                     "fetch_author_avatar":fetch_author_avatar,
                     "format_id":if author_batch.is_some() { &Value::Null } else { &video["selected_format_id"] },
                     "expected":{"platform":video["platform"],"video_id":video["video_id"],"kind":video["kind"].as_str().unwrap_or("video"),
-                        "image_count":video["images"].as_array().map(Vec::len),"author_id":video["batch_author_id"]}});
+                        "image_count":video["images"].as_array().map(Vec::len),"author_id":video["batch_author_id"]}}));
                 if !telegram { core.prepare_douyin_page(&id, &mut engine_params, cancellation.clone()).await?; }
-                let output_tools=crate::media_output::tools(output_preset,video["kind"]=="image_album",&core.runtime_directory,cancellation.clone()).await?;
+                let output_tools=crate::media_output::tools(output_preset,video["kind"]=="image_album",&runtime.roots(),cancellation.clone()).await?;
                 std::fs::create_dir_all(&directory).context("IO_ERROR")?;
                 let stage = tempfile::Builder::new().prefix(&format!("yingqu-{id}-")).tempdir_in(&directory).context("IO_ERROR")?;
                 let media = stage.path().join("media");
@@ -3899,6 +3929,9 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod runtime_directory_tests {
+        include!("runtime_directory_tests.rs");
+    }
     mod task_action_tests {
         include!("task_action_tests.rs");
     }
@@ -5719,7 +5752,7 @@ mod tests {
     async fn real_audio_output_commits_playable_file_history_and_backup_identity() {
         use crate::download_options::OutputPreset;
         let root = tempfile::tempdir().unwrap();
-        let ffmpeg = crate::local_media::tool("ffmpeg", root.path(), std::future::pending())
+        let ffmpeg = crate::local_media::tool("ffmpeg", &[root.path().to_owned()], std::future::pending())
             .await
             .unwrap();
         let mut args: Vec<std::ffi::OsString> = [

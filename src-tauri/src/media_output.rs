@@ -16,7 +16,7 @@ pub(crate) struct Tools {
 pub(crate) async fn tools(
     preset: OutputPreset,
     album: bool,
-    runtime: &Path,
+    runtime: &[PathBuf],
     mut cancel: watch::Receiver<bool>,
 ) -> Result<Option<Tools>> {
     if preset.is_original() || album {
@@ -280,7 +280,7 @@ mod tests {
     async fn compatible_streams_keep_encoded_packets_and_avoid_size_inflation() {
         let root = tempfile::tempdir().unwrap();
         let (_sender, cancel) = watch::channel(false);
-        let tools = tools(OutputPreset::Mp4Best, false, root.path(), cancel.clone())
+        let tools = tools(OutputPreset::Mp4Best, false, &[root.path().to_owned()], cancel.clone())
             .await
             .unwrap()
             .unwrap();
@@ -432,7 +432,7 @@ mod tests {
     async fn real_output_presets_audio_validation_and_cancellation() {
         let root = tempfile::tempdir().unwrap();
         let (_sender, cancel) = watch::channel(false);
-        let tools = tools(OutputPreset::Mp4Best, false, root.path(), cancel.clone())
+        let tools = tools(OutputPreset::Mp4Best, false, &[root.path().to_owned()], cancel.clone())
             .await
             .unwrap()
             .unwrap();
@@ -583,11 +583,11 @@ mod tests {
     }
     async fn tools_for_original(root: &Path) -> bool {
         let (_sender, cancel) = watch::channel(false);
-        tools(OutputPreset::Original, false, root, cancel.clone())
+        tools(OutputPreset::Original, false, &[root.to_owned()], cancel.clone())
             .await
             .unwrap()
             .is_none()
-            && tools(OutputPreset::Mp3, true, root, cancel)
+            && tools(OutputPreset::Mp3, true, &[root.to_owned()], cancel)
                 .await
                 .unwrap()
                 .is_none()

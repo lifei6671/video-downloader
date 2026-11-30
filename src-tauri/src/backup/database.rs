@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Read, Write as _},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
@@ -967,7 +967,10 @@ pub async fn stage_restore(
         } => result?,
     };
     let local_device = core.backup_db(repository::device_id)?;
-    let local_directory = core.settings().download_directory;
+    let local_directories = RestoreDirectories {
+        download: core.settings().download_directory,
+        runtime: core.runtime_directories(),
+    };
     let snapshot_space = space.clone();
     let reference = format!("database-{}", Uuid::new_v4());
     let key_ref = reference.clone();
@@ -983,7 +986,7 @@ pub async fn stage_restore(
             &snapshot_space,
             &config,
             &local_device,
-            &local_directory,
+            &local_directories,
             &key_ref,
             prepared_telegram
                 .as_ref()
@@ -1058,12 +1061,17 @@ pub(super) fn decrypt(source: &Path, output: &Path, key: &Identity) -> Result<()
     Ok(())
 }
 
+pub(super) struct RestoreDirectories {
+    pub download: PathBuf,
+    pub runtime: crate::runtime_dependencies::RuntimeDirectories,
+}
+
 pub(super) fn prepare_restore(
     path: &Path,
     space: &Space,
     config: &Config,
     device: &str,
-    directory: &Path,
+    directories: &RestoreDirectories,
     key_ref: &str,
     telegram: Option<(&spaces::TelegramConfig, &str)>,
 ) -> Result<()> {
@@ -1092,7 +1100,9 @@ pub(super) fn prepare_restore(
         |row| row.get(0),
     )?
     };
+    crate::runtime_dependencies::RuntimeDirectories::init(&tx)?;
     tx.execute_batch(include_str!("database-restore.sql"))?;
+    directories.runtime.save(&tx)?;
     if let Some((_, session)) = telegram {
         tx.execute(
             "INSERT INTO telegram_account_bindings VALUES('backup',?)",
@@ -1102,7 +1112,7 @@ pub(super) fn prepare_restore(
     tx.execute("UPDATE backup_device SET device_id=? WHERE id=1", [device])?;
     tx.execute(
         "UPDATE app_settings SET directory=? WHERE id=1",
-        [directory.to_string_lossy()],
+        [directories.download.to_string_lossy()],
     )?;
     tx.execute(
         "UPDATE backup_spaces SET credential_ref=?2,enabled=1 WHERE space_id=?1",

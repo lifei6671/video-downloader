@@ -88,7 +88,7 @@ async fn run_bounded(
     crate::python_bridge::reap_job(&process.job).await?;
     result
 }
-fn directories(root: &Path) -> Vec<PathBuf> {
+fn directories(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut paths = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -178,7 +178,7 @@ fn directories(root: &Path) -> Vec<PathBuf> {
             paths.push(PathBuf::from(prefix).join("bin"));
         }
     }
-    paths.push(root.join("ffmpeg"));
+    paths.extend(roots.iter().map(|root| root.join("ffmpeg")));
     paths.retain(|p| p.is_absolute());
     paths
 }
@@ -225,7 +225,7 @@ fn registry_paths() -> Vec<PathBuf> {
 }
 pub(crate) async fn tool(
     name: &str,
-    runtime: &Path,
+    runtime: &[PathBuf],
     cancel: impl Future<Output = ()>,
 ) -> Result<PathBuf> {
     tokio::pin!(cancel);
@@ -311,7 +311,7 @@ fn local_file(source: &Path) -> Result<()> {
 }
 pub(crate) async fn probe(
     source: &Path,
-    runtime: &Path,
+    runtime: &[PathBuf],
     cancel: impl Future<Output = ()>,
 ) -> Result<Value> {
     local_file(source)?;
@@ -325,7 +325,7 @@ pub(crate) async fn probe(
 /// A display derivative only; the original file remains the lossless backup source.
 pub(crate) async fn photo_preview(
     source: &Path,
-    runtime: &Path,
+    runtime: &[PathBuf],
     cancel: impl Future<Output = ()>,
 ) -> Result<Vec<u8>> {
     local_file(source)?;
@@ -391,7 +391,7 @@ pub(crate) async fn photo_preview(
 
 pub(crate) async fn extract(
     source: &Path,
-    runtime: &Path,
+    runtime: &[PathBuf],
     cancel: impl Future<Output = ()>,
 ) -> Result<Value> {
     local_file(source)?;
@@ -487,7 +487,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("中文 空格");
         std::fs::create_dir(&directory).unwrap();
-        let ffmpeg = tool("ffmpeg", root.path(), std::future::pending())
+        let ffmpeg = tool("ffmpeg", &[root.path().to_owned()], std::future::pending())
             .await
             .expect("existing FFmpeg required for this verification");
         for (extension, codec) in [
@@ -526,12 +526,12 @@ mod tests {
             .await
             .unwrap();
             let hash = Sha256::digest(std::fs::read(&source).unwrap());
-            let value = probe(&source, root.path(), std::future::pending())
+            let value = probe(&source, &[root.path().to_owned()], std::future::pending())
                 .await
                 .unwrap();
             assert_eq!(value["width"], 64);
             assert_eq!(value["height"], 48);
-            let cover = extract(&source, root.path(), std::future::pending())
+            let cover = extract(&source, &[root.path().to_owned()], std::future::pending())
                 .await
                 .unwrap();
             assert_eq!(cover["cover_filename"], "cover");
@@ -540,7 +540,7 @@ mod tests {
             ));
             assert_eq!(hash, Sha256::digest(std::fs::read(&source).unwrap()));
             assert!(
-                extract(&source, root.path(), std::future::pending())
+                extract(&source, &[root.path().to_owned()], std::future::pending())
                     .await
                     .is_err(),
                 "never overwrite an existing cover"
@@ -552,7 +552,7 @@ mod tests {
     async fn album_photo_ffmpeg_preview_preserves_original_on_unicode_path() {
         use sha2::{Digest, Sha256};
         let root = tempfile::tempdir().unwrap();
-        let ffmpeg = tool("ffmpeg", root.path(), std::future::pending())
+        let ffmpeg = tool("ffmpeg", &[root.path().to_owned()], std::future::pending())
             .await
             .unwrap();
         for (width, height) in [(64, 48), (100, 3000), (3000, 100)] {
@@ -576,7 +576,7 @@ mod tests {
             .await
             .unwrap();
             let before = Sha256::digest(std::fs::read(&source).unwrap());
-            let preview = photo_preview(&source, root.path(), std::future::pending())
+            let preview = photo_preview(&source, &[root.path().to_owned()], std::future::pending())
                 .await
                 .unwrap();
             assert_eq!(

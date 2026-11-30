@@ -1,5 +1,7 @@
 # 技术文档
 
+- [运行依赖自定义下载位置](2026-11-30-runtime-directory-validation.md)：自动创建应用目录、旧依赖复用、选择取消与错误、重启保持及验证范围。
+
 - [下载失败提示与账号恢复入口验证](2026-11-30-download-problem-guidance-validation.md)：类型说明、平台账号设置、原任务重试及匿名图集提示。
 
 - [目标格式优先与避免重复编码验证](2026-11-30-target-format-selection-validation.md)：MP4/WebM 源适配、独立音视频流复制、清晰度上限与手动规格保留。
