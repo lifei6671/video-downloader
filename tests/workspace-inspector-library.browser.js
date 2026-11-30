@@ -84,7 +84,7 @@ async page=>{
     const filteredCard=await rows.first().boundingBox(),filteredPanel=await detail().boundingBox();
     check(filteredPanel.x>=filteredCard.x+filteredCard.width-1,'filter reflow left detail over selected card');
     await search.fill('');await close();
-    await page.screenshot({path:'.local/captae-inspector-library/cards-'+width+'.png'});
+    await page.screenshot({path:'.local/ui-inspector-library/cards-'+width+'.png'});
 
     // Controlled completion dates distinguish source facets from filtered rows.
     await load('visual-list-completed&filter-dates=1');await nav('素材库').click();
@@ -99,7 +99,7 @@ async page=>{
     await panel.getByRole('button',{name:'重置筛选',exact:true}).click();
     await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===4);
     check(await panel.getByRole('radio',{name:'任何时间',exact:true}).isChecked()&&await panel.getByRole('radio',{name:'全部平台',exact:true}).isChecked(),'reset did not restore all facets');
-    await page.screenshot({path:'.local/captae-inspector-library/filters-'+width+'.png'});await page.keyboard.press('Escape');
+    await page.screenshot({path:'.local/ui-inspector-library/filters-'+width+'.png'});await page.keyboard.press('Escape');
     checks.push(width+': fixed right pane, persistent selection, circular/glass actions, inline playback cleanup, accordion transitions, original cards without overlap, source counts and date intersections');
   }
   await load('visual-media-wheel');await nav('素材库').click();
@@ -129,11 +129,11 @@ async page=>{
   await load('visual-list');await page.locator('[data-task-id="visual-1"] .task-row-title').click();await detail().waitFor();
   const steps=detail().locator('.download-steps'),body=steps.locator('..');
   await page.waitForFunction(()=>[...document.querySelectorAll('.inspector-section [data-slot=accordion-content]')].every(n=>n.getAnimations().every(a=>a.playState==='finished')));
-  const before=await body.boundingBox();
+  const before=await body.boundingBox(),stageCount=await steps.locator('li').count();
   await page.evaluate(()=>{const task=window.backgroundTest.snapshot().find(t=>t.id==='visual-1');window.backgroundTest.emit({...task,revision:task.revision+1,merging:true});});
   await steps.getByText('合并音视频',{exact:true}).waitFor();
   const after=await body.boundingBox();
-  check(after.height>before.height&&await body.evaluate(n=>n.scrollHeight<=n.clientHeight+1),'expanded information clipped new merge stage');
+  check(await steps.locator('li').count()===stageCount&&after.height>=before.height&&await body.evaluate(n=>n.scrollHeight<=n.clientHeight+1),'complete timeline clipped the updated merge stage');
   await page.emulateMedia({reducedMotion:'reduce'});await detail().getByRole('button',{name:'进行到哪一步',exact:true}).click();
   await detail().locator('[data-slot=accordion-content]').first().waitFor({state:'hidden'});
   await detail().getByRole('button',{name:'进行到哪一步',exact:true}).click();

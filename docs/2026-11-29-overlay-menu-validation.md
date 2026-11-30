@@ -8,7 +8,7 @@
 - Tooltip层级80，高于标题栏60；Windows顶部碰撞边距40px，避免顶栏提示被覆盖。
 - 下载和素材库详情不再默认展示首条或预留侧列。选择记录后，在顶栏下方打开非模态浮层；列表和顶栏保持完整宽度。支持连续选择、关闭按钮、Escape、外部点击关闭；菜单和媒体弹窗保持正常操作。本地与纯远端记录关闭详情均保留所选记录；按后续确认的交互，右键及Shift+F10只打开目标菜单，不改变选择或详情开关；菜单关闭后焦点返回目标行。
 - 下载详情根据输入区的实际高度避让底部输入及错误提示。条目间距增为12px；未选中为0.5px浅灰边界且无投影，选中为加强的灰色边界、浅灰底和柔和投影。
-- 对照本地Captae源码 `apps/desktop/src/components/ui/dropdown-menu.tsx` 的表面、行项目和分隔组织，在现有Radix菜单上实现20px圆角、浅色半透明底、细边界、柔和投影、灰色细线图标及分组。没有复制上游组件或引入依赖。
+- 按表面、行项目和分隔组织，在现有Radix菜单上实现20px圆角、浅色半透明底、细边界、柔和投影、灰色细线图标及分组。没有复制上游组件或引入依赖。
 - 菜单保留播放、流式播放、文案、封面、备份、取消、移除与删除等原有能力，按可用条件展示；下载菜单补充素材定位和来源浏览器入口。真正删除保留危险色。
 - DESIGN.md更新为3.5，同步浮层、菜单、条目和标题栏按钮规范；技术方案同步交互契约。
 
@@ -28,27 +28,27 @@
 | 本地/远端备份删除 | PASS，12组，三档视口及列表/卡片，验证删除阶段、重试及焦点 |
 | `git diff --check` | PASS |
 
-本轮证据保存在本地 `.local/captae-ui-overlays/`：`overlay3.log`、`download-library3.log`、`page3.log`、`retained-final.log`、`layout.log`、`titlebar.log`、`authors5.log`、`backup2.log`、`desktop-build-final2.log`。三档菜单截图为 `download-menu-{width}.png`。测试IPC及媒体均为本地模拟，没有访问真实平台或执行真实备份删除。
+本轮证据保存在本地 本机验收目录：`overlay3.log`、`download-library3.log`、`page3.log`、`retained-final.log`、`layout.log`、`titlebar.log`、`authors5.log`、`backup2.log`、`desktop-build-final2.log`。三档菜单截图为 `download-menu-{width}.png`。测试IPC及媒体均为本地模拟，没有访问真实平台或执行真实备份删除。
 
 ## 右键与选中解耦修正
 
 用户后续确认右键不能触发选中。移除TaskMoreMenu打开菜单时调用inspect的回调，以及菜单打开态的伪选中背景；菜单自身的焦点恢复保持不变。左键、Enter/Space仍可选中并展示详情，菜单项仍对右键目标执行操作。
 
-新增检查覆盖1440×900、1280×800、1024×680：下载无选择、已有选择且详情关闭、详情打开时右键另一行，以及素材库本地与纯远端记录；鼠标右键和Shift+F10打开/关闭菜单均保持原选中记录与详情开关、内容。结果PASS，下载/素材库原有回归亦PASS。当前证据位于 `.local/captae-context-menu-selection/overlay.log`、`download-library.log`、`desktop-build.log`，后者包含类型检查、生产前端构建与Windows原生编译；沿用隔离预览配置重新启动。
+新增检查覆盖1440×900、1280×800、1024×680：下载无选择、已有选择且详情关闭、详情打开时右键另一行，以及素材库本地与纯远端记录；鼠标右键和Shift+F10打开/关闭菜单均保持原选中记录与详情开关、内容。结果PASS，下载/素材库原有回归亦PASS。当前证据位于 本机验收目录、`download-library.log`、`desktop-build.log`，后者包含类型检查、生产前端构建与Windows原生编译；沿用隔离预览配置重新启动。
 
 ## 圆形图标操作修正
 
 按后续截图要求，将列表重试和更多操作改为28×28px正圆图标按钮，移除重试的可见文字，保留原可访问名称、重试逻辑和Tooltip；更多操作增加Tooltip。顶栏图标按钮仍为32×32px正圆，修正通用按钮样式优先级覆盖圆角的问题。详情中的同一重试/更多入口继续复用相同图标语义。
 
-三档视口已核对按钮等宽等高、50%圆角、无可见文字、图标及Tooltip、菜单入口和重试IPC调用，结果PASS。下载/素材库既有6项回归PASS；类型检查、前端生产构建和Windows原生编译PASS，已重新启动隔离预览。证据位于 `.local/captae-round-actions/buttons3.log`、`download-library.log`、`desktop-build.log` 及三档 `buttons-{width}.png`；本轮未做原生点击与视觉验收。
+三档视口已核对按钮等宽等高、50%圆角、无可见文字、图标及Tooltip、菜单入口和重试IPC调用，结果PASS。下载/素材库既有6项回归PASS；类型检查、前端生产构建和Windows原生编译PASS，已重新启动隔离预览。证据位于 本机验收目录、`download-library.log`、`desktop-build.log` 及三档 `buttons-{width}.png`；本轮未做原生点击与视觉验收。
 
 ## 行密度、图标居中与详情过渡修正
 
-根据新的对照截图，将下载行封面改为在内容区垂直居中，下载条目间距由12px收紧至Captae源码采用的8px；素材库行距保持12px。下载列表底色使用Radix灰阶混合生成的独立token，比原浅底更深。清理历史的Lucide ListX实际绘制横向范围为3–19，修正SVG视口使绘制范围居中，保留正圆按钮、提示和原功能。
+根据新的对照截图，将下载行封面改为在内容区垂直居中，下载条目间距由12px收紧至8px；素材库行距保持12px。下载列表底色使用Radix灰阶混合生成的独立token，比原浅底更深。清理历史的Lucide ListX实际绘制横向范围为3–19，修正SVG视口使绘制范围居中，保留正圆按钮、提示和原功能。
 
 详情展开和关闭均使用250ms ease-out淡入淡出。保留所选数据供Radix Presence播放退出动画，关闭时立即设置inert和aria-hidden并禁用指针；动画结束后移除内容。快速重新选择可取消收起并恢复同一浮层，减少动态效果时立即切换。更新DESIGN.md至3.6，并同步技术方案版本引用。
 
-三档视口已检查封面与行的垂直中心、8px行间距、实际背景像素、图标绘制中心、展开/退出状态、退出节点保留及不可交互状态；另验证快速关闭/重开、减少动态效果及右键不改变选择，全部PASS。下载/素材库6项、页面集成8项、作者资料/主页13项回归PASS。证据位于 `.local/captae-row-detail-motion/overlay-final.log`、`download-library2.log`、`page.log`、`authors.log`；原生构建见 `desktop-build.log`。Windows原生编译和启动已通过；实际切换已完成分类、选择记录并点击关闭，确认封面对齐及详情打开/移除，观察到展开过程的半透明帧和完成帧。原生窗口操作使用Sky，未操作正式安装版本。
+三档视口已检查封面与行的垂直中心、8px行间距、实际背景像素、图标绘制中心、展开/退出状态、退出节点保留及不可交互状态；另验证快速关闭/重开、减少动态效果及右键不改变选择，全部PASS。下载/素材库6项、页面集成8项、作者资料/主页13项回归PASS。证据位于 本机验收目录、`download-library2.log`、`page.log`、`authors.log`；原生构建见 `desktop-build.log`。Windows原生编译和启动已通过；实际切换已完成分类、选择记录并点击关闭，确认封面对齐及详情打开/移除，观察到展开过程的半透明帧和完成帧。原生窗口操作使用Sky，未操作正式安装版本。
 
 ## 原生运行与限制
 

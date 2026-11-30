@@ -1,10 +1,10 @@
-# Captae 整体界面重构验收
+# 整体界面重构验收
 
 日期：2026-11-29
 
-后续设置参考图修订及逐页补齐以 [最新验证记录](2026-11-29-captae-settings-reference-validation.md) 和 DESIGN.md 3.3 为准，下文保留此前阶段证据。
+后续设置参考图修订及逐页补齐以 [最新验证记录](2026-11-29-settings-reference-validation.md) 和 DESIGN.md 3.3 为准，下文保留此前阶段证据。
 
-本轮依据用户对上一轮“仅换皮”的否定反馈，按 Captae 的实际下载、素材库、空态、设置截图重构页面。上一轮功能 PASS 不代表视觉达到目标。`DESIGN.md` 已修订为 3.1，后续按新结构执行。
+本轮依据用户对上一轮“仅换皮”的否定反馈，按用户指定的下载、素材库、空态和设置截图重构页面。上一轮功能 PASS 不代表视觉达到目标。`DESIGN.md` 已修订为 3.1，后续按新结构执行。
 
 ## 本轮实际变化
 
@@ -19,17 +19,17 @@
 
 ## 参考对照与验证
 
-实际查看 Captae 的 `screenshots/downloads.png`、`library.jpg`、`settings.png`、`empty.png`，按 2x 截图换算逻辑尺寸。浏览器截图覆盖 1440×900、1280×800、1024×680，以及空下载页；检查侧栏比例、分类对齐、详情上沿、列表间隙、长标题、浮动输入、图集 contain、设置行及横向溢出。
+实际查看下载、素材库、设置和空态参考截图，按 2x 截图换算逻辑尺寸。浏览器截图覆盖 1440×900、1280×800、1024×680，以及空下载页；检查侧栏比例、分类对齐、详情上沿、列表间隙、长标题、浮动输入、图集 contain、设置行及横向溢出。
 
-本机截图、构建和回归日志保存在 Git 忽略目录 `.local/captae-ui-rebuild/`。浏览器均使用模拟 IPC 和本地合成媒体，不接触真实平台、凭据或用户文件。
+本机截图、构建和回归日志保存在 Git 忽略目录 本机验收目录。浏览器均使用模拟 IPC 和本地合成媒体，不接触真实平台、凭据或用户文件。
 
-已通过：`captae-layout.browser.js` 4组、`captae-retained-features.browser.js` 6组、`workspace-migration.browser.js` 5组、`workspace-integration.browser.js` 4组、`background-download.browser.js` 13组、`link-input.browser.js` 6组、`transcription.browser.js` 5组、`clear-history.browser.js` 6组、`task-view-memory.browser.js` 4组、`author-profile.browser.js` 13组、作者批次3视口、备份删除12组合、备份设置导航3视口。严格 CSP 设置布局3视口通过，单元测试4项通过。
+已通过：`workspace-layout.browser.js` 4组、`workspace-retained-features.browser.js` 6组、`workspace-migration.browser.js` 5组、`workspace-integration.browser.js` 4组、`background-download.browser.js` 13组、`link-input.browser.js` 6组、`transcription.browser.js` 5组、`clear-history.browser.js` 6组、`task-view-memory.browser.js` 4组、`author-profile.browser.js` 13组、作者批次3视口、备份删除12组合、备份设置导航3视口。严格 CSP 设置布局3视口通过，单元测试4项通过。
 
 前端 TypeScript/Vite 生产构建及 Windows Tauri debug 构建成功。独立复核额外实测并发选择器的失败回滚与成功保存，修复了图集裁切、长标题操作遮挡、解析子阶段遗漏、批次恢复被输入框遮挡及解析请求直接失败后列表末尾遮挡。输入区高度使用 ResizeObserver 实测预留，错误保持紧凑且持续可见。
 
 新增 `windows-titlebar.browser.js` 9项、3视口通过：窗口命令、外部resize后状态、键盘还原、错误通知、启动/失败窗口按钮，以及无Windows标记时继续使用原生装饰。最终框架变更后重跑布局4组、保留功能6组及严格CSP设置3视口，均通过。`cargo clippy --features desktop,probe --all-targets -- -D warnings` 通过。`cargo fmt --check` 检出仓库原有多文件格式差异，未为本次标题栏改动格式化无关代码；本次Rust新增代码符合rustfmt布局。
 
-`cargo test --locked -j 1` 完整通过：618通过、0失败、33按既有条件忽略；未运行受忽略保护的在线平台、真实备份及原生媒体专项。`cargo doc --locked --no-deps` 通过。具体日志为 `.local/captae-ui-rebuild/titlebar-rust-tests-serial.log` 与 `titlebar-rust-doc.log`。
+`cargo test --locked -j 1` 完整通过：618通过、0失败、33按既有条件忽略；未运行受忽略保护的在线平台、真实备份及原生媒体专项。`cargo doc --locked --no-deps` 通过。具体日志为 本机验收目录 与 `titlebar-rust-doc.log`。
 
 ## 原生预览与边界
 

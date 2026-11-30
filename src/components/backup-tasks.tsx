@@ -481,7 +481,7 @@ export function BackupTransferMenuItems({ backup, assetId, context = false }: { 
   </>;
 }
 
-function BackupAssetMenuItems({ asset, backup, transcript, context = false, play, stream }: { asset: BackupAsset; backup: BackupTasks; transcript: () => void; context?: boolean; play?: () => void; stream?: () => void }) {
+function BackupAssetMenuItems({ asset, backup, transcript, context = false, play, stream, removeLibrary, busy }: { removeLibrary:()=>void; busy:boolean; asset: BackupAsset; backup: BackupTasks; transcript: () => void; context?: boolean; play?: () => void; stream?: () => void }) {
   const Item = context ? ContextMenuItem : DropdownMenuItem;
   const Separator = context ? ContextMenuSeparator : DropdownMenuSeparator;
   if (backupDeletion(backup, asset.asset_id)) return <BackupTransferMenuItems backup={backup} assetId={asset.asset_id} context={context} />;
@@ -493,7 +493,7 @@ function BackupAssetMenuItems({ asset, backup, transcript, context = false, play
     <Separator />
     <BackupTransferMenuItems backup={backup} assetId={asset.asset_id} context={context} />
     {hasTransfers && <Separator />}
-    <Item onSelect={() => void backup.run(() => api.hideAsset(asset.asset_id), '已从列表移除')}><ListX />从列表移除</Item>
+    <Item disabled={busy} onSelect={removeLibrary}><ListX />从素材库移除</Item>
     {asset.in_current_space !== false && asset.remote_state === 'backed_up' && !asset.remote_deleted && asset.path && <Item onSelect={() => void backup.run(() => api.releaseAsset(asset.asset_id), '本机副本已释放')}><Trash2 />释放本机空间</Item>}
     {asset.in_current_space !== false && backup.settings?.enabled && (backup.settings.provider_type !== 'telegram' || backup.settings.can_delete_owned_media) && !asset.remote_deleted && <Item variant="destructive" onSelect={() => void backup.deleteAsset(asset.asset_id)}><Trash2 />从当前同步库删除</Item>}
   </>;
@@ -523,7 +523,8 @@ function assetFormat(asset:BackupAsset) {
   return asset.metadata.kind==='image_album'?'图集':asset.original_filename.split('.').pop()?.toUpperCase()||'视频';
 }
 
-function BackupAssetMore({ asset, backup, play, openTranscript }: {
+function BackupAssetMore({ asset, backup, play, openTranscript, removeLibrary, busy }: {
+  removeLibrary:()=>void; busy:boolean;
   asset: BackupAsset;
   backup: BackupTasks;
   play: (target: HTMLElement | null, streaming?: true) => void;
@@ -535,13 +536,14 @@ function BackupAssetMore({ asset, backup, play, openTranscript }: {
     <Button ref={trigger} size="icon" variant="ghost" aria-label="素材更多操作"><MoreHorizontal /></Button>
   </DropdownMenuTrigger></TooltipTrigger><TooltipContent>更多操作</TooltipContent></Tooltip>
     <DropdownMenuContent align="end" collisionPadding={12} className="task-action-menu">
-      <BackupAssetMenuItems asset={asset} backup={backup} transcript={() => openTranscript(trigger.current)}
+      <BackupAssetMenuItems removeLibrary={removeLibrary} busy={busy} asset={asset} backup={backup} transcript={() => openTranscript(trigger.current)}
         play={playable ? () => play(trigger.current) : undefined} stream={playable ? () => play(trigger.current, true) : undefined} />
     </DropdownMenuContent>
   </DropdownMenu>;
 }
 
-export function BackupAssetDetails({ asset, backup, play, openTranscript, open, removedIds }: {
+export function BackupAssetDetails({ asset, backup, play, openTranscript, open, removedIds, removeLibrary, busy }: {
+  removeLibrary:()=>void; busy:boolean;
   open: boolean; removedIds: ReadonlySet<string>;
   asset: BackupAsset;
   backup: BackupTasks;
@@ -565,7 +567,7 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
       {asset.metadata.kind==='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip>}
       {asset.metadata.kind!=='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看文案" disabled={!!deletion} onClick={event=>openTranscript(event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>}
       {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={!!deletion} onClick={()=>void navigator.clipboard.writeText(source).then(()=>toast.success('原链接已复制')).catch(error=>toast.error(errorText(error)))}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
-      <BackupTaskStatus backup={backup} assetId={asset.asset_id}/><BackupAssetMore asset={asset} backup={backup} play={(target,streaming)=>streaming||asset.metadata.kind==='image_album'?play(target,streaming):setPlaying(true)} openTranscript={openTranscript}/>
+      <BackupTaskStatus backup={backup} assetId={asset.asset_id}/><BackupAssetMore removeLibrary={removeLibrary} busy={busy} asset={asset} backup={backup} play={(target,streaming)=>streaming||asset.metadata.kind==='image_album'?play(target,streaming):setPlaying(true)} openTranscript={openTranscript}/>
     </div>
     <DetailSection title="信息"><dl className="inspector-facts">
       <dt>来源</dt><dd>{source?<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={!!deletion} onClick={()=>void api.openSourceLink(source).catch(error=>toast.error(errorText(error)))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>{source}</TooltipContent></Tooltip>:platform}</dd><dt>格式</dt><dd>{assetFormat(asset)}</dd>
@@ -579,7 +581,8 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
   </section>;
 
 }
-export function BackupAssetRow({ asset, backup, play, openTranscript, syncStatus, feed = false, selected, onSelect }: {
+export function BackupAssetRow({ asset, backup, play, openTranscript, syncStatus, feed = false, selected, onSelect, removeLibrary, busy }: {
+  removeLibrary:()=>void; busy:boolean;
   selected?: boolean;
   onSelect?: () => void;
   asset: BackupAsset;
@@ -620,7 +623,7 @@ export function BackupAssetRow({ asset, backup, play, openTranscript, syncStatus
     {!feed && <div className="task-row-footer"><div className="task-row-controls">
       {playAction}
       <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label="查看文案" disabled={!!deletion} onClick={e => openTranscript(e.currentTarget)}><FileText aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>
-      <BackupAssetMore asset={asset} backup={backup} play={play} openTranscript={openTranscript} />
+      <BackupAssetMore removeLibrary={removeLibrary} busy={busy} asset={asset} backup={backup} play={play} openTranscript={openTranscript} />
     </div></div>}
-  </CardContent></Card></ContextMenuTrigger><ContextMenuContent collisionPadding={8} className="task-action-menu task-context-menu" aria-label="远端视频操作"><BackupAssetMenuItems asset={asset} backup={backup} transcript={() => openTranscript(row.current)} play={playDisabled ? undefined : () => play(row.current)} stream={playDisabled ? undefined : () => play(row.current, true)} context /></ContextMenuContent></ContextMenu>;
+  </CardContent></Card></ContextMenuTrigger><ContextMenuContent collisionPadding={8} className="task-action-menu task-context-menu" aria-label="远端视频操作"><BackupAssetMenuItems removeLibrary={removeLibrary} busy={busy} asset={asset} backup={backup} transcript={() => openTranscript(row.current)} play={playDisabled ? undefined : () => play(row.current)} stream={playDisabled ? undefined : () => play(row.current, true)} context /></ContextMenuContent></ContextMenu>;
 }

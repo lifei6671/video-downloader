@@ -8,8 +8,42 @@ use tokio::{
 };
 
 const MAX_LINE: u64 = 1024 * 1024;
-pub const ENGINE_VERSION: &str = "0.18.3";
+pub const ENGINE_VERSION: &str = "0.18.5";
 pub const YTDLP_VERSION: &str = "2026.11.23";
+
+#[derive(Debug)]
+pub(crate) struct EngineFailure {
+    code: &'static str,
+    pub(crate) diagnostic: Option<String>,
+}
+
+impl std::fmt::Display for EngineFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.code)
+    }
+}
+
+impl std::error::Error for EngineFailure {}
+
+fn engine_failure(value: &Value) -> Result<EngineFailure> {
+    let diagnostic = match &value["error"]["diagnostic"] {
+        Value::Null => None,
+        Value::String(text)
+            if !text.trim().is_empty()
+                && text.chars().count() <= 4096
+                && !text
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t') =>
+        {
+            Some(text.clone())
+        }
+        _ => bail!("ENGINE_PROTOCOL_ERROR"),
+    };
+    Ok(EngineFailure {
+        code: error_code(value),
+        diagnostic,
+    })
+}
 
 async fn cancellation() -> Result<()> {
     #[cfg(windows)]
@@ -259,7 +293,10 @@ impl PythonBridge {
         let mut downloaded = 0;
         let mut known_total = None;
         let mut saw_progress = false;
-        let youtube = matches!(params["expected"]["platform"].as_str(), Some("youtube" | "bilibili"));
+        let youtube = matches!(
+            params["expected"]["platform"].as_str(),
+            Some("youtube" | "bilibili")
+        );
         let mut merging = false;
         let mut recognizing = false;
         let mut transcription_segments: Option<(u64, u64)> = None;
@@ -471,7 +508,7 @@ impl PythonBridge {
             .await
             .context("TIMEOUT")??;
             if failed {
-                bail!("{}", error_code(&value));
+                return Err(engine_failure(&value)?.into());
             }
             if !status.success() {
                 bail!("ENGINE_PROTOCOL_ERROR");
@@ -545,6 +582,29 @@ impl PythonBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostic_errors_keep_stable_codes_and_validate_bounded_text() {
+        let error = engine_failure(&json!({"error":{"code":"ACCESS_DENIED","diagnostic":"WARNING: fallback\nERROR: HTTP Error 403: Forbidden"}})).unwrap();
+        assert_eq!(error.to_string(), "ACCESS_DENIED");
+        assert!(error.diagnostic.unwrap().contains("HTTP Error 403"));
+        assert!(engine_failure(&json!({"error":{"code":"ACCESS_DENIED"}}))
+            .unwrap()
+            .diagnostic
+            .is_none());
+        for text in [
+            json!(42),
+            json!(""),
+            json!("x".repeat(4097)),
+            json!("bad\u{0000}text"),
+        ] {
+            assert_eq!(
+                engine_failure(&json!({"error":{"code":"ACCESS_DENIED","diagnostic":text}}))
+                    .unwrap_err()
+                    .to_string(),
+                "ENGINE_PROTOCOL_ERROR"
+            );
+        }
+    }
     #[tokio::test]
     async fn frames_and_limits() {
         let mut reader = BufReader::new(&b"{\"id\":1}\n{\"id\":2}\n"[..]);

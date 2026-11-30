@@ -28,40 +28,72 @@ pub fn candidate(text: &str) -> Option<Candidate> {
     }
     let host = url.host_str()?;
     let path = url.path();
+    let parts: Vec<_> = path.trim_matches('/').split('/').collect();
+    let slug = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 128
+            && value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+    };
+    let number = |value: &str| {
+        !value.is_empty() && value.len() <= 30 && value.bytes().all(|c| c.is_ascii_digit())
+    };
+    let author = |value: &str| {
+        (10..=256).contains(&value.len())
+            && value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    };
+    let short = parts.len() == 1 && slug(parts[0]);
+    let youtube_id = |value: &str| {
+        value.len() == 11
+            && value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    };
     let platform = match host {
         _ if crate::douyin_browser::video_id(&url).is_some() => "douyin",
-        "v.douyin.com" => "douyin",
+        "v.douyin.com" if short => "douyin",
         "douyin.com" | "www.douyin.com"
-            if path.starts_with("/video/")
-                || path.starts_with("/note/")
-                || path.starts_with("/user/") =>
+            if matches!(parts.as_slice(), ["note", id] if number(id))
+                || matches!(parts.as_slice(), ["user", id] if author(id)) =>
         {
             "douyin"
         }
-        "xiaohongshu.com" | "www.xiaohongshu.com"
-            if path.starts_with("/explore/") || path.starts_with("/discovery/item/") =>
+        "iesdouyin.com" | "www.iesdouyin.com" if matches!(parts.as_slice(), ["share", "user", id] if author(id)) => {
+            "douyin"
+        }
+        "xiaohongshu.com" | "www.xiaohongshu.com" if matches!(parts.as_slice(), ["explore", id] | ["discovery", "item", id] if slug(id)) => {
+            "xiaohongshu"
+        }
+        "xhslink.com" | "www.xhslink.com" | "xhslink.cn" | "www.xhslink.cn"
+            if parts.iter().all(|p| slug(p)) =>
         {
             "xiaohongshu"
         }
-        "xhslink.com" | "www.xhslink.com" | "xhslink.cn" | "www.xhslink.cn" => "xiaohongshu",
         "youtube.com" | "www.youtube.com" | "m.youtube.com"
-            if path == "/watch" && url.query_pairs().any(|(k, v)| k == "v" && v.len() == 11)
-                || path.starts_with("/shorts/")
-                || path.starts_with("/embed/") =>
+            if path == "/watch"
+                && url
+                    .query_pairs()
+                    .find(|(k, _)| k == "v")
+                    .is_some_and(|(_, v)| youtube_id(&v))
+                || matches!(parts.as_slice(), ["shorts"|"embed", id] if youtube_id(id)) =>
         {
             "youtube"
         }
-        "youtu.be" if path.trim_matches('/').len() == 11 => "youtube",
-        "tiktok.com" | "www.tiktok.com" if path.contains("/video/") || path.contains("/photo/") => {
+        "youtu.be" if parts.len() == 1 && youtube_id(parts[0]) => "youtube",
+        "tiktok.com" | "www.tiktok.com" if matches!(parts.as_slice(), [author, "video"|"photo", id] if author.starts_with('@') && author.len()>1 && number(id)) => {
             "tiktok"
         }
-        "vm.tiktok.com" | "vt.tiktok.com" => "tiktok",
+        "vm.tiktok.com" | "vt.tiktok.com" if short => "tiktok",
         "bilibili.com" | "www.bilibili.com" | "m.bilibili.com"
-            if path.starts_with("/video/BV") || path.starts_with("/video/av") =>
+            if matches!(parts.as_slice(), ["video", id] if id.strip_prefix("av").is_some_and(number)
+            || id.len()==12 && id.starts_with("BV") && id.bytes().all(|c|c.is_ascii_alphanumeric())) =>
         {
             "bilibili"
         }
-        "b23.tv" => "bilibili",
+        "b23.tv" if short => "bilibili",
         "weixin.qq.com" if crate::files::valid_weixin_share(raw) => "weixin",
         "t.me" | "telegram.me" if crate::telegram_download::message_link(raw).is_ok() => "telegram",
         _ => return None,
@@ -75,6 +107,27 @@ pub fn candidate(text: &str) -> Option<Candidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn author_ids_and_telegram_channels_keep_native_boundaries() {
+        for prefix in [
+            "https://www.douyin.com/user/",
+            "https://www.iesdouyin.com/share/user/",
+        ] {
+            for id in ["a".into(), "bad.author-id".into(), "a".repeat(257)] {
+                assert!(candidate(&format!("{prefix}{id}")).is_none());
+            }
+            for length in [10, 129, 256] {
+                assert_eq!(
+                    candidate(&format!("{prefix}{}", "a".repeat(length)))
+                        .unwrap()
+                        .platform,
+                    "douyin"
+                );
+            }
+        }
+        assert!(candidate("https://t.me/c/9223372036854775807/12").is_some());
+        assert!(candidate("https://t.me/c/9223372036854775808/12").is_none());
+    }
     #[test]
     fn clipboard_matches_only_supported_links() {
         assert_eq!(

@@ -234,12 +234,17 @@ def smoke(directory, stage, emit, backend='cpu', device=None):
         raise TranscriptionError('DEPENDENCY_VALIDATION_FAILED')
 
 
+def model_directory():
+    candidates = [root / MODEL_ID for root in local_tools.managed_roots()]
+    return next((path for path in candidates if model_available(path)), local_tools.MANAGED_DIR / MODEL_ID)
+
+
 def transcribe(params, emit):
     source, stage = Path(params['source']), Path(params['staging_dir'])
     if not source.is_absolute() or not source.is_file() or not stage.is_absolute() or not stage.is_dir() or stage.is_symlink():
         raise TranscriptionError('FILE_MISSING')
     backend = nano_cuda.selected()
-    model = nano_cuda.directory() if backend == 'cuda' else local_tools.MANAGED_DIR / MODEL_ID
+    model = nano_cuda.directory() if backend == 'cuda' else model_directory()
     if backend is None or not (nano_cuda.available(model) if backend == 'cuda' else model_available(model)):
         raise TranscriptionError('TRANSCRIPTION_MODEL_UNAVAILABLE')
     if not native_program().is_file():

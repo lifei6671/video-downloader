@@ -8,6 +8,7 @@ let tasks=[];
 let listener=()=>{};
 const state={resolveSuccess:false,queue:()=>{tasks[0]={...tasks[0],status:'queued',revision:2,download_requested:true,queue_order:1};listener(structuredClone(tasks[0]))}};
 window.helperTextTest=state;
+api.libraryHidden=async()=>[];
 api.tasks=async()=>structuredClone(tasks);
 api.subscribe=async callback=>{listener=callback;return()=>{if(listener===callback)listener=()=>{}}};
 api.cookie=async()=>'session=fixture';

@@ -552,11 +552,15 @@ pub fn save_cover(db: &Connection, video: &Value, body: &[u8]) -> Result<bool> {
 // Task removal can release shared cover/avatar bytes while preserving reusable
 // album images, metadata and aliases. The caller checks for remaining references.
 pub fn clear_cover(db: &Connection, video: &Value) -> Result<()> {
+    // Invalid legacy/preview identities could never own a validated cache entry.
+    // They must not prevent removing history; valid-cache DB errors still fail.
+    let Ok(cache_key) = key(video) else {
+        return Ok(());
+    };
     let tx = db
         .is_autocommit()
         .then(|| db.unchecked_transaction())
         .transpose()?;
-    let cache_key = key(video)?;
     db.execute(
         "UPDATE parse_cache SET author_avatar=NULL WHERE cache_key=?",
         [&cache_key],

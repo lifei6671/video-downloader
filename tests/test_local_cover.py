@@ -16,7 +16,7 @@ def stage(tmp_path):
 
 def test_extract_cover_dispatch_is_local_and_reuses_configured_runtime(monkeypatch, stage, tmp_path):
     monkeypatch.setattr(engine, 'parse_input', lambda *_: pytest.fail('no platform request'))
-    monkeypatch.setattr(engine.runtime_dependencies, 'configure', lambda path: events.append(path))
+    monkeypatch.setattr(engine.runtime_dependencies, 'configure', lambda path, fallbacks=None: events.append(path))
     monkeypatch.setattr(local_cover, 'installed_tool', lambda tool: 'ffmpeg' if tool == 'ffmpeg' else None)
     events = []
     def run(args, **kwargs):

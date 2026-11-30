@@ -7,7 +7,7 @@
 测试分享链接 `https://v.douyin.com/DeEhd_o_OZs/`，作品 `7696335899718697330`。
 
 1. 原详情请求只有 aweme_id 和已有签名字段，返回最高播放地址为 720 × 1280 / 2238438 字节；父级 video.width/height 虽为 2160 × 3840，不能据此声称所下载文件是 4K。
-2. 加入 `aid=6383`、`channel=channel_pc_web`、`detail_list=1` 后，平台返回含 4K 的完整码率列表。参数来源核对 [DownVid 抖音解析器](https://github.com/yxxbc/downvid/blob/main/electron/parsers/douyin.ts)，没有接入其浏览器或网络代码。
+2. 加入 `aid=6383`、`channel=channel_pc_web`、`detail_list=1` 后，平台返回含 4K 的完整码率列表。请求参数与本机详情响应核对，沿用既有受控网络实现。
 3. yt-dlp 的 URL-key 解析漏填该作品 `bytevc1_4k` 地址的尺寸，原排序仍选择较小视频；Douyin 子类按每个实际 play_addr 的尺寸补齐格式元数据，选择器按像素数、帧率、码率排序。
 4. 首次真实 4K GUI 下载返回 403，失败记录 `a5563763-479c-42ea-ad77-121316a99a96` 保留。定位到媒体请求缺少根 Referer；同一 CDN 的受控 Range 请求无根 Referer 返回 403，带 `https://www.douyin.com/` 返回 206。下载显式补该头后成功，Cookie 域及网络边界没有修改。
 

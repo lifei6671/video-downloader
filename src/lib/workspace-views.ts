@@ -8,6 +8,11 @@ export function downloadCategory(task: Task): DownloadCategory {
   return 'run';
 }
 
+export function matchesDownloadCategory(task: Task, category: DownloadCategory) {
+  if (task.status === 'failed') return category === 'run' || category === 'failed';
+  return downloadCategory(task) === category;
+}
+
 export function matchesMedia(task: Task, platform: string, query: string) {
   const video = task.video;
   const source = video?.platform ?? (task.telegram_link ? 'telegram' : undefined);
@@ -19,17 +24,22 @@ export function matchesMedia(task: Task, platform: string, query: string) {
 
 // A completed task and its remote asset are two views of the same material.
 // A replacement still in progress must not suppress the previous valid asset.
-export function libraryRecords(tasks: Task[], assets: BackupAsset[]) {
+export function libraryRecords(tasks: Task[], assets: BackupAsset[], hidden: ReadonlySet<string> = new Set()) {
   const completed = tasks.filter(task => task.status === 'completed' && task.download_requested);
   const represented = new Set(completed.map(task => task.asset_id).filter(Boolean));
   return {
-    tasks: completed,
-    assets: assets.filter(asset => !represented.has(asset.asset_id)
+    tasks: completed.filter(task => !hidden.has(`task:${task.id}`)),
+    assets: assets.filter(asset => !hidden.has(`asset:${asset.asset_id}`) && !represented.has(asset.asset_id)
       && (asset.asset_state === 'active' || !!asset.path || asset.remote_state === 'pending_delete')),
   };
 }
 
 export type MaterialPeriod = 'all' | 'today' | '7d' | '30d';
+
+// Queue submission uses milliseconds; task creation and date filters use seconds.
+export function downloadTimestamp(task: Task) {
+  return task.download_requested_at == null ? task.created_at : task.download_requested_at / 1000;
+}
 
 // Remote-only records have no download timestamp; retain their existing order.
 export function latestMaterialKey(tasks: Task[], assets: BackupAsset[]) {

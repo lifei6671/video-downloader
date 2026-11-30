@@ -8,6 +8,15 @@ from pathlib import Path
 
 RUNTIME_MINIMUM = {'deno': (2, 3, 0), 'node': (22, 0, 0)}
 MANAGED_DIR = None
+MANAGED_FALLBACK_DIRS = ()
+
+
+def managed_roots():
+    roots = []
+    for root in ([MANAGED_DIR] if MANAGED_DIR is not None else []) + list(MANAGED_FALLBACK_DIRS):
+        if root not in roots:
+            roots.append(root)
+    return roots
 
 
 def windows_path():
@@ -85,7 +94,7 @@ def installed_tool(name):
     paths = ([Path(found)] if found else []) + [root / filename for root in search_paths(name)]
     if MANAGED_DIR and name in ('ffmpeg', 'ffprobe', 'deno'):
         group = 'javascript' if name == 'deno' else 'ffmpeg'
-        paths.append(MANAGED_DIR / group / filename)
+        paths.extend(root / group / filename for root in managed_roots())
     seen = set()
     for path in paths:
         identity = os.path.normcase(str(path))

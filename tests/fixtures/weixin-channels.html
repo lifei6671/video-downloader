@@ -18,6 +18,7 @@ const video = {
 };
 api.backupSettings = async () => null;
 api.settings = async () => settings;
+api.libraryHidden=async()=>[];
 api.tasks = async () => task ? [structuredClone(task)] : [];
 api.subscribe = async callback => { listener = callback; return () => {}; };
 api.loginPlatform = platform => {

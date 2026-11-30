@@ -7,9 +7,10 @@ function Progress({
   value,
   variant = "linear",
   updateIntervalMs,
+  shimmer = false,
   children,
   ...props
-}: React.ComponentProps<typeof ProgressPrimitive.Root> & { variant?: "linear" | "circular"; updateIntervalMs?: number }) {
+}: React.ComponentProps<typeof ProgressPrimitive.Root> & { variant?: "linear" | "circular"; updateIntervalMs?: number; shimmer?: boolean }) {
   const circular = variant === "circular"
   const previousValue = React.useRef(value)
   const reset = value == null || previousValue.current == null || value < previousValue.current
@@ -39,6 +40,7 @@ function Progress({
           transitionTimingFunction: "linear",
         } as React.CSSProperties}
       />
+      {!circular && shimmer && <span data-slot="progress-shimmer" aria-hidden="true" />}
       {circular && <span className="progress-circular-label" aria-hidden="true">{children ?? (value == null ? "—" : `${Math.round(percent)}%`)}</span>}
     </ProgressPrimitive.Root>
   )

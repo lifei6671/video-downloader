@@ -101,6 +101,8 @@ export interface AssetTranscript { asset_id: string; content_sha256: string | nu
 export interface TelegramStorageStatus { configured: boolean; operation_id: string | null; phase: 'disconnected' | 'signed_out' | 'connecting' | 'qr' | 'password' | 'ready'; account: { id: string; name: string } | null; last_error: string | null; qr: boolean[][] | null; qr_expires_at: number | null }
 export interface TelegramStorageChannel { id: string; title: string; can_post: boolean; can_delete: boolean }
 export const api = {
+  libraryHidden: () => invoke<string[]>('library_hidden_records'),
+  setLibraryHidden: (key: string, hidden: boolean) => invoke<void>('set_library_record_hidden', { key, hidden }),
   telegramStorageStatus: (purpose: TelegramPurpose = 'backup') => invoke<TelegramStorageStatus>('telegram_storage_status', { purpose }),
   telegramStorageResume: (purpose: TelegramPurpose = 'backup') => invoke<TelegramStorageStatus>('telegram_storage_resume', { purpose }),
   telegramStorageLoginQr: (purpose: TelegramPurpose = 'backup', otherAccount = false) => invoke<TelegramStorageStatus>('telegram_storage_login_qr', { purpose, otherAccount }),
@@ -180,6 +182,7 @@ export const api = {
   openUpdateInstaller: (downloadId: string) => invoke<void>('open_update_installer', { downloadId }),
   subscribeUpdateDownload: (callback: (status: UpdateDownload) => void) => listen<UpdateDownload>('update_download', event => callback(event.payload)),
   checkRuntimeDependencies: () => invoke<RuntimeStatus>('check_runtime_dependencies'),
+  selectRuntimeDirectory: () => invoke<string | null>('select_runtime_directory'),
   installRuntimeDependency: (tool: RuntimeTool['id'], progress: (value: RuntimeProgress) => void, variant?: ModelVariant) => {
     const onProgress = new Channel<RuntimeProgress>();
     onProgress.onmessage = progress;

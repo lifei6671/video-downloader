@@ -3,7 +3,7 @@ import type { OutputPreset } from '../api';
 type ContentKind = 'video' | 'album' | 'author' | 'work';
 export interface ShareLinkHint { platform:string; label:string; note:string }
 
-// A local input hint only. Rust and the extractor remain responsible for validation.
+// Local recognition gates the composer; Rust independently validates supported links.
 export function shareLinkHint(input:string, preset:OutputPreset):ShareLinkHint|null {
   if(input.length>8192)return null;
   const links=input.match(/https?:\/\/[^\s<>"，。；！）》]+/g);
@@ -20,19 +20,22 @@ export function shareLinkHint(input:string, preset:OutputPreset):ShareLinkHint|n
   if(selectedDouyin){platform='douyin';name='抖音';kind='video';}
   else switch(host){
     case 'douyin.com':case 'www.douyin.com':
-      if(/^\/user\/[^/]+/.test(path)){kind='author';}
-      else if(/^\/note\/\d+/.test(path)){kind='album';}
-      else if(/^\/video\/\d+/.test(path)){kind='video';}
+      if(/^\/user\/[A-Za-z0-9_-]{10,256}\/?$/.test(path)){kind='author';}
+      else if(/^\/note\/[0-9]{1,30}\/?$/.test(path)){kind='album';}
+      else if(/^\/video\/[0-9]{1,30}\/?$/.test(path)){kind='video';}
       else return null;
       platform='douyin';name='抖音';break;
+    case 'iesdouyin.com':case 'www.iesdouyin.com':
+      if(!/^\/share\/user\/[A-Za-z0-9_-]{10,256}\/?$/.test(path))return null;
+      platform='douyin';name='抖音';kind='author';break;
     case 'v.douyin.com':
-      if(!path.replaceAll('/',''))return null;
+      if(!/^\/[A-Za-z0-9_-]+\/?$/.test(path))return null;
       platform='douyin';name='抖音';kind='work';break;
     case 'xiaohongshu.com':case 'www.xiaohongshu.com':
-      if(!/^\/(explore|discovery\/item)\/[^/]+/.test(path))return null;
+      if(!/^\/(explore|discovery\/item)\/[A-Za-z0-9_-]{1,128}\/?$/.test(path))return null;
       platform='xiaohongshu';name='小红书';kind='work';break;
     case 'xhslink.com':case 'www.xhslink.com':case 'xhslink.cn':case 'www.xhslink.cn':
-      if(!path.replaceAll('/',''))return null;
+      if(!/^\/[A-Za-z0-9_/-]+$/.test(path)||!path.replaceAll('/',''))return null;
       platform='xiaohongshu';name='小红书';kind='work';break;
     case 'youtube.com':case 'www.youtube.com':case 'm.youtube.com':
       if(!(path==='/watch'&&/^[\w-]{11}$/.test(url.searchParams.get('v')??''))&&!/^\/(shorts|embed)\/[\w-]{11}\/?$/.test(path))return null;
@@ -41,23 +44,27 @@ export function shareLinkHint(input:string, preset:OutputPreset):ShareLinkHint|n
       if(!/^\/[\w-]{11}\/?$/.test(path))return null;
       platform='youtube';name='YouTube';kind='video';break;
     case 'tiktok.com':case 'www.tiktok.com':
-      if(!/^\/@[^/]+\/(video|photo)\/\d+/.test(path))return null;
+      if(!/^\/@[^/]+\/(video|photo)\/[0-9]{1,30}\/?$/.test(path))return null;
       platform='tiktok';name='TikTok';kind=path.includes('/photo/')?'album':'video';break;
     case 'vm.tiktok.com':case 'vt.tiktok.com':
-      if(!path.replaceAll('/',''))return null;
+      if(!/^\/[A-Za-z0-9_-]+\/?$/.test(path))return null;
       platform='tiktok';name='TikTok';kind='work';break;
     case 'bilibili.com':case 'www.bilibili.com':case 'm.bilibili.com':
-      if(!/^\/video\/(BV[\w]+|av\d+)/.test(path))return null;
+      if(!/^\/video\/(BV[A-Za-z0-9]{10}|av[0-9]{1,30})\/?$/.test(path))return null;
       platform='bilibili';name='B 站';kind='video';break;
     case 'b23.tv':
-      if(!path.replaceAll('/',''))return null;
+      if(!/^\/[A-Za-z0-9_-]+\/?$/.test(path))return null;
       platform='bilibili';name='B 站';kind='work';break;
     case 'weixin.qq.com':
-      if(!/^\/sph\/[^/]+/.test(path))return null;
+      if(url.protocol!=='https:'||!/^\/sph\/[A-Za-z0-9_-]{1,128}$/.test(path))return null;
       platform='weixin';name='微信视频号';kind='video';break;
-    case 't.me':case 'telegram.me':
-      if(!/^\/(?:c\/\d+|[\w]+)\/\d+\/?$/.test(path))return null;
+    case 't.me':case 'telegram.me': {
+      const match=/^\/(?:c\/([1-9]\d*)|([A-Za-z0-9_]{1,32}))\/([1-9]\d*)$/.exec(path);
+      if(url.protocol!=='https:'||url.search||url.hash||!match
+        ||BigInt(match[3])>2147483647n||match[1]&&BigInt(match[1])>9223372036854775807n
+        ||['c','s','joinchat'].includes(match[2]??''))return null;
       platform='telegram';name='Telegram';kind='work';break;
+    }
     default:return null;
   }
   let note:string;

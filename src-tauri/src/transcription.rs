@@ -321,7 +321,7 @@ impl Core {
                 let progress_core = core.clone();
                 let progress_op = operation.clone();
                 let result = PythonBridge::operation_cancellable(&core.program, &core.args, &operation, "transcribe_video",
-                    json!({"source":source.path,"staging_dir":stage.path(),"runtime_directory":core.runtime_directory}),
+                    core.runtime_params(json!({"source":source.path,"staging_dir":stage.path()})),
                     move |event| {
                         let mut inner = progress_core.inner.lock().unwrap();
                         if let Some(active) = inner.transcription.as_mut().filter(|a| a.snapshot.operation_id == progress_op) {

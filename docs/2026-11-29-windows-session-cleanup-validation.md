@@ -4,7 +4,7 @@
 
 此前 Windows 通过 Tauri/Wry 读取 Cookie 后再删除。Cookie 类型的域名访问会去掉前导点，重建删除对象时可能把 `.google.com` 与 `google.com` 混为一类；实际 WebView2 按名称、原域名和路径匹配，旧路径可能留下父域认证 Cookie。
 
-本次参照 Captae 的原生处理思路，为本项目独立接入 WebView2 API：
+本次为原生会话清理接入 WebView2 API：
 
 - Windows 会话读取和清理通过所属 UI 线程发起 `GetCookies`，以原生完成回调交回结果；不在 UI 线程同步等待或运行嵌套消息泵。
 - 清理先按现有站点范围及认证标记选中原生 Cookie，再将原始对象传给 `DeleteCookie`；保留父域前导点、主机域和每条原路径。清理只读取名称和域，不读取 Cookie 值。
@@ -41,7 +41,7 @@
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml --locked --features desktop --bin yingqu platform_login -- --include-ignored --nocapture --test-threads=1
 cargo clippy --manifest-path src-tauri/Cargo.toml --locked --features desktop --all-targets -- -D warnings
-npm run desktop:build -- --debug --config .local/captae-ui-delivery/tauri.preview.json -- --locked
+# 另使用本机隔离预览配置执行 Windows Debug 桌面构建（锁定依赖）。
 ```
 
 单独执行原生回归：

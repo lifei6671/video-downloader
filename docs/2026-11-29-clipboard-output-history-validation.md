@@ -1,6 +1,6 @@
 # 剪贴板提示、保存规格与下载记录验证
 
-日期：2026-11-29。实现参考本机 Captae 的 Composer、剪贴板建议与详情截图，交互独立实现，复用本项目 Radix 菜单、Tauri 剪贴板插件、原有队列及受控 FFmpeg 进程，不引入新依赖或独立转换队列。用户已明确同意本次包含音频与其他格式。
+日期：2026-11-29。按用户提供的输入区、剪贴板建议与详情截图实现交互，复用本项目 Radix 菜单、Tauri 剪贴板插件、原有队列及受控 FFmpeg 进程，不引入新依赖或独立转换队列。用户已明确同意本次包含音频与其他格式。
 
 ## 实现范围
 
@@ -23,19 +23,19 @@
 | 新增回归 | PASS：偏好合并/恢复、自动下载历史、配置失败注入、浮点规格、图集跨偏好去重、合并成功/失败日志、重下取消/失败日志、转换提交断点恢复、音频同步元数据往返与非法字段拒绝 |
 | `download-preferences.browser.js` | PASS：1440×900、1280×800、1024×680；剪贴板去重/忽略/开关/草稿、规格保存/子菜单、自动入队、作者放弃/确认、真实历史 UI |
 | `audio-material.browser.js` | PASS：音频筛选、本地和 path=null 纯远端音频内联播放、无视频帧不会误回退，关闭清理；浏览器使用合成 WAV，FFmpeg 测试另覆盖实际 MP3/AAC/FLAC |
-| 既有 `captae-inspector-library`、`captae-overlay-menu`、`settings-reference` 浏览器脚本 | PASS：三种规定视口，详情、右键、卡片、设置及焦点回归 |
+| 既有 `workspace-inspector-library`、`workspace-overlay-menu`、`settings-reference` 浏览器脚本 | PASS：三种规定视口，详情、右键、卡片、设置及焦点回归 |
 | `git diff --check` | PASS |
 | Windows debug 原生构建及启动 | PASS：隔离标识 `me.disign.yingqu.ui-preview`，窗口“映取 UI 预览” |
 
 Windows 可执行文件：`src-tauri/target/debug/yingqu.exe`。本次构建 SHA256：`9071B210D177C4DCEB5D10792BD690053C7C4D6F84195B3D0D6634A2681FE4AF`。启动时可访问性树确认存在主导航、保存格式菜单及“开始下载”；全屏应用影响原生截图，未以该截图宣称原生视觉验收通过。没有操作真实剪贴板或替用户执行平台下载、登录、远端写入。
 
-本次日志、浏览器截图及审查目标位于忽略目录 `.local/captae-download-preferences/`。32 项跳过按各测试的环境/在线条件保留，不等于通过。真实平台各规格下载、真实远端音频上传恢复以及 macOS Intel/Apple Silicon 原生验收均为 NOT_RUN。没有提交、推送或发布；已安装的正式应用及其凭据未改动。
+本次日志、浏览器截图及审查目标位于忽略目录 本机验收目录。32 项跳过按各测试的环境/在线条件保留，不等于通过。真实平台各规格下载、真实远端音频上传恢复以及 macOS Intel/Apple Silicon 原生验收均为 NOT_RUN。没有提交、推送或发布；已安装的正式应用及其凭据未改动。
 
 
 ## 剪贴板浮层位置修正
 
 用户反馈浮层被包在输入框内后，改为输入框外侧上方独立定位，与输入框左边缘对齐并保留 10px 间隔。显示、忽略或填入链接时不改变输入框高度与位置。现有 ResizeObserver 同时测量提示的独立锚点，将其真实高度纳入列表、详情和 Toast 避让计算；提示消失时释放空间。空列表的引导图标与标题按浮层真实高度上移，避免被浮层遮挡，收起后复位。
 
-`download-preferences.browser.js` 在 1440×900、1280×800、1024×680 下通过：空列表及底部停靠两种布局，输入框尺寸和位置保持不变，浮层位于输入框外并保持间隔，窗口内边界与避让空间正确，空态标题不重叠且收起后复位，下载、填入、忽略和原有草稿行为保留。`composer-link-hint.browser.js` 三视口回归通过。TypeScript/Vite、Windows debug desktop 构建和差异检查通过；截图与日志位于 `.local/captae-clipboard-outside/`。
+`download-preferences.browser.js` 在 1440×900、1280×800、1024×680 下通过：空列表及底部停靠两种布局，输入框尺寸和位置保持不变，浮层位于输入框外并保持间隔，窗口内边界与避让空间正确，空态标题不重叠且收起后复位，下载、填入、忽略和原有草稿行为保留。`composer-link-hint.browser.js` 三视口回归通过。TypeScript/Vite、Windows debug desktop 构建和差异检查通过；截图与日志位于 本机验收目录。
 
 新版已启动“映取 UI 预览”，PID 76456，EXE SHA256：`347E81BE66076E0422A1AEA83A03EEB68FE5D2139BDD95BC173329925C756BB5`。原生窗口响应，输入区可访问性树正常；本次未操作真实剪贴板或执行平台下载，浮层几何与交互使用浏览器合成 IPC 验证，macOS 原生 NOT_RUN。没有提交、推送或发布。

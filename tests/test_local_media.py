@@ -17,7 +17,7 @@ def test_probe_dispatch_uses_local_tools_and_never_resolves_a_platform(monkeypat
     source.write_bytes(b'original fixture')
     events = []
     monkeypatch.setattr(engine, 'parse_input', lambda *_: pytest.fail('not a platform request'))
-    monkeypatch.setattr(engine.runtime_dependencies, 'configure', lambda root: events.append(root))
+    monkeypatch.setattr(engine.runtime_dependencies, 'configure', lambda root, fallbacks=None: events.append(root))
     monkeypatch.setattr(local_media, 'installed_tool', lambda tool: 'ffprobe' if tool == 'ffprobe' else None)
 
     def run(args, **kwargs):
@@ -105,7 +105,7 @@ def test_real_probe_preserves_original_video_bytes(tmp_path, extension, codec):
                               creationflags=0x08000000 if sys.platform == 'win32' else 0) as process:
             try:
                 ready = json.loads(process.stdout.readline())
-                assert ready['engine_version'] == '0.18.3'
+                assert ready['engine_version'] == '0.18.5'
                 process.stdin.write((json.dumps({'protocol_version': 3, 'id': 'local-probe', 'method': 'probe_video',
                                                 'params': {'source': str(source)}}) + '\n').encode())
                 process.stdin.flush()

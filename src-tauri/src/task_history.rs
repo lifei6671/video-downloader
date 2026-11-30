@@ -13,6 +13,14 @@ pub struct Entry {
 }
 
 pub(crate) fn capture(db: &Connection, task: &mut Task) -> Result<()> {
+    capture_with_diagnostic(db, task, None)
+}
+
+pub(crate) fn capture_with_diagnostic(
+    db: &Connection,
+    task: &mut Task,
+    diagnostic: Option<&str>,
+) -> Result<()> {
     let prior: Option<Task> = db
         .query_row(
             "SELECT snapshot FROM download_tasks WHERE id=?",
@@ -38,12 +46,15 @@ pub(crate) fn capture(db: &Connection, task: &mut Task) -> Result<()> {
     if prior.is_none() {
         add("started", None);
     }
-    if task.video.is_some() && prior.as_ref().is_none_or(|old| old.video.is_none()) {
-        if let Some(url) = task
-            .video
-            .as_ref()
-            .and_then(|v| v["canonical_url"].as_str())
-        {
+    if prior
+        .as_ref()
+        .is_none_or(|old| !old.history.iter().any(|entry| entry.kind == "link_added"))
+    {
+        if let Some(url) = task.source_url.as_deref().or_else(|| {
+            task.video
+                .as_ref()
+                .and_then(|v| v["canonical_url"].as_str())
+        }) {
             add("link_added", Some(url.into()));
         }
     }
@@ -67,6 +78,11 @@ pub(crate) fn capture(db: &Connection, task: &mut Task) -> Result<()> {
     }
     if task.processing && prior.as_ref().is_none_or(|old| !old.processing) {
         add("processing", None);
+    }
+    if task.status == Status::Failed {
+        if let Some(text) = diagnostic {
+            add("raw_error", Some(text.to_owned()));
+        }
     }
     if task.history.len() > 256 {
         task.history.drain(..task.history.len() - 256);

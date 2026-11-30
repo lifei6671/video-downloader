@@ -7,7 +7,7 @@
 - 起始分支 `master`，HEAD `c4db99041011b25805b69804c53c279a2cd015bc`；只有用户已有的未跟踪 `output/`，本轮保持原样，没有提交或推送。
 - Python 重点三文件基线 110 passed；前端构建通过，已有 use-client/sourcemap/包体积提示。
 - 用户指定的 Rust 默认并行命令基线为 80 passed、18 项 Telegram 超时失败、2 ignored。项目 CI 已规定 `--test-threads=1`；最终按该方式执行，具体结果见下表。没有为并行测试超时修改 Telegram 实现。
-- 只读取 [DownVid v1.5.0](https://github.com/Downvid/downvid/tree/v1.5.0)，发行标签指向 `05a14bb`。核对了用户列出的 Go 参数/测试/进度/格式文件、前端 dedupe 与 Electron 参数/格式文件。借鉴三类思路：下载变体身份、帧率显示归一化、原生 HTTP 分块。未采用其格式降级选择器、分辨率独占去重、估造大小、aria2 或独立 HTTP 下载器。
+- 此次核对下载变体身份、帧率显示归一化与原生 HTTP 分块三类行为；不采用格式降级选择器、分辨率独占去重、估造大小或独立 HTTP 下载器。
 - 参数语义以本机锁定包及 [固定版 HttpFD](https://github.com/yt-dlp/yt-dlp/blob/2026.08.19/yt_dlp/downloader/http.py)、[YouTube extractor](https://github.com/yt-dlp/yt-dlp/blob/2026.08.19/yt_dlp/extractor/youtube/_video.py) 为依据。
 
 ## 问题与实现

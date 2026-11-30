@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Dialog } from 'radix-ui';
 import type { Task } from '@/api';
 import { outputLabels } from '@/components/output-preset-control';
-import { Circle, CircleCheck, CircleX, X } from 'lucide-react';
+import { Circle, CircleCheck, CircleAlert, CircleX, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui/accordion';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -10,6 +10,7 @@ import { ResolveStage } from '@/components/resolve-progress';
 import { displayPath, displayDirectory } from '@/lib/path';
 import { publicationValue } from '@/lib/publication';
 import { Spinner } from '@/components/ui/spinner';
+import { downloadSteps } from '@/lib/download-steps';
 
 export function DetailText({ children, className = '' }: { children: string; className?: string }) {
   return <Tooltip><TooltipTrigger asChild><span tabIndex={0} className={className}>{children}</span></TooltipTrigger>
@@ -47,22 +48,28 @@ export function DetailSection({ title, children, open = true, action }: {title:R
 
 export function DownloadSteps({ task, directory, failureMessage }: { task: Task; directory?:string; failureMessage?:string }) {
   const format=task.video?.formats?.find(item=>item.format_id===task.video?.selected_format_id);
-  const stopped=task.canceling||task.status==='failed'||task.status==='canceled';
-  // Terminal tasks expose only confirmed information and their actual result;
-  // the core does not persist which transfer phase an interrupted attempt reached.
-  const steps = stopped?[...(task.video?['已读取作品信息']:[]),...(format?['已选择下载规格']:[]),task.canceling?'正在取消…':task.status==='canceled'?'已取消':task.status==='failed'&&!task.video?'读取作品信息':task.download_requested?'下载失败':'解析失败']
-    :['读取作品信息', '选择下载规格', '等待下载', '下载文件', ...(task.merging||task.history?.some(entry=>entry.kind==='merging') ? ['合并音视频'] : []), ...(task.processing||task.history?.some(entry=>entry.kind==='processing') ? ['处理保存格式'] : []), '放进素材库'];
-  const position = stopped?steps.length-1:task.status === 'completed' ? steps.length : task.status === 'parsing' ? 0 : task.status === 'ready' ? 1
-    : task.status === 'queued' ? task.video?2:0 : task.status === 'downloading' ? task.processing ? steps.indexOf('处理保存格式') : task.merging ? 4 : 3 : -1;
-  return <DetailSection title="进行到哪一步"><ol className="download-steps">
-    {steps.map((step, index) => <li key={step} aria-current={position === index ? 'step' : undefined} data-complete={position > index || undefined} data-result={stopped&&position===index?task.canceling?'canceling':task.status:undefined}>
-      {position > index ? <CircleCheck aria-hidden="true" /> : stopped&&position===index ? task.canceling?<Spinner aria-hidden="true"/>:<CircleX aria-hidden="true"/> : <Circle aria-hidden="true" />}<div><span>{step}</span>{task.status==='failed'&&index===position&&failureMessage&&<small className="download-step-error">{failureMessage}</small>}{index===0&&task.status==='parsing'&&<ResolveStage task={task}/>}
-        {!stopped&&index===0&&task.status==='queued'&&!task.video&&<small>等待解析</small>}
-        {index===1&&task.output_preset&&task.output_preset!=='original'?<small>{outputLabels[task.output_preset]}</small>:index===1&&format&&<small>{[format.container.toUpperCase(),format.width&&format.height?`${Math.min(format.width,format.height)}p`:null].filter(Boolean).join('，')}</small>}
-        {!stopped&&index===steps.length-1&&(task.path||directory)&&<DetailText className="detail-path">{displayPath(task.path||directory)}</DetailText>}
-      </div>
-    </li>)}
-  </ol></DetailSection>;
+  const {steps,unknown}=downloadSteps(task);
+  const stateLabels={done:'已完成',current:'进行中',pending:'未开始',failed:'失败',canceled:'已取消',canceling:'正在取消'};
+  return <DetailSection title="进行到哪一步">
+    {unknown&&<><p className="download-step-unknown">{task.status==='failed'?'失败阶段未记录':'取消阶段未记录'}</p>
+      {task.status==='failed'&&failureMessage&&<p className="download-step-unknown">{failureMessage}</p>}
+    </>}
+    <ol className="download-steps">{steps.map(step=>{
+      const active=['current','failed','canceled','canceling'].includes(step.state);
+      const failed=step.state==='failed';
+      return <li key={step.id} aria-current={active?'step':undefined} data-step={step.id} data-state={step.state} data-complete={step.state==='done'||undefined} data-result={failed?'failed':step.state==='canceled'?'canceled':undefined}>
+        {step.state==='done'?<CircleCheck aria-hidden="true"/>:failed?<CircleAlert aria-hidden="true"/>:step.state==='canceling'?<Spinner aria-hidden="true"/>:step.state==='canceled'?<CircleX aria-hidden="true"/>:<Circle aria-hidden="true"/>}
+        <div><span>{step.label}</span><span className="sr-only">，{stateLabels[step.state]}</span>
+          {failed&&failureMessage&&<small className="download-step-error">{failureMessage}</small>}
+          {step.state==='canceled'&&<small>已取消</small>}{step.state==='canceling'&&<small>正在取消…</small>}
+          {step.id==='read'&&task.status==='parsing'&&step.state==='current'&&<ResolveStage task={task}/>}
+          {step.id==='read'&&task.status==='queued'&&!task.video&&<small>等待解析</small>}
+          {step.id==='format'&&(task.output_preset&&task.output_preset!=='original'?<small>{outputLabels[task.output_preset]}</small>:format&&<small>{[format.container.toUpperCase(),format.width&&format.height?`${format.width}×${format.height}`:null].filter(Boolean).join('，')}</small>)}
+          {step.id==='library'&&(task.path||directory)&&<DetailText className="detail-path">{task.path?task.video?.kind==='image_album'?displayPath(task.path):displayDirectory(task.path):displayPath(directory)}</DetailText>}
+        </div>
+      </li>;
+    })}</ol>
+  </DetailSection>;
 }
 
 export function WorkspaceDetail({ open, onOpenChange, label, children, returnFocus, download, docked }: {

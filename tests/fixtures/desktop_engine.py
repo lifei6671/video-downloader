@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 dtk = json.loads((Path(__file__).resolve().parents[2] / "vendor/dtk/manifest.json").read_text())
-print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.18.3", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
+print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.18.5", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
 request = json.loads(sys.stdin.buffer.readline())
 params = request["params"]
 source = urlsplit(params.get('input', ''))
@@ -91,7 +91,7 @@ if request['method'] == 'scan_author_posts':
     emit('author_scan_finished', result={'pages': 2})
     sys.exit(0)
 if request['method'] in ('check_dependencies', 'install_dependency'):
-    assert set(params).issubset({'runtime_directory', 'tool', 'staging_dir', 'variant'})
+    assert set(params).issubset({'runtime_directory', 'runtime_fallback_directories', 'tool', 'staging_dir', 'variant'})
     assert Path(params['runtime_directory']).is_absolute()
     if request['method'] == 'install_dependency':
         assert Path(params['staging_dir']).parent == Path(params['runtime_directory'])
@@ -115,10 +115,11 @@ if request['method'] in ('check_dependencies', 'install_dependency'):
             (root / 'fun-asr-nano-backend.json').write_text(json.dumps(dict(variant=params.get('variant'))))
             mode_file.with_name('dependency-commit-started').write_text('ready')
             time.sleep(120)
-    emit('dependencies', result=dict(platform='fixture', directory=params['runtime_directory'], tools=[]))
+    emit('dependencies', result=dict(platform='fixture', directory=params['runtime_directory'], fallback_directories=params.get('runtime_fallback_directories',[]), tools=[]))
     sys.exit(0)
 if request['method'] == 'transcribe_video':
-    assert set(params) == {'source', 'staging_dir', 'runtime_directory'}
+    assert set(params) == {'source', 'staging_dir', 'runtime_directory', 'runtime_fallback_directories'}
+    assert all(Path(path).is_absolute() for path in params['runtime_fallback_directories'])
     stage = Path(params['staging_dir'])
     mode = Path(params['source']).stem
     backend = 'cuda' if mode.startswith('cuda') else 'cpu'
@@ -199,6 +200,9 @@ if request["method"] == "resolve_video" and source.path == '/fixture-retry-permi
             formats=[dict(format_id='1'*24,container='mp4',codec='h264',width=720,height=1280)],
             fixture_user_agent=agent,fixture_resolver=params['resolver']))
     sys.exit(0)
+if request["method"] == "resolve_video" and source.path.endswith('/991001'):
+    emit('error', error={'code':'ACCESS_DENIED','diagnostic':'WARNING: extractor fallback\nERROR: HTTP Error 403: Forbidden'})
+    sys.exit(1)
 if request["method"] == "resolve_video":
     if params.get('report_resolve_progress'):
         emit('resolve_progress', phase='loading_configuration')
@@ -239,14 +243,25 @@ if request["method"] == "resolve_video":
             if params.get('report_resolve_progress'): emit('resolve_progress', phase='loading_author')
             (Path(params['preview_dir'])/'author-avatar').write_bytes(image)
             cover.update(author_avatar_filename='author-avatar',author_avatar_bytes=len(image))
+        formats=[dict(format_id="1"*24,container="mp4",width=1080,height=1920,filesize=40),
+                 dict(format_id="2"*24,container="mp4",width=720,height=1280,filesize=20)]
+        if video_id == '8611':
+            formats=[dict(format_id='a'*24,container='mp4',codec='h265',audio_codec='aac',width=2160,height=3840,filesize=6000),
+                     dict(format_id='b'*24,container='mp4',codec='h264',audio_codec='aac',width=1080,height=1920,filesize=8000)]
+            if (Path(params['runtime_directory']).parent / 'manual-source-unavailable').exists():
+                formats=formats[1:]
         emit("resolved", result=dict(platform=platform, video_id=video_id,
             canonical_url=params['input'] if platform != 'douyin' else "https://www.douyin.com/video/" + video_id,
-            title="离线生命周期验证", author="fixture", author_profile=dict(id='fixture-author',nickname='作者昵称',handle='fixture',kind='user'), duration_ms=1000, resolver=params.get("resolver") if params.get("resolver") in ("dtk","yt-dlp") else "yt-dlp",kind="video", width=1080, height=1920, selected_format_id="1"*24,
-            formats=[dict(format_id="1"*24,container="mp4",width=1080,height=1920,filesize=40),
-                     dict(format_id="2"*24,container="mp4",width=720,height=1280,filesize=20)], **cover))
+            title="离线生命周期验证", author="fixture", author_profile=dict(id='fixture-author',nickname='作者昵称',handle='fixture',kind='user'), duration_ms=1000, resolver=params.get("resolver") if params.get("resolver") in ("dtk","yt-dlp") else "yt-dlp",kind="video", width=formats[0]['width'], height=formats[0]['height'], selected_format_id=formats[0]['format_id'],
+            formats=formats, **cover))
 else:
     stage = Path(params["staging_dir"])
     video_id = params["expected"]["video_id"]
+    fixture_root = Path(params['runtime_directory']).parent
+    if video_id == '991002' or video_id == '991003' and (fixture_root / 'raw-error-replacement').exists():
+        emit('progress', downloaded_bytes=7, total_bytes=None, speed_bps=None)
+        emit('error', error={'code':'NETWORK_ERROR','diagnostic':'ERROR: connection closed before media completed'})
+        sys.exit(1)
     if video_id == '8091' and params['profiles']['douyin'].get('cookie') != 'sessionid=fixture-retry-current':
         emit('error', error={'code':'ACCESS_DENIED'})
         sys.exit(0)

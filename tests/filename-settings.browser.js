@@ -32,7 +32,7 @@ async page => {
     await path('youtube/sample-author-idcreator-sample-id-sample-video-20261026_120000-1080P.mp4');
     const colors=await preview().locator('[data-filename-variable]').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).backgroundColor));
     check(colors.length===7&&new Set(colors).size===7&&colors.every(color=>color!=='rgba(0, 0, 0, 0)'), 'preview lost distinct backgrounds for the seven variables');
-    await preview().scrollIntoViewIfNeeded();await page.screenshot({path:'.local/captae-settings-capabilities/filename-'+width+'.png'});
+    await preview().scrollIntoViewIfNeeded();await page.screenshot({path:'.local/ui-settings-capabilities/filename-'+width+'.png'});
     await input().fill('youtube-{platform}-{platform}');await path('youtube-youtube-youtube.mp4');
     check(await preview().locator('[data-filename-variable="platform"]').count()===2,'literal text was incorrectly colored as a variable');
     const previousPreview=await preview().textContent();

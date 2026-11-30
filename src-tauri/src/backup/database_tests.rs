@@ -12,6 +12,80 @@ use zeroize::Zeroizing;
 const PASSWORD: &str = "换机恢复 synthetic backup";
 
 #[tokio::test]
+async fn database_restore_keeps_destination_runtime_and_ignores_foreign_or_legacy_paths() {
+    for incoming in [
+        None,
+        Some("C:\\Users\\source\\me.disign.yingqu\\runtime"),
+        Some("/Users/source/Library/Application Support/me.disign.yingqu/runtime"),
+    ] {
+        let f = Fixture::new(24).await;
+        f.upload().await.unwrap();
+        f.core
+            .backup_db(|db| {
+                if let Some(directory) = incoming {
+                    db.execute(
+                        "INSERT OR REPLACE INTO runtime_directory_preferences VALUES(1,?)",
+                        [serde_json::json!({"directory":directory,"fallbacks":[]}).to_string()],
+                    )?;
+                } else {
+                    db.execute_batch("DROP TABLE runtime_directory_preferences")?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let local = Core::open(
+            &destination.path().join("local.sqlite"),
+            destination.path().join("downloads"),
+            "unused".into(),
+            vec![],
+            |_| {},
+        )
+        .unwrap();
+        let runtime = local
+            .set_runtime_directory(destination.path(), "me.disign.yingqu.ui-preview")
+            .unwrap();
+        std::fs::write(runtime.join("keep-installed"), b"destination dependency").unwrap();
+        let directories = database::RestoreDirectories {
+            download: local.settings().download_directory,
+            runtime: local.runtime_directories(),
+        };
+        local.shutdown().await;
+        drop(local);
+        let key = Identity::generate();
+        let (encrypted, _, _) =
+            database::encrypt(&f.root.path().join("app.sqlite"), &key, || false).unwrap();
+        let imported = destination.path().join("imported.sqlite");
+        database::decrypt(encrypted.path(), &imported, &key).unwrap();
+        let config = spaces::config(&f.core, &f.space.space_id).unwrap();
+        database::prepare_restore(
+            &imported,
+            &f.space,
+            &config,
+            &Uuid::new_v4().to_string(),
+            &directories,
+            "destination-key",
+            None,
+        )
+        .unwrap();
+        let restored = Core::open(
+            &imported,
+            directories.download.clone(),
+            "unused".into(),
+            vec![],
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(restored.runtime_directories().directory, runtime);
+        assert_eq!(
+            std::fs::read(runtime.join("keep-installed")).unwrap(),
+            b"destination dependency"
+        );
+        restored.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn database_backup_restores_telegram_binding_with_destination_session() {
     let f = Fixture::new(24).await;
     f.upload().await.unwrap();
@@ -41,7 +115,7 @@ async fn database_backup_restores_telegram_binding_with_destination_session() {
         &space,
         &config,
         &Uuid::new_v4().to_string(),
-        f.root.path(),
+        &database::RestoreDirectories { download: f.root.path().to_owned(), runtime: f.core.runtime_directories() },
         "new-key",
         Some((&binding, "new-session")),
     )
@@ -440,6 +514,7 @@ async fn database_backup_encrypted_wal_snapshot_and_cross_device_restore() {
     )
     .unwrap();
     let destination_id = destination.backup_db(repository::device_id).unwrap();
+    let destination_runtime = destination.runtime_directories();
     assert_ne!(destination_id, original_device);
     destination.backup_db(|db| {
         db.execute_batch("CREATE TABLE local_before_restore(value TEXT); INSERT INTO local_before_restore VALUES('kept');")?;
@@ -475,7 +550,7 @@ async fn database_backup_encrypted_wal_snapshot_and_cross_device_restore() {
         &target,
         &config,
         &destination_id,
-        &restored_dir,
+        &database::RestoreDirectories { download: restored_dir.clone(), runtime: destination_runtime },
         "new-key-ref",
         None,
     )

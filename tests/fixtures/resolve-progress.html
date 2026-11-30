@@ -15,6 +15,7 @@ const emit = () => listener(structuredClone(task));
 const update = fields => { Object.assign(task, fields, {revision:task.revision+1}); emit(); };
 api.backupSettings = async () => null;
 api.settings = async () => ({download_directory:'C:\\TestVideos',max_downloads:5,profiles:[]});
+api.libraryHidden=async()=>[];
 api.tasks = async () => task ? [structuredClone(task)] : [];
 api.subscribe = async callback => { listener = callback; return () => {}; };
 api.resolve = async () => {

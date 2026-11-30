@@ -26,11 +26,15 @@ class DependencyError(Exception):
     pass
 
 
-def configure(directory):
+def configure(directory, fallbacks=None):
+    if fallbacks is not None and (not isinstance(fallbacks, list) or any(
+            not isinstance(path, str) or not Path(path).is_absolute() for path in fallbacks)):
+        raise DependencyError('ENGINE_PROTOCOL_ERROR')
     if directory is not None:
         if not isinstance(directory, str) or not Path(directory).is_absolute():
             raise DependencyError('ENGINE_PROTOCOL_ERROR')
         local_tools.MANAGED_DIR = Path(directory)
+    local_tools.MANAGED_FALLBACK_DIRS = tuple(Path(path) for path in (fallbacks or []))
 
 
 def platform_key():
@@ -49,16 +53,18 @@ def status():
         found = bool(path and version)
         tools.append(dict(id=tool, available=found, provider=name if found else None,
                           version=version[1] if found else None, path=path if found else None,
-                          source=('managed' if Path(path).resolve().is_relative_to(root.resolve()) else 'system') if found else None,
+                          source=('managed' if any(Path(path).resolve().is_relative_to(candidate.resolve())
+                                                  for candidate in local_tools.managed_roots()) else 'system') if found else None,
                           can_install=bool(assets(tool, platform_key()))))
     variant = nano_cuda.selected()
-    installed = nano_cuda.available() if variant == 'cuda' else transcription.model_available(root / transcription.MODEL_ID) if variant == 'cpu' else False
+    model = nano_cuda.directory() if variant == 'cuda' else transcription.model_directory()
+    installed = nano_cuda.available(model) if variant == 'cuda' else transcription.model_available(model) if variant == 'cpu' else False
     usable = transcription.native_program().is_file() and (variant != 'cuda' or transcription.vad_program().is_file())
     cpu_bytes = sum(row[3] for row in assets(transcription.MODEL_ID, platform_key()))
     cuda_supported = platform_key() == 'win32-x64' and transcription.vad_program().is_file()
     tools.append(dict(id=transcription.MODEL_ID, available=installed and usable,
                       provider=variant, version=(nano_cuda.MODEL_REVISION if variant == 'cuda' else transcription.MODEL_REVISION)[:12],
-                      path=str(nano_cuda.directory() if variant == 'cuda' else root / transcription.MODEL_ID), source='managed',
+                      path=str(model), source='managed',
                       can_install=bool(assets(transcription.MODEL_ID, platform_key())) and transcription.native_program().is_file(),
                       download_bytes=nano_cuda.MODEL_SIZE + nano_cuda.VAD_SIZE if variant == 'cuda' else cpu_bytes,
                       variants=['cpu', 'cuda'] if cuda_supported else ['cpu'],
@@ -118,7 +124,7 @@ def install(tool, staging, emit, variant=None):
     downloads = assets(tool, platform_key())
     target_name = 'fun-asr-nano-cuda' if tool == transcription.MODEL_ID and variant == 'cuda' else tool
     switching = tool == transcription.MODEL_ID and variant != nano_cuda.selected()
-    existing = nano_cuda.directory() if variant == 'cuda' else root / transcription.MODEL_ID
+    existing = nano_cuda.directory() if variant == 'cuda' else transcription.model_directory()
     reuse_existing = switching and (nano_cuda.available() if variant == 'cuda' else transcription.model_available(existing))
     if tool == transcription.MODEL_ID and variant == 'cuda':
         if platform_key() != 'win32-x64':
@@ -135,7 +141,7 @@ def install(tool, staging, emit, variant=None):
         downloads = []
     elif tool == transcription.MODEL_ID and variant == 'cuda':
         vad_asset = downloads[-1]
-        for candidate in (root / transcription.MODEL_ID / vad_asset[1], nano_cuda.directory() / vad_asset[1]):
+        for candidate in (transcription.model_directory() / vad_asset[1], nano_cuda.directory() / vad_asset[1]):
             if candidate.is_file() and not candidate.is_symlink():
                 with candidate.open('rb') as stream:
                     if candidate.stat().st_size == vad_asset[3] and hashlib.file_digest(stream, 'sha256').hexdigest() == vad_asset[4]:

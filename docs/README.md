@@ -1,5 +1,13 @@
 # 技术文档
 
+- [运行依赖自定义下载位置](2026-11-30-runtime-directory-validation.md)：自动创建应用目录、旧依赖复用、选择取消与错误、重启保持及验证范围。
+
+- [关于页留白、下载筛选与素材库独立移除](2026-11-30-library-controls-validation.md)：共用筛选浮层、本机持久隐藏、下载与备份保留、失败反馈及回归验证。
+
+- [设计规范整合与项目表述清理](2026-11-30-design-system-absorption.md)：设计规范 4.0、表面与状态组合规则、独立命名、依赖声明保留及验证范围。
+
+- [下载详情操作与蓝色扫光验证](2026-11-30-download-detail-progress-validation.md)：失败步骤、直接移除、默认展开记录、完成自动收起与保留进度轨道。
+
 - [下载失败提示与账号恢复入口验证](2026-11-30-download-problem-guidance-validation.md)：类型说明、平台账号设置、原任务重试及匿名图集提示。
 
 - [目标格式优先与避免重复编码验证](2026-11-30-target-format-selection-validation.md)：MP4/WebM 源适配、独立音视频流复制、清晰度上限与手动规格保留。
@@ -8,39 +16,39 @@
 
 - [下载准备行与扫光效果验证](2026-11-30-download-preparation-validation.md)：平台封面占位、来源 URL、耗时、正式传输前扫光及状态切换。
 
-- [侧栏参考样式校准](2026-11-29-captae-sidebar-reference-validation.md)：对齐品牌区、导航密度、灰度与图标，保留固定宽度和收起交互。
+- [侧栏参考样式校准](2026-11-29-sidebar-reference-validation.md)：对齐品牌区、导航密度、灰度与图标，保留固定宽度和收起交互。
 
 - [下载完成停留与详情记录调整](2026-11-29-download-completion-inspector-validation.md)：保留当前分类、紧凑记录排版及按启用状态展示当前素材备份历史。
 
 - [抖音公开视频匿名解析](douyin-public-webview.md)：独立隐藏 WebView、原有下载器、会话隔离及代理边界；[Windows 验收](2026-11-29-douyin-public-webview-validation.md)。
 
-- [输入区平台提示验证](2026-11-29-captae-composer-platform-hint-validation.md)：平台图标、作品类型、保存规格说明及三视口回归。
+- [输入区平台提示验证](2026-11-29-composer-platform-hint-validation.md)：平台图标、作品类型、保存规格说明及三视口回归。
 
-- [剪贴板提示、保存规格与下载记录验证](2026-11-29-captae-clipboard-output-history-validation.md)：自动提示、9 种输出、真实任务日志、音频同步与 Windows 预览。
+- [剪贴板提示、保存规格与下载记录验证](2026-11-29-clipboard-output-history-validation.md)：自动提示、9 种输出、真实任务日志、音频同步与 Windows 预览。
 
 - [Windows 会话清理验证](2026-11-29-windows-session-cleanup-validation.md)：原生 WebView2 Cookie 删除、异步读取、有限时回读确认及真实隔离目录回归。
 
 - [YouTube 内置登录验证](2026-11-29-youtube-builtin-login-validation.md)：内置/手动认证切换、Google 跳转、会话隔离及 Windows 原生验收边界。
 
-- [Captae风格Toast验证](2026-11-29-captae-toast-validation.md)：深色提示条、右侧操作、下载完成查看入口及底部输入避让，记录验证边界。
+- [Toast 样式验证](2026-11-29-toast-validation.md)：深色提示条、右侧操作、下载完成查看入口及底部输入避让，记录验证边界。
 
-- [设置能力恢复与平台账号状态验证](2026-11-29-captae-settings-capabilities-validation.md)：恢复命名快捷按钮和七色预览，平台Tab增加图标与配置状态呼吸点，记录验证边界。
+- [设置能力恢复与平台账号状态验证](2026-11-29-settings-capabilities-validation.md)：恢复命名快捷按钮和七色预览，平台Tab增加图标与配置状态呼吸点，记录验证边界。
 
-- [素材详情、筛选与原卡片模式验证](2026-11-29-captae-inspector-library-validation.md)：持久详情、原地播放、信息折叠动画、平台/时间筛选及迁移前卡片恢复，记录实际验收。
+- [素材详情、筛选与原卡片模式验证](2026-11-29-inspector-library-validation.md)：持久详情、原地播放、信息折叠动画、平台/时间筛选及迁移前卡片恢复，记录实际验收。
 
-- [标题栏按钮、详情浮层与菜单验证](2026-11-29-captae-overlay-menu-validation.md)：按最新截图修正图标按钮、Tooltip层级、详情浮层与Captae风格菜单，记录浏览器回归、Windows编译启动及原生验收限制。
+- [标题栏按钮、详情浮层与菜单验证](2026-11-29-overlay-menu-validation.md)：按最新截图修正图标按钮、Tooltip层级、详情浮层与统一菜单样式，记录浏览器回归、Windows编译启动及原生验收限制。
 
-- [下载与素材库逐页对照验证](2026-11-29-captae-download-library-validation.md)：对照运行中的Captae补齐完成行、详情、规格、素材筛选及键盘操作，保留原能力并构建Windows预览。
+- [下载与素材库逐页对照验证](2026-11-29-download-library-validation.md)：逐页补齐完成行、详情、规格、素材筛选及键盘操作，保留原能力并构建Windows预览。
 
-- [设置参考图重构与页面补齐验证](2026-11-29-captae-settings-reference-validation.md)：按用户两张参考图重做左右分栏及灰白分组设置，保留功能、键盘与草稿，编译启动Windows预览。
+- [设置参考图重构与页面补齐验证](2026-11-29-settings-reference-validation.md)：按用户两张参考图重做左右分栏及灰白分组设置，保留功能、键盘与草稿，编译启动Windows预览。
 
-- [Captae 整体界面重构验收](2026-11-29-captae-ui-rebuild-validation.md)：用户反馈后的结构重构、参考图对照、保留功能及原生预览。
+- [整体界面重构验收](2026-11-29-ui-rebuild-validation.md)：用户反馈后的结构重构、参考图对照、保留功能及原生预览。
 
-- [Captae UI 迁移验收](2026-11-29-captae-ui-migration-validation.md)：下载、素材库、详情和设置实施，浏览器矩阵与 Windows 隔离预览边界。
+- [UI 迁移验收](2026-11-29-ui-migration-validation.md)：下载、素材库、详情和设置实施，浏览器矩阵与 Windows 隔离预览边界。
 
-- [设计规范](../DESIGN.md)：后续 UI 开发必须遵守的 Captae 风格适配、唯一视觉 token、组件与验收规则；设置采用独立左右分栏及浅灰行式分组，保留已有功能。
-- [Captae UI 风格提取记录](2026-11-29-captae-ui-style-extraction.md)：参考源码与截图、原始数值、采纳理由及映取适配边界。
-- [参考 Captae 的 UI 迁移方案](2026-11-29-captae-ui-migration-plan.md)：下载与素材库拆分、任务详情与错误、双模式素材浏览及左右分栏设置；已按后续反馈完成整体重构，当前结果见整体重构验收。
+- [设计规范](../DESIGN.md)：后续 UI 开发必须遵守的 映取界面规则、唯一视觉 token、组件与验收规则；设置采用独立左右分栏及浅灰行式分组，保留已有功能。
+- [界面设计取舍](2026-11-29-ui-design-rationale.md)：视觉原则、页面适配及实现边界。
+- [桌面工作区 UI 迁移方案](2026-11-29-ui-migration-plan.md)：下载与素材库拆分、任务详情与错误、双模式素材浏览及左右分栏设置；已按后续反馈完成整体重构，当前结果见整体重构验收。
 - [Telegram 下载](telegram-download.md)：grammers 原始视频下载、共用授权、队列/取消与历史兼容。
 - [微信视频号本地下载](weixin-channels-local-download-plan.md)：元宝认证、本地解析、规格和下载；见 [阶段实测记录](weixin-channels-probe-results.md)。
 - [Telegram 分片传输验证](telegram-transfer-performance-validation.md)：并行下载/上传、账号预算、协议正确性、连接限制和实测口径。
@@ -86,3 +94,5 @@
 - [Fun-ASR-Nano Windows CUDA](cuda-acceleration.md)：独立 VAD、版本选择与下载边界；[本轮验证](nano-cuda-validation.md)。
 
 - [多设备同步使用与维护](multi-device-sync-operations.md)：空间、冲突、删除、v1 升级与隔离验证；[本轮记录](r2-sync-validation.md)。
+
+- [失败详情与输入校验验收](2026-11-30-failure-detail-input-validation.md)

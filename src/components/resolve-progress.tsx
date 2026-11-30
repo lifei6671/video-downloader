@@ -49,7 +49,7 @@ export function PendingDownloadProgress({task, queuePosition}:{task:Task;queuePo
   const elapsed = Math.max(0, (now - started) / 1000).toFixed(1);
   return <div ref={element} className="download-pending-status">
     <div className="download-pending-stats"><span role="status" data-resolve-phase={phase}>{label}</span><time aria-label={`已耗时 ${elapsed} 秒`} dateTime={`PT${elapsed}S`}>{elapsed}s</time></div>
-    <Progress value={null} className="download-pending-progress" aria-label={label} />
+    <Progress value={null} shimmer className="download-pending-progress" aria-label={label} />
   </div>;
 }
 

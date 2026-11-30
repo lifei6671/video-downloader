@@ -1,6 +1,156 @@
 use super::*;
 use crate::desktop_core::task_actions::Action;
 
+#[tokio::test]
+async fn library_removal_persists_without_touching_downloads_files_or_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let mut task = terminal(&app, "completed");
+    let path = root.path().join("keep.mp4");
+    std::fs::write(&path, b"keep video").unwrap();
+    task.path = Some(path.clone());
+    task.video = Some(
+        json!({"platform":"douyin","video_id":"123","canonical_url":"https://www.douyin.com/video/123","kind":"video"}),
+    );
+    publish(&mut app.inner.lock().unwrap(), task.clone(), &*app.emit).unwrap();
+    let task = app.list().into_iter().find(|t| t.id == task.id).unwrap();
+    let asset_id = task.asset_id.clone().unwrap();
+    let before_task = serde_json::to_value(&task).unwrap();
+    let before_asset = serde_json::to_value(app.backup_asset(&asset_id).unwrap()).unwrap();
+    for key in [format!("task:{}", task.id), format!("asset:{asset_id}")] {
+        app.set_library_record_hidden(&key, true).unwrap();
+        app.set_library_record_hidden(&key, true).unwrap();
+    }
+    assert_eq!(app.library_hidden_records().unwrap().len(), 2);
+    assert_eq!(serde_json::to_value(&app.list()[0]).unwrap(), before_task);
+    assert_eq!(
+        serde_json::to_value(app.backup_asset(&asset_id).unwrap()).unwrap(),
+        before_asset
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep video");
+    app.shutdown().await;
+    drop(app);
+    let app = core(root.path());
+    assert_eq!(app.library_hidden_records().unwrap().len(), 2);
+    assert_eq!(app.list()[0].status, Status::Completed);
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep video");
+    app.set_library_record_hidden(&format!("task:{}", task.id), false)
+        .unwrap();
+    assert_eq!(
+        app.library_hidden_records().unwrap(),
+        vec![format!("asset:{asset_id}")]
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn library_removal_rejects_non_materials_and_keeps_database_failures_visible() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let failed = terminal(&app, "failed");
+    for key in [
+        "invalid".into(),
+        "task:missing".into(),
+        "asset:missing".into(),
+        format!("task:{}", failed.id),
+    ] {
+        assert!(app.set_library_record_hidden(&key, true).is_err());
+    }
+    let task = terminal(&app, "completed");
+    app.inner.lock().unwrap().db.execute_batch("CREATE TRIGGER reject_library_hide BEFORE INSERT ON library_hidden_records BEGIN SELECT RAISE(ABORT,'fixture database failure'); END;").unwrap();
+    assert_eq!(
+        app.set_library_record_hidden(&format!("task:{}", task.id), true)
+            .unwrap_err()
+            .to_string(),
+        "DATABASE_ERROR"
+    );
+    assert!(app.library_hidden_records().unwrap().is_empty());
+    assert_eq!(app.list().len(), 2);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn invalid_preview_history_is_removable_without_deleting_files() {
+    for bulk in [false, true] {
+        for video in [
+            json!({"platform":"douyin","video_id":"ui-preview-6","canonical_url":"https://example.invalid/ui-preview/6","kind":"video","resolver":"yt-dlp"}),
+            json!({"platform":"youtube","video_id":"ui-preview-1","canonical_url":"https://example.invalid/ui-preview/1","kind":"video","resolver":"yt-dlp"}),
+            json!({"platform":"douyin","video_id":"123"}),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let app = core(root.path());
+            let mut task = terminal(&app, "failed");
+            let path = root.path().join("keep.mp4");
+            std::fs::write(&path, b"keep video").unwrap();
+            task.video = Some(video);
+            task.error = Some("NETWORK_ERROR".into());
+            task.path = Some(path.clone());
+            publish(&mut app.inner.lock().unwrap(), task.clone(), &*app.emit).unwrap();
+            app.shutdown().await;
+            drop(app);
+            let app = core(root.path());
+            if bulk {
+                assert_eq!(app.clear_history(None).unwrap(), vec![task.id.clone()]);
+            } else {
+                app.task_action(&task.id, Action::Remove).await.unwrap();
+            }
+            assert!(app.list().is_empty());
+            assert_eq!(std::fs::read(&path).unwrap(), b"keep video");
+            app.shutdown().await;
+            drop(app);
+            let reopened = core(root.path());
+            assert!(reopened.list().is_empty());
+            reopened.shutdown().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn valid_cover_cleanup_database_failure_rolls_back_history_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let mut task = terminal(&app, "failed");
+    let video = json!({"platform":"douyin","video_id":"123","canonical_url":"https://www.douyin.com/video/123","kind":"video","resolver":"yt-dlp"});
+    task.video = Some(video.clone());
+    task.error = Some("NETWORK_ERROR".into());
+    {
+        let mut inner = app.inner.lock().unwrap();
+        parse_cache::save(
+            &mut inner.db,
+            &video,
+            vec![],
+            Some(b"\xff\xd8\xffcover-fixture".to_vec()),
+            1,
+        )
+        .unwrap();
+        publish(&mut inner, task.clone(), &*app.emit).unwrap();
+        inner.db.execute_batch("CREATE TRIGGER reject_cover_cleanup BEFORE DELETE ON cover_refs BEGIN SELECT RAISE(ABORT,'fixture database failure'); END;").unwrap();
+    }
+    let failed = app.task_action(&task.id, Action::Remove).await.err().unwrap();
+    assert_eq!(failed.to_string(), "DATABASE_ERROR");
+    assert!(app
+        .list()
+        .iter()
+        .any(|t| t.id == task.id && t.status == Status::Failed));
+    assert!(app.task_actions.lock().unwrap().is_empty());
+    {
+        let inner = app.inner.lock().unwrap();
+        assert!(
+            parse_cache::get(&inner.db, "douyin", "123", "yt-dlp")
+                .unwrap()
+                .unwrap()
+                .has_cover
+        );
+        inner
+            .db
+            .execute_batch("DROP TRIGGER reject_cover_cleanup")
+            .unwrap();
+    }
+    app.task_action(&task.id, Action::Remove).await.unwrap();
+    assert!(app.list().is_empty());
+    app.shutdown().await;
+}
+
 fn terminal(app: &Core, status: &str) -> Task {
     let task: Task = serde_json::from_value(json!({
         "id":Uuid::new_v4().to_string(),"revision":1,"status":status,"video":null,

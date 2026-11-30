@@ -24,9 +24,9 @@
 | --- | --- |
 | workspace-views单元测试 | PASS，4项，含自然日边界、未知/未来时间和材料去重 |
 | 新素材详情/筛选/卡片专项 | PASS，1440×900、1280×800、1024×680，另含纯远端原地播放 |
-| 卡片详情定位与关闭图标 | PASS，三档视口均覆盖左右定位及无重叠断言，另验证尺寸变化、滚动、键盘选择、关闭后焦点和远端播放清源；本轮日志 `.local/captae-card-placement/browser.log`、`reflow.log` |
-| 卡片封面详情入口 | PASS，三档视口本地封面鼠标/Enter和远端封面打开浮层，未打开媒体弹窗或启动播放；日志 `.local/captae-card-cover/browser.log` |
-| 固定侧栏与卡片平台图标 | PASS，三档视口检查250ms宽度过渡、内部固定244px、连续切换、键盘和减少动态效果，以及本地/远端卡片图标；日志 `.local/captae-sidebar-platform/browser.log`、`layout.log` |
+| 卡片详情定位与关闭图标 | PASS，三档视口均覆盖左右定位及无重叠断言，另验证尺寸变化、滚动、键盘选择、关闭后焦点和远端播放清源；本轮日志 本机验收目录、`reflow.log` |
+| 卡片封面详情入口 | PASS，三档视口本地封面鼠标/Enter和远端封面打开浮层，未打开媒体弹窗或启动播放；日志 本机验收目录 |
+| 固定侧栏与卡片平台图标 | PASS，三档视口检查250ms宽度过渡、内部固定244px、连续切换、键盘和减少动态效果，以及本地/远端卡片图标；日志 本机验收目录、`layout.log` |
 | 原地到流式切换 | PASS，本地与纯远端，确认旧video暂停并移除src |
 | 信息动态增长与减少动态效果 | PASS，合并步骤增加后自然增高，折叠无裁切 |
 | 中文输入法Esc | PASS，外部搜索及详情内组合态保留详情，普通Esc可收起 |
@@ -37,7 +37,7 @@
 | 页面定位和远端恢复集成 | PASS，4项，含第30条之后定位与微信登录恢复 |
 | 布局及原能力专项 | PASS，布局4项、原能力6项 |
 
-浏览器和单元验证均使用本地模拟IPC与测试媒体，未访问真实平台或执行真实备份删除。主要日志在 `.local/captae-inspector-library/`：`acceptance-final.log`、`overlay3.log`、`download-library3.log`、`page5.log`、`authors.log`、`backup.log`、`integration2.log`、`layout2.log`、`retained.log`。对应三档卡片和筛选截图为 `cards-{width}.png`、`filters-{width}.png`。
+浏览器和单元验证均使用本地模拟IPC与测试媒体，未访问真实平台或执行真实备份删除。主要日志在 本机验收目录：`acceptance-final.log`、`overlay3.log`、`download-library3.log`、`page5.log`、`authors.log`、`backup.log`、`integration2.log`、`layout2.log`、`retained.log`。对应三档卡片和筛选截图为 `cards-{width}.png`、`filters-{width}.png`。
 
 Windows debug编译PASS，日志为 `desktop-build.log`，其中同时完成类型检查和前端生产构建。已启动工作区 `src-tauri/target/debug/yingqu.exe`，PID67116，窗口“映取 UI 预览”，沿用隔离数据。Sky无障碍树确认应用及下载分类已加载；当前前台占用，窗口截图被覆盖，因此本轮原生自动点击与视觉验收UNAVAILABLE，不以浏览器测试替代。应用保持运行供用户查看。
 

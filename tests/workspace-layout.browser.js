@@ -31,7 +31,7 @@ async page => {
     await page.keyboard.press('Escape');await inspector.waitFor({state:'hidden'});
     const composer=await page.locator('.download-composer').boundingBox();
     check(composer.height<130,'composer still uses the old tall form');
-    await page.screenshot({path:`.local/captae-ui-rebuild/download-${width}.png`});
+    await page.screenshot({path:`.local/ui-rebuild/download-${width}.png`});
     await nav('素材库').click();
     const toggle=page.getByRole('button',{name:'切换为卡片',exact:true});
     if(await toggle.count())await toggle.click();
@@ -48,7 +48,7 @@ async page => {
       await page.keyboard.press('Escape');
     }
     check(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'horizontal overflow');
-    await page.screenshot({path:`.local/captae-ui-rebuild/library-${width}.png`});
+    await page.screenshot({path:`.local/ui-rebuild/library-${width}.png`});
     await nav('设置').click();
     await page.getByRole('navigation',{name:'设置分类'}).waitFor();
     const concurrency=page.getByRole('combobox',{name:'同时下载',exact:true});
@@ -56,7 +56,7 @@ async page => {
     const label=await page.locator('#concurrency-label').boundingBox(),select=await concurrency.boundingBox();
     check(label.width>40&&label.height<30&&select.x>label.x+label.width&&select.width<150,'settings row collapsed into vertical characters');
     check(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'settings overflow');
-    await page.screenshot({path:`.local/captae-ui-rebuild/settings-${width}.png`});
+    await page.screenshot({path:`.local/ui-rebuild/settings-${width}.png`});
     results.push(`${width}: reference shell, integrated header, floating inspector, compact composer, library types and settings rows`);
   }
   await page.setViewportSize({width:1440,height:900});
@@ -66,7 +66,7 @@ async page => {
   check(await page.locator('.workspace-detail').count()===0,'empty downloads reserve a blank inspector');
   const empty=await page.locator('.download-empty').boundingBox(), composer=await page.locator('.download-composer').boundingBox();
   check(composer.y<650&&composer.x>350&&empty.width>900,'empty download input is not centered in the main surface');
-  await page.screenshot({path:'.local/captae-ui-rebuild/empty-1440.png'});
+  await page.screenshot({path:'.local/ui-rebuild/empty-1440.png'});
   check(errors.length===0,errors.join('\n'));
   return {passed:results.length+1,results,errors};
 }
