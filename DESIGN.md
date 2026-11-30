@@ -184,7 +184,7 @@ motion:
 components:
   app-shell: { brandHeight: 64px, brandIconSize: 28px, headerMinHeight: 60px, headerPaddingBlock: 8px, workspaceInset: 8px, workspaceRounded: "{rounded.lg}" }
   segmented: { height: 32px, padding: 4px, rounded: "{rounded.md}", selectedBackground: "{colors.surface}", selectedText: "{colors.on-surface}" }
-  workspace-detail: { width: 344px, width-medium: 316px, viewportGap: 12px, padding: 10px, rounded: "{rounded.xl}", coverRatio: "16 / 9", sectionGap: 16px, actionSize: 32px, coverActionSize: 36px }
+  workspace-detail: { width: 344px, width-medium: 316px, viewportGap: 12px, libraryGap: 8px, padding: 10px, rounded: "{rounded.xl}", coverRatio: "16 / 9", sectionGap: 16px, actionSize: 32px, coverActionSize: 36px }
   download-row: { minHeight: 88px, coverWidth: 120px, coverHeight: 68px, gap: 14px, padding: 10px, rowGap: 8px, rounded: "{rounded.card}" }
   workspace-filter: { width: 224px, padding: 12px, gap: 12px, sourceMinHeight: 40px, platformIconSize: 18px, rounded: "{rounded.2xl}" }
   download-composer: { inputHeight: 42px, padding: 12px, gap: 8px, bottomInset: 16px, listGap: 16px, rounded: "{rounded.2xl}" }
@@ -393,7 +393,7 @@ Tooltip 通过 Portal 显示，沿用统一层级和窗口碰撞检测；Windows
 
 下载详情是选中记录后打开的非模态浮层，默认不选中首条、不占用列表或顶栏宽度。浮层位于顶栏下方，距内容区顶部及侧边12px，白底、细边界、圆角16px和轻投影；随内容自然收缩，长内容在卡内滚动。下载浮层必须为底部输入及其错误提示让出实际高度。右上角提供32px正圆毛玻璃关闭按钮，点击关闭或普通Escape收起；菜单和模态弹窗先处理自己的Escape，输入法组合态的Escape只取消候选。展开、收起采用250ms ease-out淡入淡出，减少动态效果时立即切换。
 
-素材库详情固定在内容区右栏，独立占用宽度，不覆盖列表或卡片，不使用浮层投影、关闭按钮或左右换位；Escape不收起右栏。列表与详情分别滚动。首次进入默认展示按完成时间排序的最新视频；只有图片或音频时回退到最新素材，远端独立记录缺少下载时间时沿用已有顺序，不编造时间。用户选择后跨筛选、模式和页面切换保留；选中项移除后重新选择有效素材。空库右栏显示空状态。
+素材库详情固定在内容区右栏，独立占用宽度，不覆盖列表或卡片，不使用浮层投影、关闭按钮或左右换位；Escape不收起右栏。列表与详情分别滚动，列表滚动条与右栏分隔线之间保留 `libraryGap` 留白。首次进入默认展示按完成时间排序的最新视频；只有图片或音频时回退到最新素材，远端独立记录缺少下载时间时沿用已有顺序，不编造时间。用户选择后跨筛选、模式和页面切换保留；选中项移除后重新选择有效素材。空库右栏显示空状态。
 
 右键及Shift+F10只打开目标菜单，不改变选中记录；左键或Enter/Space选择记录。点击空白、工具栏、搜索和切换焦点均保留所选详情，筛选只改变列表结果。下载浮层关闭时保留已转移到外部控件的焦点；退出动画期间禁用指针、键盘和辅助技术访问，快速重新选中可中断收起。
 
