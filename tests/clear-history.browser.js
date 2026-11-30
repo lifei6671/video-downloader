@@ -9,11 +9,12 @@ async page => {
   const results=[];
   const load=async scenario=>{
     await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.locator('[data-slot=sidebar-menu]').getByRole('button',{name:'下载',exact:true}).click();
     await search.waitFor();
   };
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) {
     await page.setViewportSize({width,height});await load('clear');
+    await page.getByRole('radio',{name:'已完成',exact:true}).click();
     await page.locator('.task-row').filter({has:page.getByText('已完成作品',{exact:true})}).click({button:'right',position:{x:200,y:30}});
     const remove=page.getByRole('menuitem',{name:'从列表移除',exact:true});
     await remove.waitFor();
@@ -21,7 +22,7 @@ async page => {
       && item.textContent.trim()==='从列表移除'),'remove must remain a named menu action');
     await page.keyboard.press('Escape');
     const buttonBox=await clear.boundingBox();const searchBox=await search.boundingBox();
-    check(buttonBox.x<searchBox.x,'button must precede search');
+    check(buttonBox.x>searchBox.x+searchBox.width,'history action must follow search in the unified header');
     check(await clear.evaluate(button=>button.textContent.trim()==='' && !!button.querySelector('svg')),'expected icon only');
     await clear.hover();await page.getByRole('tooltip').filter({hasText:'清理全部平台下载历史'}).waitFor();
     await page.keyboard.press('Escape');await clear.focus();await page.keyboard.press('Enter');
@@ -38,7 +39,8 @@ async page => {
     check(!(await calls()).some(call=>call.type==='delete-file'),'file deletion requested');
     await page.waitForFunction(()=>document.querySelectorAll('[data-task-row][data-removing]').length===0);
     await search.fill('');
-    for(const title of ['进行中的作品','等待中的作品','解析中的下载'])await page.getByText(title,{exact:true}).waitFor();
+    await page.getByRole('radio',{name:'进行中',exact:true}).click();
+    for(const title of ['进行中的作品','等待中的作品','解析中的下载'])await page.locator('.download-queue').getByText(title,{exact:true}).waitFor();
     for(const title of ['已完成作品','失败作品','取消作品'])check(await page.getByText(title,{exact:true}).count()===0,'history survived clear');
     await page.evaluate(()=>window.backgroundTest.replay());
     await search.focus();await page.keyboard.press('Tab');
@@ -61,7 +63,7 @@ async page => {
   await page.keyboard.press('Escape');check(await dialog.isVisible(),'pending escape dismissed');
   check((await calls()).filter(c=>c.type==='clear-history').length===1,'duplicate pending batch');
   await page.evaluate(()=>window.backgroundTest.release());await dialog.waitFor({state:'hidden'});
-  await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='tabpanel');
+  await page.waitForFunction(()=>document.activeElement?.matches('.download-workspace .task-list-scroll'));
   results.push('pending guard and final focus');
   return {passed:results.length,cases:results};
 }

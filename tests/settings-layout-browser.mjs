@@ -47,9 +47,10 @@ async (page) => {
         window.layoutFrame = requestAnimationFrame(window.sampleLayout);
       });
       for (let repeat = 0; repeat < 3; repeat++) {
-        for (const name of ['下载作品', '下载任务', '关于软件', '系统设置']) {
+        if(await target.getByRole('button',{name:'关闭设置',exact:true}).isVisible())await target.getByRole('button',{name:'关闭设置',exact:true}).click();
+        for (const name of ['下载', '素材库', '关于软件', '设置']) {
           await target.getByRole('button', { name, exact: true }).click();
-          await target.getByRole('heading', { name, exact: true, level: 1 }).waitFor();
+          await target.getByRole('heading', { name, exact: true, level: 1, includeHidden: name === '下载' }).waitFor({state:name==='下载'?'attached':'visible'});
         }
         await target.getByRole('button', { name: '远端备份', exact: true }).click();
         await target.locator('#backup-key:not(:disabled)').waitFor();
@@ -67,17 +68,18 @@ async (page) => {
         const bounded = await scroll.evaluate(element => {
           const header = document.querySelector('.app-page-header').getBoundingClientRect();
           const box = element.getBoundingClientRect();
-          return header.top === 0 && box.bottom <= innerHeight + 1 && (element.scrollHeight <= element.clientHeight + 1 || element.scrollTop > 0);
+          return {top:header.top,bottom:box.bottom,viewport:innerHeight,scrollHeight:element.scrollHeight,clientHeight:element.clientHeight,scrollTop:element.scrollTop};
         });
-        if (!bounded) throw new Error(`Settings scroll escaped workspace at ${width}x${height}`);
+        if (Math.abs(bounded.top - 9) > 0.5 || bounded.bottom > bounded.viewport + 1 || (bounded.scrollHeight > bounded.clientHeight + 1 && bounded.scrollTop <= 0)) throw new Error(`Settings scroll escaped workspace at ${width}x${height}: ${JSON.stringify(bounded)}`);
+        await target.getByRole('button',{name:'关闭设置',exact:true}).click();
         await target.getByRole('button', { name: '关于软件', exact: true }).click();
         // Keyboard navigation must retain the same layout contract.
-        await target.getByRole('button', { name: '系统设置', exact: true }).focus();
+        await target.getByRole('button', { name: '设置', exact: true }).focus();
         await target.keyboard.press('Enter');
-        await target.getByRole('heading', { name: '系统设置', exact: true, level: 1 }).waitFor();
+        await target.getByRole('heading', { name: '设置', exact: true, level: 1 }).waitFor();
       }
       const samples = await target.evaluate(() => { cancelAnimationFrame(window.layoutFrame); return window.layoutSamples; });
-      if (!samples.length || samples.some(s => Math.abs(s.top) > 0.5 || s.height > s.viewport + 1)) throw new Error(`Header gap or outer scroll at ${width}x${height}: ${JSON.stringify(samples)}`);
+      if (!samples.length || samples.some(s => Math.abs(s.top - 9) > 0.5 || s.height > s.viewport + 1)) throw new Error(`Header inset or outer scroll at ${width}x${height}: ${JSON.stringify(samples)}`);
       results.push({ width, height, frames: samples.length, repeats: 3 });
     }
     if (errors.length) throw new Error(errors.join('\n'));

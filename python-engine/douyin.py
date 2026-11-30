@@ -5,13 +5,27 @@ The upstream parser/downloader are reused; per-address dimensions correct missin
 """
 import hashlib
 import json
-from urllib.parse import urlencode
+import re
+from urllib.parse import parse_qs, urlencode
 
 from yt_dlp.extractor.tiktok import DouyinIE as UpstreamDouyinIE
 from yt_dlp.utils import ExtractorError, float_or_none, url_or_none
 from yt_dlp.utils.traversal import traverse_obj
 from video_formats import positive
 from author_profile import attach
+
+
+def video_id(parts):
+    """Selected public video identity, including legacy shares and modal links."""
+    if parts.hostname not in ('douyin.com', 'www.douyin.com', 'iesdouyin.com', 'www.iesdouyin.com'):
+        return None
+    if match := re.fullmatch(r'/(?:video|share/video)/([0-9]{1,30})/?', parts.path):
+        return match[1]
+    # An explicit album keeps its existing DTK route even if tracking has modal_id.
+    if parts.path.startswith('/note/'):
+        return None
+    selected = parse_qs(parts.query).get('modal_id', [''])[0]
+    return selected if re.fullmatch(r'[0-9]{1,30}', selected) else None
 
 
 def original_scale_cover(detail):

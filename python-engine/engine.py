@@ -20,7 +20,7 @@ from yt_dlp.version import __version__
 
 from network import GuardedRH, TargetError, MediaRangeError, validate_client_hints, validate_browser_environment
 from cookie_scope import scoped_jar
-from douyin import DouyinIE
+from douyin import DouyinIE, video_id as douyin_video_id
 from local_tools import installed_tool, javascript_runtime
 import runtime_dependencies
 import local_cover
@@ -37,7 +37,7 @@ import dtk_adapter
 from video_formats import select_format, public_formats
 from dtk.core.errors import DtkError
 
-ENGINE_VERSION = '0.17.0'
+ENGINE_VERSION = '0.18.3'
 PROTOCOL_VERSION = 3
 YTDLP_VERSION = '2026.11.23'
 DEFAULT_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -218,6 +218,8 @@ def parse_input(text):
             return xiaohongshu.parse_link(parts)
         if host in (*bilibili.HOSTS, 'b23.tv'):
             return bilibili.parse_link(parts)
+        if video_id := douyin_video_id(parts):
+            return 'douyin', 'https://www.douyin.com/video/' + video_id, False
         platform = ('douyin' if host in ('douyin.com', 'www.douyin.com', 'v.douyin.com')
                     else 'tiktok' if host in ('www.tiktok.com', 'tiktok.com', 'vt.tiktok.com', 'vm.tiktok.com')
                     else None)
@@ -373,7 +375,7 @@ def metadata(info, platform):
                  and (field == 'filesize_approx' or value == int(value)))
         selected[field] = max(1, round(value)) if valid else None
     return dict(platform=platform, video_id=video_id, canonical_url=canonical,
-                title=info.get('title'), author=info.get('uploader'), cover_url=cover,
+                title=info.get('title'), description=info.get('description'), author=info.get('uploader'), cover_url=cover,
                 author_profile=author_profile.metadata(info, platform),
                 duration_ms=duration_ms, resolver='yt-dlp', kind='video',
                 formats=public_formats(info, platform in ('youtube', 'bilibili')), selected_format_id=info.get('_yingqu_format_id'),
@@ -684,6 +686,16 @@ def operate(method, params, emit):
                                   images=[dict(width=c['width'], height=c['height'], quality_source=c['quality_source']) for c in album])
                 else:
                     info = ydl.process_ie_result(xiaohongshu.video_info(ydl, note, url, params.get('format_id')), download=False)
+            elif 'douyin_web_detail' in params:
+                detail = params['douyin_web_detail']
+                if (platform != 'douyin' or cookies or login_session or batch_author
+                        or actual_resolver != 'yt-dlp' or not isinstance(detail, dict)
+                        or detail.get('aweme_id') != identity['video_id']
+                        or not isinstance(detail.get('video'), dict) or detail.get('images')):
+                    raise EngineError('UPSTREAM_CHANGED', 'browser_detail')
+                captured = DouyinIE(ydl)._parse_aweme_video_app(detail)
+                captured.update(webpage_url=identity['canonical_url'], extractor='Douyin', extractor_key='Douyin')
+                info = ydl.process_ie_result(captured, download=False)
             else:
                 info = ydl.extract_info(url, download=False)
             if album is not None:

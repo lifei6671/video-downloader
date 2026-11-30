@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 dtk = json.loads((Path(__file__).resolve().parents[2] / "vendor/dtk/manifest.json").read_text())
-print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.17.0", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
+print(json.dumps(dict(protocol_version=3, type="ready", engine_version="0.18.3", yt_dlp_version="2026.11.23", dtk_version=dtk["upstream_version"], dtk_commit=dtk["upstream_commit"])), flush=True)
 request = json.loads(sys.stdin.buffer.readline())
 params = request["params"]
 source = urlsplit(params.get('input', ''))
@@ -160,6 +160,25 @@ if request['method'] == 'extract_cover':
         (stage / 'cover').write_bytes(body)
         emit('cover_extracted', cover_filename='cover', cover_bytes=len(body))
     sys.exit(0)
+if request['method'] in ('identify_input', 'resolve_video') and source.path in ('/fixture-account-retry/', '/video/8091'):
+    profile = params['profiles']['douyin']
+    authenticated = profile.get('cookie') == 'sessionid=fixture-retry-current'
+    result = dict(platform='douyin', video_id='8091', canonical_url='https://www.douyin.com/video/8091',
+                  resolver='dtk' if params['resolver']=='dtk' else 'yt-dlp', kind='video')
+    if request['method'] == 'identify_input':
+        emit('identified', result=result)
+    elif source.path == '/fixture-account-retry/' and not authenticated:
+        emit('error', error={'code':'ACCESS_DENIED'})
+    else:
+        result.update(title='Authenticated fixture' if authenticated else 'Anonymous fixture',
+                      duration_ms=1000, width=1080, height=1920, selected_format_id='1'*24,
+                      formats=[dict(format_id='1'*24, container='mp4', codec='h264', width=1080, height=1920),
+                               dict(format_id='2'*24, container='mp4', codec='h264', width=720, height=1280)])
+        emit('resolved', result=result)
+    sys.exit(0)
+if request["method"] == "identify_input" and source.path == '/fixture-retry-permission/':
+    emit('identified',result=dict(platform='douyin',video_id='123',canonical_url='https://www.douyin.com/video/123',kind='video',resolver='dtk' if params['resolver']=='dtk' else 'yt-dlp'))
+    sys.exit(0)
 if request["method"] == "identify_input":
     path=urlsplit(params["input"]).path
     album="/note/" in path
@@ -168,6 +187,17 @@ if request["method"] == "identify_input":
     if path.startswith("/share"): video_id="601" if "album" in path else "123"
     canonical = params['input'] if platform != 'douyin' else f"https://www.douyin.com/{'note' if album or video_id=='601' else 'video'}/{video_id}"
     emit("identified",result=dict(platform=platform,video_id=video_id,canonical_url=canonical,kind="image_album" if album or video_id=='601' else "video",resolver="dtk" if album or video_id=='601' or params.get("resolver")=="dtk" else "yt-dlp"))
+    sys.exit(0)
+if request["method"] == "resolve_video" and source.path == '/fixture-retry-permission/':
+    agent = params['profiles']['douyin']['user_agent']
+    if agent != 'retry-permission-granted':
+        emit('error', error={'code':'ACCESS_DENIED'})
+    else:
+        emit('resolved', result=dict(platform='douyin', video_id='123',
+            canonical_url='https://www.douyin.com/video/123', resolver='dtk' if params['resolver']=='dtk' else 'yt-dlp',
+            kind='video',title='Retried fixture',duration_ms=1000,width=720,height=1280,selected_format_id='1'*24,
+            formats=[dict(format_id='1'*24,container='mp4',codec='h264',width=720,height=1280)],
+            fixture_user_agent=agent,fixture_resolver=params['resolver']))
     sys.exit(0)
 if request["method"] == "resolve_video":
     if params.get('report_resolve_progress'):
@@ -217,6 +247,9 @@ if request["method"] == "resolve_video":
 else:
     stage = Path(params["staging_dir"])
     video_id = params["expected"]["video_id"]
+    if video_id == '8091' and params['profiles']['douyin'].get('cookie') != 'sessionid=fixture-retry-current':
+        emit('error', error={'code':'ACCESS_DENIED'})
+        sys.exit(0)
     batch_author = params['expected'].get('author_id')
     replacement = b"replacement" if batch_author and any(
         (parent / "author-replacement-fixture").is_file() for parent in stage.parents
@@ -261,6 +294,11 @@ else:
             emit("error", error={"code": "NETWORK_ERROR"})
             sys.exit(0)
         (stage / "video.mp4.part").unlink()
+    if video_id in ('mergelog001','mergebad001'):
+        emit('progress',phase='merging',downloaded_bytes=0,total_bytes=None,speed_bps=None)
+        if video_id == 'mergebad001':
+            emit('error',error={'code':'NETWORK_ERROR'})
+            sys.exit(0)
     if video_id == "999":
         with (stage / "video.mp4.part").open("wb") as out:
             for i in range(500):
@@ -270,6 +308,9 @@ else:
                 time.sleep(.03)
     else:
         body = b"\x00\x00\x00\x18ftypmp42fixture" + replacement
+        output_fixture = stage.parent.parent.parent / 'output-fixture.mp4'
+        if output_fixture.is_file():
+            body = output_fixture.read_bytes()
         (stage / "video.mp4").write_bytes(body)
         emit("progress", downloaded_bytes=len(body), total_bytes=len(body), speed_bps=None)
         cover = {}

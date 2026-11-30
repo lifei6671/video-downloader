@@ -138,6 +138,8 @@ pub struct Operation {
     pub attempt: i64,
     pub last_error: Option<String>,
     pub next_retry_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<i64>,
 }
 
 pub fn operations(core: &Core) -> Result<Vec<Operation>> {
@@ -155,7 +157,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
         let mut query = db.prepare(&format!(
             "SELECT operation_id,space_id,asset_id,kind,state,phase,
             summary_json,attempt,last_error,progress_bytes,progress_started,
-            (SELECT next_retry_at FROM backup_operations WHERE operation_id=display.operation_id)
+            (SELECT next_retry_at FROM backup_operations WHERE operation_id=display.operation_id),created_at
             FROM backup_operation_display display{filter} ORDER BY created_at DESC,sequence DESC"
         ))?;
         let rows = query.query_map(rusqlite::params_from_iter(space), |row| {
@@ -172,6 +174,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
                 row.get::<_, Option<i64>>(9)?,
                 row.get::<_, Option<bool>>(10)?,
                 row.get(11)?,
+                row.get::<_, Option<i64>>(12)?,
             ))
         })?;
         rows.map(|row| {
@@ -188,6 +191,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
                 bytes,
                 started,
                 next_retry_at,
+                created_at,
             ) = row?;
             let mut values: [Value; 7] = serde_json::from_str(&projection)?;
             if let Some(bytes) = bytes {
@@ -221,6 +225,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
                 attempt,
                 last_error,
                 next_retry_at,
+                created_at,
             })
         })
         .collect()
@@ -389,7 +394,7 @@ fn select_operations(
     core.backup_db(|db| {
         let mut q=db.prepare(&format!("SELECT operation_id,space_id,asset_id,kind,state,phase,payload_json,attempt,last_error,next_retry_at FROM backup_operations {clause}"))?;
         let rows=q.query_map(params,|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get::<_,String>(6)?,r.get(7)?,r.get(8)?,r.get(9)?)))?;
-        rows.map(|r|{let(operation_id,space_id,asset_id,kind,state,phase,payload,attempt,last_error,next_retry_at)=r?;Ok(Operation{operation_id,space_id,asset_id,kind,state,phase,payload:serde_json::from_str(&payload)?,attempt,last_error,next_retry_at})}).collect()
+        rows.map(|r|{let(operation_id,space_id,asset_id,kind,state,phase,payload,attempt,last_error,next_retry_at)=r?;Ok(Operation{operation_id,space_id,asset_id,kind,state,phase,payload:serde_json::from_str(&payload)?,attempt,last_error,next_retry_at,created_at:None})}).collect()
     })
 }
 
@@ -518,19 +523,20 @@ mod display_tests {
         .unwrap();
         core.backup_db(|db| {
             db.execute("INSERT INTO backup_spaces VALUES('space','library','','','','',0)", [])?;
-            db.execute("INSERT INTO backup_operations(operation_id,space_id,kind,state,phase,payload_json,last_error,next_retry_at)
-                VALUES('wait','space','upload','retry_wait','captured','{\"capture\":\"keep\"}','TELEGRAM_FLOOD_WAIT:120',unixepoch()+120)", [])?;
+            db.execute("INSERT INTO backup_operations(operation_id,space_id,kind,state,phase,payload_json,last_error,next_retry_at,created_at,updated_at)
+                VALUES('wait','space','upload','retry_wait','captured','{\"capture\":\"keep\"}','TELEGRAM_FLOOD_WAIT:120',unixepoch()+120,1795936500,1795936510)", [])?;
             Ok(())
         }).unwrap();
         let original = operation(&core, "wait").unwrap();
         let display = operations_for_display(&core, Some("space")).unwrap();
         assert_eq!(display[0].next_retry_at, original.next_retry_at);
+        assert_eq!(display[0].created_at, Some(1795936500));
         assert!(display[0].next_retry_at.unwrap() > super::super::telegram_transfer::now());
         // Updating only the deadline must reach the UI, including after it expires.
         for deadline in [Some(1_i64), None] {
             core.backup_db(|db| {
                 db.execute(
-                    "UPDATE backup_operations SET next_retry_at=? WHERE operation_id='wait'",
+                    "UPDATE backup_operations SET next_retry_at=?,updated_at=1795936520 WHERE operation_id='wait'",
                     [deadline],
                 )?;
                 Ok(())
@@ -538,10 +544,15 @@ mod display_tests {
             .unwrap();
             let display = operations_for_display(&core, Some("space")).unwrap();
             assert_eq!(display[0].next_retry_at, deadline);
+            assert_eq!(display[0].created_at, Some(1795936500));
             let raw = operation(&core, "wait").unwrap();
             assert_eq!(raw.payload, original.payload);
             assert_eq!(raw.last_error, original.last_error);
         }
+        cancel(&core, "wait").unwrap();
+        let canceled = operations_for_display(&core, Some("space")).unwrap();
+        assert_eq!(canceled[0].state, "canceled");
+        assert_eq!(canceled[0].created_at, Some(1795936500));
     }
 
     #[test]

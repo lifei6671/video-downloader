@@ -48,6 +48,8 @@ pub struct Profile {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
+    pub output_preset: crate::download_options::OutputPreset,
+    pub clipboard_monitor: bool,
     pub download_directory: PathBuf,
     pub filename_template: String,
     pub max_downloads: u8,
@@ -221,6 +223,24 @@ pub(crate) fn init(db: &rusqlite::Transaction<'_>) -> Result<()> {
 }
 
 pub fn load(db: &Connection, default_directory: PathBuf) -> Result<Settings> {
+    crate::download_options::init(db)?;
+    use rusqlite::OptionalExtension;
+    let options: Option<(String, bool)> = db
+        .query_row(
+            "SELECT preset,clipboard FROM download_preferences WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .context("DATABASE_ERROR")?;
+    let (output_preset, clipboard_monitor) = if let Some((preset, clipboard)) = options {
+        (
+            serde_json::from_str(&preset).context("DATABASE_ERROR")?,
+            clipboard,
+        )
+    } else {
+        (crate::download_options::OutputPreset::Mp4Best, true)
+    };
     let tx = db.unchecked_transaction().context("DATABASE_ERROR")?;
     init(&tx)?;
     tx.commit().context("DATABASE_ERROR")?;
@@ -272,6 +292,8 @@ pub fn load(db: &Connection, default_directory: PathBuf) -> Result<Settings> {
         bail!("DATABASE_ERROR");
     }
     Ok(Settings {
+        output_preset,
+        clipboard_monitor,
         download_directory,
         filename_template,
         max_downloads,
@@ -731,7 +753,14 @@ mod tests {
             serde_json::from_value(json!({"user_agent":"Native Edge/149",
             "client_hints":{"sec-ch-ua-platform":"\"Windows\""}}))
             .unwrap();
-        for platform in ["douyin", "xiaohongshu", "tiktok", "bilibili", "weixin"] {
+        for platform in [
+            "douyin",
+            "xiaohongshu",
+            "tiktok",
+            "bilibili",
+            "weixin",
+            "youtube",
+        ] {
             let manual_ua = format!("manual/{platform}");
             update_account_auth(
                 &db,
@@ -779,7 +808,10 @@ mod tests {
         }
         let restored = load(&db, PathBuf::new()).unwrap();
         assert_eq!(snapshot(&restored).unwrap(), snapshot(&settings).unwrap());
-        assert!(profile_for(&restored, "youtube").login_device.is_none());
+        assert_eq!(
+            profile_for(&restored, "youtube").login_device,
+            Some(identity.clone())
+        );
         assert!(profile_for(&restored, "telegram").login_device.is_none());
         update_account_auth(
             &db,

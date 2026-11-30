@@ -29,12 +29,21 @@ async fn bilibili_backup_keeps_the_bv_part_identity_and_rebuilds_it_on_another_d
         db.execute("DELETE FROM backup_space_assets", [])?;
         sync_engine::register_download(db, &f.id)
     }).unwrap();
-    engine.execute_upload(&claim(&engine, &f.core)).await.unwrap();
+    engine
+        .execute_upload(&claim(&engine, &f.core))
+        .await
+        .unwrap();
     let record = provider.read_asset(&f.id).await.unwrap().unwrap().snapshot;
     assert_eq!(record.fields["source"]["video_id"], "BV13XH56SEYt_p2");
-    assert_eq!(record.fields["source"]["canonical_url"], "https://www.bilibili.com/video/BV13XH56SEYt/?p=2");
+    assert_eq!(
+        record.fields["source"]["canonical_url"],
+        "https://www.bilibili.com/video/BV13XH56SEYt/?p=2"
+    );
     let (_root, other, _, _) = second_device(&f).await;
-    assert_eq!(other.backup_assets().unwrap()[0].metadata["platform"], "bilibili");
+    assert_eq!(
+        other.backup_assets().unwrap()[0].metadata["platform"],
+        "bilibili"
+    );
 }
 
 #[tokio::test]
@@ -44,10 +53,17 @@ async fn new_r2_space_saves_without_writing_a_library_object() {
     let vault = Vault::default();
     let prefix = "without-library/";
     let saved = spaces::save_with(
-        &f.core, update_for(&f.space.endpoint, &f.space.bucket, prefix, "r2"),
-        &vault, |_, _, _, _| Ok(store.clone()),
-    ).await.unwrap();
-    assert_eq!(saved.library_id, crate::backup::library::target_id(&["s3", &f.space.endpoint, &f.space.bucket, prefix]));
+        &f.core,
+        update_for(&f.space.endpoint, &f.space.bucket, prefix, "r2"),
+        &vault,
+        |_, _, _, _| Ok(store.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        saved.library_id,
+        crate::backup::library::target_id(&["s3", &f.space.endpoint, &f.space.bucket, prefix])
+    );
     assert!(store.0.lock().unwrap().objects.is_empty());
 }
 
@@ -1299,7 +1315,7 @@ fn backup_author_profile_validates_portable_fields_and_optional_identity() {
 #[tokio::test]
 async fn backup_metadata_rebuild_retains_title_author_identity_and_publication_date() {
     let (f, provider, engine) = sync_fixture().await;
-    let metadata = serde_json::json!({"platform":"youtube","video_id":"12345678901","title":"当前视频标题","author":"作者昵称","author_profile":{"id":"author-123","nickname":"作者昵称","handle":"@author","kind":"user","avatar_cached":true},"duration_ms":2000,"width":1920,"height":1080,"published_date":"2025-12-06"});
+    let metadata = serde_json::json!({"platform":"youtube","video_id":"12345678901","title":"当前视频标题","description":"完整正文 #话题","author":"作者昵称","author_profile":{"id":"author-123","nickname":"作者昵称","handle":"@author","kind":"user","avatar_cached":true},"duration_ms":2000,"width":1920,"height":1080,"published_date":"2025-12-06"});
     f.core
         .backup_db(|db| {
             db.execute(
@@ -1319,6 +1335,7 @@ async fn backup_metadata_rebuild_retains_title_author_identity_and_publication_d
         .unwrap();
     let snapshot = provider.read_asset(&f.id).await.unwrap().unwrap().snapshot;
     assert_eq!(snapshot.fields["title"], "当前视频标题");
+    assert_eq!(snapshot.fields["source"]["description"], "完整正文 #话题");
     assert_eq!(snapshot.fields["author"], "作者昵称");
     assert_eq!(snapshot.fields["source"]["published_date"], "2025-12-06");
     assert_eq!(
@@ -1331,6 +1348,7 @@ async fn backup_metadata_rebuild_retains_title_author_identity_and_publication_d
     let (_root, rebuilt, _, _) = second_device(&f).await;
     let asset = rebuilt.backup_assets().unwrap().remove(0);
     assert_eq!(asset.metadata["title"], "当前视频标题");
+    assert_eq!(asset.metadata["description"], "完整正文 #话题");
     assert_eq!(asset.metadata["author_profile"]["handle"], "@author");
     assert_eq!(asset.metadata["published_date"], "2025-12-06");
 }
@@ -2494,13 +2512,21 @@ async fn p3_switch_preserves_credentials_queue_ids_and_does_not_migrate_history(
 #[tokio::test]
 async fn p3_background_refreshes_known_assets_while_another_upload_is_blocked() {
     let (f, _a, aengine) = sync_fixture().await;
-    aengine.execute_upload(&claim(&aengine, &f.core)).await.unwrap();
+    aengine
+        .execute_upload(&claim(&aengine, &f.core))
+        .await
+        .unwrap();
     let (_root, bcore, b, _bengine) = second_device(&f).await;
     // Seed the membership B would have after restoring a database snapshot.
     let a_record = b.read_asset(&f.id).await.unwrap().unwrap();
     let mut previous = a_record.clone();
-    previous.snapshot.fields.insert("title".into(), serde_json::json!("Snapshot title"));
-    let a_local = bcore.backup_db(|db| sync_engine::import_asset(db, b.scope(), &previous)).unwrap();
+    previous
+        .snapshot
+        .fields
+        .insert("title".into(), serde_json::json!("Snapshot title"));
+    let a_local = bcore
+        .backup_db(|db| sync_engine::import_asset(db, b.scope(), &previous))
+        .unwrap();
     // Hold B's separate media upload while the background refresh runs.
     let id = uuid::Uuid::new_v4().to_string();
     let path = bcore.settings().download_directory.join("b.mp4");
@@ -2523,7 +2549,8 @@ async fn p3_background_refreshes_known_assets_while_another_upload_is_blocked() 
     bcore.wake_backup();
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
-            if bcore.backup_asset(&a_local).unwrap().unwrap().metadata["title"] != "Snapshot title" {
+            if bcore.backup_asset(&a_local).unwrap().unwrap().metadata["title"] != "Snapshot title"
+            {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -2845,17 +2872,34 @@ async fn switching_cancels_old_record_read_and_refreshes_only_known_assets() {
     let unknown = uuid::Uuid::new_v4().to_string();
     let mut unrelated = wire.clone();
     unrelated.asset_id = unknown.clone();
-    unrelated.media.as_mut().unwrap().key = unrelated.media.as_ref().unwrap().key.replace(&f.id, &unknown);
+    unrelated.media.as_mut().unwrap().key = unrelated
+        .media
+        .as_ref()
+        .unwrap()
+        .key
+        .replace(&f.id, &unknown);
     {
         let mut state = store_b.0.lock().unwrap();
-        state.objects.insert(format!("new/records/{}.json", f.id), (serde_json::to_vec(&wire).unwrap(), None));
-        state.objects.insert(format!("new/records/{unknown}.json"), (serde_json::to_vec(&unrelated).unwrap(), None));
+        state.objects.insert(
+            format!("new/records/{}.json", f.id),
+            (serde_json::to_vec(&wire).unwrap(), None),
+        );
+        state.objects.insert(
+            format!("new/records/{unknown}.json"),
+            (serde_json::to_vec(&unrelated).unwrap(), None),
+        );
     }
     // The restored database already has a member for this video in B, with an older title.
     let remote = b.read_asset(&f.id).await.unwrap().unwrap();
     let mut previous = remote.clone();
-    previous.snapshot.fields.insert("title".into(), serde_json::json!("Snapshot title"));
-    let local = f.core.backup_db(|db| sync_engine::import_asset(db, b.scope(), &previous)).unwrap();
+    previous
+        .snapshot
+        .fields
+        .insert("title".into(), serde_json::json!("Snapshot title"));
+    let local = f
+        .core
+        .backup_db(|db| sync_engine::import_asset(db, b.scope(), &previous))
+        .unwrap();
     f.core
         .backup_db(|db| crate::backup::spaces::select_local(db, &f.space.space_id, true))
         .unwrap();
@@ -2897,7 +2941,11 @@ async fn switching_cancels_old_record_read_and_refreshes_only_known_assets() {
     .await
     .unwrap();
     assert_ne!(local, f.id);
-    assert!(f.core.backup_db(|db| repository::local_asset_id(db, &bspace.space_id, &unknown)).unwrap().is_none());
+    assert!(f
+        .core
+        .backup_db(|db| repository::local_asset_id(db, &bspace.space_id, &unknown))
+        .unwrap()
+        .is_none());
     assert_eq!(
         crate::backup::sync_read::list(&f.core, &bspace.space_id).unwrap()[0]
             .asset
@@ -3845,7 +3893,9 @@ impl BackupProvider for TelegramReadFixture {
     fn read_assets(&self, ids: Vec<String>) -> ProviderFuture<'_, Vec<RemoteAsset>> {
         Box::pin(async move {
             let mut batch = self.pull_changes(None).await?;
-            batch.assets.retain(|asset| ids.contains(&asset.snapshot.asset_id));
+            batch
+                .assets
+                .retain(|asset| ids.contains(&asset.snapshot.asset_id));
             Ok(batch.assets)
         })
     }
@@ -4253,4 +4303,44 @@ async fn display_batches_multiple_spaces_without_waiting_for_task_lock() {
             .unwrap(),
         501
     );
+}
+
+#[tokio::test]
+async fn audio_output_source_fields_survive_remote_metadata_rebuild() {
+    let (f, provider, engine) = sync_fixture().await;
+    let metadata = serde_json::json!({"platform":"youtube","video_id":"12345678901","title":"音频输出","duration_ms":2000,"width":null,"height":null,"output_preset":"mp3","output_container":"mp3","output_audio":true});
+    f.core
+        .backup_db(|db| {
+            db.execute(
+                "UPDATE media_assets SET metadata_json=?2 WHERE asset_id=?1",
+                params![f.id, metadata.to_string()],
+            )?;
+            db.execute(
+                "DELETE FROM backup_space_assets WHERE space_id=?1 AND local_asset_id=?2",
+                params![f.space.space_id, f.id],
+            )?;
+            sync_engine::register_download(db, &f.id)
+        })
+        .unwrap();
+    engine
+        .execute_upload(&claim(&engine, &f.core))
+        .await
+        .unwrap();
+    let snapshot = provider.read_asset(&f.id).await.unwrap().unwrap().snapshot;
+    assert_eq!(snapshot.fields["source"]["output_audio"], true);
+    let (_root, other, _, _) = second_device(&f).await;
+    let asset = other.backup_assets().unwrap().remove(0);
+    assert_eq!(asset.metadata["output_preset"], "mp3");
+    assert_eq!(asset.metadata["output_container"], "mp3");
+    assert_eq!(asset.metadata["output_audio"], true);
+    assert!(asset.metadata["width"].is_null());
+    for (field, invalid) in [
+        ("output_audio", serde_json::json!("true")),
+        ("output_preset", serde_json::json!("invalid")),
+        ("output_container", serde_json::json!("exe")),
+    ] {
+        let mut source = snapshot.fields["source"].clone();
+        source[field] = invalid;
+        assert!(crate::backup::s3_provider::validate_field("source", &source).is_err());
+    }
 }

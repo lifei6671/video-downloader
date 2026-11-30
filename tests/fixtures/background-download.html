@@ -16,8 +16,10 @@ if(scenario==='variant-missing')completed.file_missing=true;
 if(scenario==='variant-legacy')completed.video.selected_format_id=null;
 let tasks = [structuredClone(original), ...(scenario === 'duplicate' ? [completed] : []), ...(scenario === 'multiple' ? [{...structuredClone(original),id:'older-preview',created_at:1,video:{...video,title:'更早的未提交预览'}}] : []), ...(scenario === 'queued' ? [{...structuredClone(original),id:'running',status:'downloading',download_requested:true,video:{...video,video_id:'100_8',canonical_url:'https://t.me/c/100/8',title:'其他正在下载的作品'}}] : [])];
 let listener = () => {}; let removedListener = () => {}; let next = 0; const pendingUpdates = [], pendingSnapshots = [];
+if (scenario === 'empty') tasks = [];
 const control = {loaded:false,calls:[],holdEvents:scenario === 'delayed',holdRefresh:scenario === 'delayed',race:scenario === 'race',release:()=>{},snapshot:()=>structuredClone(tasks),flush:()=>{control.holdEvents=false;control.holdRefresh=false;for(const task of pendingUpdates.splice(0))listener(task);for(const [resolve,snapshot] of pendingSnapshots.splice(0))resolve(snapshot)},complete:id=>{const task=tasks.find(t=>t.id===id);Object.assign(task,{revision:task.revision+1,status:'completed',bytes:65536,path:'C:\\TestVideos\\'+id+'.mp4',completed_at:20});listener(structuredClone(task))},stale:()=>listener(structuredClone(original))};
 window.backgroundTest = control;
+api.openSourceLink = async url => { control.calls.push({type:'open-source',url}); };
 control.api = api;
 control.emit = task => listener(structuredClone(task));
 control.setSnapshot = snapshot => { tasks = structuredClone(snapshot); };
@@ -113,6 +115,12 @@ api.tasks = async () => {control.loaded=true;const snapshot=structuredClone(task
 // This task-only fixture has no configured remote backup space.
 api.backupSettings = async () => null;
 api.settings = async () => ({download_directory:'C:\\TestVideos',max_downloads:1,profiles:['douyin','tiktok','youtube'].map(platform=>({platform,user_agent:'test-only',proxy:null,cookie_configured:false}))});
+const downloadPreferences={preset:'mp4_best',clipboard:true};
+const originalSettings=api.settings;
+api.settings=async()=>({...await originalSettings(),output_preset:downloadPreferences.preset,clipboard_monitor:downloadPreferences.clipboard});
+api.downloadPreferences=async(preset,clipboard)=>{control.calls.push({type:'preferences',preset,clipboard});if(preset!==undefined)downloadPreferences.preset=preset;if(clipboard!==undefined)downloadPreferences.clipboard=clipboard;return api.settings();};
+api.clipboardLink=async()=>{control.clipboardReads=(control.clipboardReads??0)+1;return {available:true,candidate:control.clipboard??null};};
+
 api.resolve = async input => {control.calls.push({type:'resolve',input});if(scenario==='parse-controls')await new Promise(resolve=>control.releaseResolve=resolve);const task={...structuredClone(original),id:'next-'+(++next),created_at:10+next,video:{...structuredClone(video),video_id:['duplicate','race'].includes(scenario)||scenario.startsWith('variant')?video.video_id:'100_'+(9+next),canonical_url:input,title:'新作品 '+next}};if(['cancel-preview-parsing','parse-controls'].includes(scenario))Object.assign(task,{status:'parsing',video:null});tasks.unshift(task);return structuredClone(task)};
 api.cancel = async id => {control.calls.push({type:'cancel',id});if(scenario==='cancel-preview-pending')await new Promise(resolve=>control.release=resolve);if(scenario==='cancel-preview-error')throw 'NETWORK_ERROR';const task=tasks.find(t=>t.id===id);Object.assign(task,{status:'canceled',revision:task.revision+1});if(scenario!=='cancel-preview-no-event')listener(structuredClone(task))};
 api.retry = async id => {control.calls.push({type:'retry',id});const task=tasks.find(t=>t.id===id);Object.assign(task,{status:scenario==='parse-controls'?'parsing':'downloading',download_requested:scenario==='parse-controls'?true:task.download_requested,error:null,bytes:0,revision:task.revision+1});listener(structuredClone(task));return structuredClone(task)};
@@ -263,7 +271,7 @@ if (scenario.startsWith('visual')) {
     Object.assign(tasks[0].video,{kind:'image_album',resolver:'dtk',formats:[],images:[{quality_source:'original',width:768,height:1376},{quality_source:'high_definition',width:768,height:1376}]});
     api.image=async()=>Array.from(new Uint8Array(await(await fetch(photo)).arrayBuffer()));
   }
-  if (scenario==='visual-album-sizing' || scenario==='visual-media-wheel') {
+  if (scenario==='visual-album-sizing' || scenario==='visual-media-wheel'||scenario==='visual-media-wheel-audio') {
     const sizes=new URLSearchParams(location.search).has('tiny') ? [[16,16],[16,16]] : [[900,1600],[1600,900],[900,900],[300,2400],[2400,300],[2600,800]];
     const images=sizes.map(([width,height],index)=>({quality_source:'high_definition',width:index===5?null:width,height:index===5?null:height,preview_filename:`preview-${index}.png`}));
     Object.assign(tasks[0],{status:'completed',download_requested:true,path:'C:\\TestVideos\\album',completed_at:20,files:images.map((image,index)=>({...image,filename:`${index}.png`}))});
@@ -277,7 +285,7 @@ if (scenario.startsWith('visual')) {
       const blob=await new Promise(resolve=>canvas.toBlob(resolve));
       return Array.from(new Uint8Array(await blob.arrayBuffer()));
     };
-    if (scenario==='visual-media-wheel') {
+    if (scenario==='visual-media-wheel'||scenario==='visual-media-wheel-audio') {
       const [album, downloading, , first, failed, , , single, filtered, last] = tasks;
       const makeAlbum = (task, count) => {
         task.video = {...album.video, video_id:task.id, title:task.video.title, images:images.slice(0,count)};
@@ -293,6 +301,7 @@ if (scenario.startsWith('visual')) {
       tasks = ordered.reverse();
       const cloud = {asset_id:'wheel-cloud', task_id:null, space_id:'wheel-space', metadata:{...last.video,title:'连播远端视频 E',published_date:'2024-04-05'}, original_filename:'E.mp4', content_bytes:100,
         path:null, local_state:'missing', asset_state:'active', remote_state:'backed_up', remote_deleted:false, in_current_space:true, backup_locations:[]};
+      if(scenario==='visual-media-wheel-audio'){Object.assign(cloud.metadata,{title:'仅远端音频',output_preset:'mp3',output_container:'mp3',output_audio:true,width:null,height:null});cloud.original_filename='remote.mp3';}
       api.backupSettings = async () => ({space_id:'wheel-space', provider_type:'telegram', enabled:true});
       api.backupSyncEnabled = async () => true;
       api.backupAssets = async () => [cloud];
@@ -444,6 +453,55 @@ if (scenario.startsWith('unified-card-status')) {
   api.playbackSource=async()=>'/tests/fixtures/media/player.webm';
   qa.change=(id,patch)=>Object.assign(qa.operations.find(o=>o.operation_id===id),patch);
   window.unifiedTest=qa;
+}
+
+if(scenario==='download-preferences') {
+ tasks=[];
+ api.resolve=async(input,resolver,preset,startDownload)=>{
+  control.calls.push({type:'resolve',input,resolver,preset,startDownload});
+  const task={...structuredClone(original),id:'auto-'+(++next),status:'queued',download_requested:true,output_preset:preset,video:{...structuredClone(video),output_preset:preset,title:'自动匹配规格'},history:[{at:1795935600000,kind:'started'},{at:1795935600100,kind:'reading'},{at:1795935600200,kind:'link_added',detail:input},{at:1795935600300,kind:'queued'}]};
+  tasks.unshift(task);return structuredClone(task);
+ };
+}
+if (scenario === 'startup-pending') api.settings = () => new Promise(() => {});
+if (scenario === 'startup-failed') api.settings = async () => { throw 'IO_ERROR'; };
+if(new URLSearchParams(location.search).has('filter-dates')) {
+  tasks=tasks.filter(task=>task.status==='completed'&&task.download_requested).slice(0,4);
+  const now=new Date(),day=new Date(now);day.setHours(0,0,0,0);
+  tasks.forEach((task,index)=>{task.completed_at=Math.floor((index===0?day.getTime():day.getTime()-[0,3,12,40][index]*86400_000)/1000);task.video.platform=index<2?'youtube':'douyin';});
+}
+if(scenario==='inspector-history') {
+  const mode=new URLSearchParams(location.search).get('backup')||'on';
+  tasks=[{...structuredClone(original),status:'downloading',download_requested:true,asset_id:'history-local',video:{...structuredClone(video),title:'记录样例'},history:[
+    {at:1795936506000,kind:'started'},{at:1795936511000,kind:'downloading'},
+    {at:1795936516000,kind:'completed',detail:String.raw`\\?\F:\Downloads\Yingqu\douyin\这是一条较长的作品名称.mp4`}
+  ]}];
+  const qa={settings:{space_id:'history-space',library_id:'history-library',provider_type:'s3',profile:'s3',enabled:mode!=='off',credentials_configured:true,connection_pending:mode==='pending',display_name:'历史测试',last_error:null},enabled:mode!=='paused',assets:[],operations:[]};
+  for(const id of ['history-local','history-cloud']) {
+    qa.assets.push({asset_id:id,task_id:id==='history-local'?'original':null,metadata:{...structuredClone(video),title:id},original_filename:id+'.mp4',content_sha256:'a'.repeat(64),content_bytes:65536,asset_state:'active',path:id==='history-local'?'F:\\Videos\\local.mp4':null,local_state:id==='history-local'?'present':'missing',space_id:'history-space',remote_state:'backed_up',has_cover:false,has_transcript:false,remote_revision:1,remote_deleted:false,has_pending_local_changes:false,conflict_count:0});
+    qa.operations.push({operation_id:id+'-upload',space_id:'history-space',asset_id:id,kind:'upload',state:'completed',phase:'completed',payload:{},attempt:1,last_error:null,created_at:1795936500,updated_at:1795936600});
+  }
+  qa.operations.push({operation_id:'history-restore',space_id:'history-space',asset_id:'history-local',kind:'restore',state:'blocked',phase:'failed',payload:{},attempt:1,last_error:'NETWORK_ERROR',created_at:1795936511,updated_at:1795936516});
+  qa.operations.push({operation_id:'history-foreign',space_id:'other-space',asset_id:'history-local',kind:'delete',state:'completed',phase:'completed',payload:{},attempt:1,last_error:null,updated_at:1795936520});
+  api.backupSettings=async()=>mode==='none'?null:structuredClone(qa.settings);
+  api.backupSyncEnabled=async()=>qa.enabled;api.backupAssets=async()=>structuredClone(qa.assets);api.backupOperations=async()=>structuredClone(qa.operations);
+  window.inspectorHistory=qa;
+}
+if(['task-problems','account-retry'].includes(scenario)) {
+  const source=(id,error,url)=>({...structuredClone(original),id,status:'failed',download_requested:true,error,video:null,source_url:url});
+  tasks=[source('problem-album','DOUYIN_ALBUM_AUTH_REQUIRED','https://v.douyin.com/album-test/'),
+    source('problem-unsupported','UNSUPPORTED_CONTENT','https://youtu.be/abcdefghijk'),
+    source('problem-protected','WEIXIN_MEDIA_PROTECTED','https://weixin.qq.com/s/fixture'),
+    source('problem-network','NETWORK_ERROR','https://www.tiktok.com/@test/video/123')];
+  const settings=api.settings;
+  const profiles=['douyin','youtube','weixin','tiktok','bilibili','xiaohongshu'].map(platform=>({platform,user_agent:'fixture',proxy:null,cookie_configured:false,login_configured:false,account_auth:null}));
+  let manualCookie='';
+  api.settings=async()=>({...await settings(),profiles:structuredClone(profiles)});
+  api.cookie=async platform=>{control.calls.push({type:'read-cookie',platform});return manualCookie;};
+  api.loginPlatform=async platform=>{control.calls.push({type:'login',platform});if(control.authFailure)throw 'NETWORK_ERROR';Object.assign(profiles.find(p=>p.platform===platform),{account_auth:'login',login_configured:true});return api.settings();};
+  api.setPlatformAuth=async(platform,mode,cookie)=>{control.calls.push({type:'save-auth',platform,mode});if(control.authFailure)throw 'NETWORK_ERROR';if(cookie!==undefined)manualCookie=cookie;Object.assign(profiles.find(p=>p.platform===platform),{account_auth:mode,cookie_configured:!!manualCookie});return api.settings();};
+  api.retry=async id=>{control.calls.push({type:'retry',id,accountAuth:profiles[0].account_auth});if(control.retryFailure)throw 'NETWORK_ERROR';const task=tasks.find(t=>t.id===id);Object.assign(task,{status:control.retryReturnedFailure?'failed':'parsing',error:control.retryReturnedFailure?'NETWORK_ERROR':null,revision:task.revision+1});listener(structuredClone(task));return structuredClone(task);};
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{control.calls.push({type:'copy-error',text});}}});
 }
 await import('/src/main');
 </script></body></html>

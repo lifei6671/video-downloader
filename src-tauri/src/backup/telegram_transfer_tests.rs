@@ -1974,3 +1974,26 @@ async fn album_backup_telegram_independent_originals_survive_lost_response_and_j
     }
     assert!(crate::backup::album::validate_reference(&bad, &files).is_err());
 }
+
+#[tokio::test]
+async fn audio_outputs_upload_as_original_documents_without_video_attributes() {
+    for container in ["mp3", "aac", "flac"] {
+        let root = tempfile::tempdir().unwrap();
+        let journal = TestJournal::open(&root.path().join("journal.sqlite"));
+        let net = Mock::new();
+        let (_cancel, _stop, io) = io();
+        let mut media = source(root.path(), "video", b"audio fixture original bytes");
+        media.container = container.into();
+        media.video = None;
+        let receipt = upload(&net, &journal, &target(), media.clone(), &io)
+            .await
+            .unwrap();
+        assert!(net.video_attributes.lock().unwrap()[0].is_none());
+        assert_eq!(receipt.reference.container, container);
+        assert_eq!(receipt.reference.sha256, media.sha256);
+        assert_eq!(
+            net.documents.lock().unwrap()[&1].1,
+            b"audio fixture original bytes"
+        );
+    }
+}

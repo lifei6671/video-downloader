@@ -4,10 +4,10 @@ async page => {
   const check=(value,message)=>{if(!value)throw Error(message)};
   const cases=[];
   const platforms=[['douyin','抖音'],['tiktok','TikTok'],['youtube','YouTube'],['telegram','Telegram']];
-  const bypass=()=>page.getByRole('checkbox',{name:'解析与下载不走代理',exact:true});
+  const bypass=()=>page.getByRole('switch',{name:'解析与下载不走代理',exact:true});
   const snapshot=()=>page.evaluate(()=>window.platformSettingsTest.snapshot());
   const open=async name=>{
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await page.getByRole('button',{name:'平台账号',exact:true}).click();
     await page.getByRole('tab',{name,exact:true}).click();
   };
@@ -16,7 +16,7 @@ async page => {
     await page.evaluate(()=>sessionStorage.clear());await page.reload();
   };
   const notice=async(type,text)=>{
-    const item=page.locator(`[data-sonner-toast][data-type="${type}"]`).filter({hasText:text});
+    const item=page.locator(`[data-sonner-toast][data-front="true"][data-type="${type}"]`).filter({hasText:text});
     await item.waitFor();await item.getByRole('button',{name:'关闭通知'}).click();
     await item.waitFor({state:'detached'});
   };

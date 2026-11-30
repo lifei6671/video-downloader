@@ -10,7 +10,7 @@ async page => {
   const save=()=>page.getByRole('button',{name:'保存平台配置',exact:true});
   const snapshot=()=>page.evaluate(()=>window.platformSettingsTest.snapshot());
   const accounts=async(loaded=true)=>{
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await page.getByRole('button',{name:'平台账号',exact:true}).click();
     await page.getByRole('tab',{name:'YouTube',exact:true}).click();
     if(loaded)await page.waitForFunction(()=>document.querySelector('#youtube-cookie:enabled'));
@@ -69,7 +69,7 @@ async page => {
     const panel=label.closest('form').querySelector('[role="tabpanel"][data-state="active"]');
     return {x:box.x,y:box.y+scroller.scrollTop,width:scroller.clientWidth,
       tabsY:tabs.getBoundingClientRect().y+scroller.scrollTop,
-      gap:box.y-panel.getBoundingClientRect().bottom};
+      gap:label.closest(".settings-group").getBoundingClientRect().top-panel.closest(".settings-group").getBoundingClientRect().bottom};
   });
   const initialPosition=await networkPosition();
   check(initialPosition.gap<40,'login leaves a blank area above network settings');
@@ -163,7 +163,7 @@ async page => {
   const last=await page.evaluate(()=>window.platformSettingsTest.calls.at(-1));
   check(last.cookie===null && (await snapshot()).cookies.youtube==='session=fixture','Cookie read failure overwrote credentials');
   cases.push('Cookie read failure preserves stored credentials while saving other settings');
-  await page.getByRole('button',{name:'下载作品',exact:true}).click();
+  await page.getByRole('button',{name:'关闭设置',exact:true}).click();await page.getByRole('button',{name:'下载',exact:true}).click();
   await page.getByRole('textbox').first().fill('https://www.youtube.com/watch?v=a6cnYFcd7JQ');
   await page.getByRole('button',{name:'解析链接',exact:true}).click();
   await notice('error','切换 TUN/代理出口');

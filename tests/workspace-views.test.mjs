@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { downloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod } from '../src/lib/workspace-views.ts';
+
+test('initial material selection prefers the latest completed video and supports remote/album-only libraries',()=>{
+  const tasks=[{id:'old',completed_at:10,created_at:1,video:{kind:'video'}},{id:'album',completed_at:40,created_at:3,video:{kind:'image_album'}},{id:'new',completed_at:30,created_at:2,video:{kind:'video'}},{id:'audio',completed_at:50,created_at:4,video:{kind:'video',output_audio:true}}];
+  assert.equal(latestMaterialKey(tasks,[]),'new');
+  assert.equal(latestMaterialKey(tasks.filter(t=>t.id==='album'),[]),'album');
+  assert.equal(latestMaterialKey([], [{asset_id:'remote-album',metadata:{kind:'image_album'}},{asset_id:'remote-video',metadata:{kind:'video'}}]),'asset:remote-video');
+  assert.equal(latestMaterialKey([],[]),null);
+});
+
+test('all seven states have one download category; cancellation waits for resource release', () => {
+  const states = { parsing: 'run', ready: 'run', queued: 'run', downloading: 'run', completed: 'completed', failed: 'failed', canceled: 'canceled' };
+  for (const [status, expected] of Object.entries(states)) assert.equal(downloadCategory({ status }), expected);
+  assert.equal(downloadCategory({ status: 'canceled', canceling: true }), 'run');
+});
+
+test('materials exclude unsuccessful downloads, deduplicate exact asset IDs, and retain replacement originals', () => {
+  const tasks = [
+    { id: 'a', status: 'completed', download_requested: true, asset_id: 'same' },
+    { id: 'preview', status: 'ready', download_requested: false },
+    { id: 'failed', status: 'failed', download_requested: true },
+    { id: 'replacement', status: 'downloading', download_requested: true, asset_id: 'old' },
+    { id: 'legacy', status: 'completed', download_requested: true },
+  ];
+  const assets = ['same', 'old', 'remote'].map(asset_id => ({ asset_id, asset_state: 'active', remote_state: 'backed_up' }));
+  const result = libraryRecords(tasks, assets);
+  assert.deepEqual(result.tasks.map(t => t.id), ['a', 'legacy']);
+  assert.deepEqual(result.assets.map(a => a.asset_id), ['old', 'remote']);
+  assert.equal(tasks[3].status, 'downloading');
+});
+
+test('platform and search intersect without affecting unknown or Telegram identity', () => {
+  const telegram = { id: 't', video: null, telegram_link: 'https://t.me/c/100/9' };
+  assert.equal(matchesMedia(telegram, 'telegram', '100/9'), true);
+  assert.equal(matchesMedia(telegram, 'youtube', ''), false);
+  assert.equal(matchesMedia({ id: 'unknown', video: null }, 'all', 'UNKNOWN'), true);
+  assert.equal(matchesMedia({ id: 'v', video: { platform: 'youtube', title: 'Weekend', author: 'Artist' } }, 'youtube', ' artist '), true);
+});
+
+
+test('material time filters use local calendar days and exclude unknown or future times', () => {
+  const now=new Date(2026,10,29,12,0,0),seconds=date=>date.getTime()/1000;
+  assert.equal(matchesMaterialPeriod(undefined,'all',now),true);
+  assert.equal(matchesMaterialPeriod(undefined,'today',now),false);
+  assert.equal(matchesMaterialPeriod(seconds(new Date(2026,10,29,0,0,0)),'today',now),true);
+  assert.equal(matchesMaterialPeriod(seconds(new Date(2026,10,28,23,59,59)),'today',now),false);
+  assert.equal(matchesMaterialPeriod(seconds(new Date(2026,10,23,0,0,0)),'7d',now),true);
+  assert.equal(matchesMaterialPeriod(seconds(new Date(2026,10,22,23,59,59)),'7d',now),false);
+  assert.equal(matchesMaterialPeriod(seconds(new Date(2026,9,31,0,0,0)),'30d',now),true);
+  assert.equal(matchesMaterialPeriod(seconds(new Date(2026,9,30,23,59,59)),'30d',now),false);
+  assert.equal(matchesMaterialPeriod(seconds(new Date(2026,10,30,0,0,0)),'30d',now),false);
+});

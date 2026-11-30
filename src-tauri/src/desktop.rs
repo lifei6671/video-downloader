@@ -24,6 +24,7 @@ use yingqu_core::{
 type AppCore = Arc<Core>;
 type TelegramStorageView = yingqu_core::backup::telegram_session::View;
 mod platform_login;
+mod douyin_page;
 
 #[derive(Default)]
 struct DesktopLifecycle {
@@ -341,9 +342,15 @@ async fn set_database_backup_enabled(
     password: Option<String>,
     generated: bool,
 ) -> Result<yingqu_core::backup::database::Status, String> {
-    yingqu_core::backup::database::set_enabled(&core, &space_id, enabled, password.map(zeroize::Zeroizing::new), generated)
-        .await
-        .map_err(error)
+    yingqu_core::backup::database::set_enabled(
+        &core,
+        &space_id,
+        enabled,
+        password.map(zeroize::Zeroizing::new),
+        generated,
+    )
+    .await
+    .map_err(error)
 }
 
 #[tauri::command]
@@ -352,8 +359,11 @@ fn copy_database_backup_password(
     core: State<AppCore>,
     space_id: String,
 ) -> Result<(), String> {
-    let password = yingqu_core::backup::database::generated_recovery_password(&core, &space_id).map_err(error)?;
-    app.clipboard().write_text(password.as_str()).map_err(|_| "IO_ERROR".into())
+    let password = yingqu_core::backup::database::generated_recovery_password(&core, &space_id)
+        .map_err(error)?;
+    app.clipboard()
+        .write_text(password.as_str())
+        .map_err(|_| "IO_ERROR".into())
 }
 
 #[tauri::command]
@@ -387,9 +397,13 @@ fn copy_database_backup_link(
     core: State<AppCore>,
     space_id: String,
 ) -> Result<(), String> {
-    let link = yingqu_core::backup::database::status(&core, &space_id).map_err(error)?
-        .last_message_link.ok_or("DATABASE_BACKUP_LINK_UNAVAILABLE")?;
-    app.clipboard().write_text(link).map_err(|_| "IO_ERROR".into())
+    let link = yingqu_core::backup::database::status(&core, &space_id)
+        .map_err(error)?
+        .last_message_link
+        .ok_or("DATABASE_BACKUP_LINK_UNAVAILABLE")?;
+    app.clipboard()
+        .write_text(link)
+        .map_err(|_| "IO_ERROR".into())
 }
 
 #[tauri::command]
@@ -411,8 +425,13 @@ async fn inspect_telegram_database_backup(
     recovery_key: String,
 ) -> Result<yingqu_core::backup::database::Snapshot, String> {
     yingqu_core::backup::database::inspect_telegram_snapshot(
-        &core, binding, &message_link, zeroize::Zeroizing::new(recovery_key),
-    ).await.map_err(error)
+        &core,
+        binding,
+        &message_link,
+        zeroize::Zeroizing::new(recovery_key),
+    )
+    .await
+    .map_err(error)
 }
 
 #[tauri::command]
@@ -846,10 +865,54 @@ async fn resolve_download_link(
     core: State<'_, AppCore>,
     input: String,
     resolver: Option<String>,
+    output_preset: Option<yingqu_core::download_options::OutputPreset>,
+    start_download: Option<bool>,
 ) -> Result<yingqu_core::desktop_core::douyin_author::DownloadLink, String> {
-    core.resolve_download_link(input, resolver.unwrap_or_else(|| "auto".into()))
+    let resolved = core
+        .resolve_download_link(input, resolver.unwrap_or_else(|| "auto".into()))
         .await
+        .map_err(error)?;
+    match resolved {
+        yingqu_core::desktop_core::douyin_author::DownloadLink::Work(task)
+            if output_preset.is_some() || start_download == Some(true) =>
+        {
+            core.configure_download(
+                &task.id,
+                output_preset.unwrap_or(core.settings().output_preset),
+                start_download.unwrap_or(false),
+            )
+            .map(|task| {
+                yingqu_core::desktop_core::douyin_author::DownloadLink::Work(Box::new(task))
+            })
+            .map_err(error)
+        }
+        resolved => Ok(resolved),
+    }
+}
+#[tauri::command]
+fn set_download_preferences(
+    core: State<AppCore>,
+    preset: Option<yingqu_core::download_options::OutputPreset>,
+    clipboard: Option<bool>,
+) -> Result<Settings, String> {
+    core.set_download_preferences(preset, clipboard)
         .map_err(error)
+}
+#[tauri::command]
+fn read_clipboard_link(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("ACCESS_DENIED".into());
+    }
+    if !window.is_focused().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+        return Ok(serde_json::json!({"available":false}));
+    }
+    let text = app.clipboard().read_text().map_err(|_| "IO_ERROR")?;
+    Ok(
+        serde_json::json!({"available":true,"candidate":yingqu_core::clipboard_links::candidate(&text)}),
+    )
 }
 #[tauri::command]
 async fn recover_author_scan(
@@ -887,9 +950,15 @@ async fn confirm_author_scan(
     scan_id: String,
     allow_partial: bool,
     mode: yingqu_core::desktop_core::douyin_author::DownloadMode,
+    output_preset: Option<yingqu_core::download_options::OutputPreset>,
 ) -> Result<yingqu_core::desktop_core::douyin_author::Batch, String> {
-    core.confirm_author_scan(&scan_id, allow_partial, mode)
-        .map_err(error)
+    core.confirm_author_scan_output(
+        &scan_id,
+        allow_partial,
+        mode,
+        output_preset.unwrap_or_default(),
+    )
+    .map_err(error)
 }
 #[tauri::command]
 async fn resume_author_batch(
@@ -992,6 +1061,17 @@ fn reveal_download(
         .find(|t| t.id == task_id && t.status == Status::Completed)
         .ok_or("TASK_NOT_FOUND")?;
     let path = task.path.filter(|p| p.exists()).ok_or("FILE_MISSING")?;
+    app.opener()
+        .reveal_item_in_dir(path)
+        .map_err(|_| "IO_ERROR".into())
+}
+#[tauri::command]
+fn reveal_asset(
+    app: tauri::AppHandle,
+    core: State<AppCore>,
+    asset_id: String,
+) -> Result<(), String> {
+    let path = core.local_asset_path(&asset_id).map_err(error)?;
     app.opener()
         .reveal_item_in_dir(path)
         .map_err(|_| "IO_ERROR".into())
@@ -1200,6 +1280,7 @@ fn initialize_desktop(app: &tauri::AppHandle) -> anyhow::Result<(AppCore, Arc<Up
             }
         },
     )?;
+    core.set_douyin_page_reader(douyin_page::reader(app.clone()));
     Ok((core, updates))
 }
 
@@ -1353,7 +1434,12 @@ fn main() {
                 .iter()
                 .find(|window| window.label == "main")
                 .ok_or_else(|| anyhow::anyhow!("Main window configuration missing"))?;
-            WebviewWindowBuilder::from_config(app.handle(), main)?.build()?;
+            let window = WebviewWindowBuilder::from_config(app.handle(), main)?;
+            #[cfg(target_os = "windows")]
+            let window = window
+                .decorations(false)
+                .initialization_script("window.__YINGQU_CUSTOM_TITLEBAR__ = true;");
+            window.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1417,6 +1503,8 @@ fn main() {
             list_tasks,
             get_settings,
             read_clipboard_text,
+            read_clipboard_link,
+            set_download_preferences,
             copy_cover_image,
             get_profile_cookie,
             platform_login::login_platform,
@@ -1447,6 +1535,7 @@ fn main() {
             delete_local_file,
             select_download_directory,
             reveal_download,
+            reveal_asset,
             prepare_video_playback,
             play_download,
             open_project_page,

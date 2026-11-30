@@ -20,7 +20,7 @@ grammers 使用 MIT OR Apache-2.0。新增解析依赖（含 Tokio 必要升级�
 
 两个直接依赖均关闭默认 features，`grammers-client` 开启原生 `proxy`，`grammers-session` 只开启 `serde`；不引入默认 `libsql` SQLite 存储，与应用现有 `rusqlite` 保持独立。SDK 要求 Tokio 至少 1.53.3，当前锁定 1.54.1。会话适配器仅把非持久缓存留在内存，授权数据通过独立系统凭据服务保存；不读取 tdl 或 Telegram Desktop 的会话。真实传输、文件限制、扫码和跨平台验收见实施记录，依赖编译成功不代表这些能力通过。
 
-当前使用 yt-dlp + DTK 双解析引擎，共用 yt-dlp 网络与 HTTP 下载器。抖音与 TikTok 默认由 yt-dlp 解析视频、DTK 解析图集，小红书视频与图集使用 yt-dlp 适配，用户也可明确选择适用引擎；失败不会自动切换。官方 Python 包 `yt-dlp==2026.11.23` 的运行时版本为 `2026.11.23`；协议 v3，引擎版本 `0.17.0`。
+当前使用 yt-dlp + DTK 双解析引擎，共用 yt-dlp 网络与 HTTP 下载器。抖音与 TikTok 默认由 yt-dlp 解析视频、DTK 解析图集，小红书视频与图集使用 yt-dlp 适配，用户也可明确选择适用引擎；失败不会自动切换。官方 Python 包 `yt-dlp==2026.11.23` 的运行时版本为 `2026.11.23`；协议 v3，引擎版本 `0.18.3`。
 
 小红书网页及 App 分享页适配沿用 [yt-dlp 小红书提取器](https://github.com/yt-dlp/yt-dlp/blob/2026.11.23/yt_dlp/extractor/xiaohongshu.py) 的页面数据与视频原档入口，图文采用 [media-parser 记录的 CDN 地址形式](https://github.com/ucmao/media-parser/blob/main/docs/parsers/xiaohongshu.md#32-图文原图去水印与-livephoto-提取) 请求高清 JPEG。未增加第三方依赖。
 
@@ -54,6 +54,10 @@ PyInstaller 使用官方 yt-dlp hook，收集 DTK 的具体平台模块、完整
 当前桌面适配在 TikTok 详情请求前通过已有 GuardedRH 读取同一会话主页，复用上游 `read_device_id`，将真实设备 ID 传入 `ClientProfile`；主页刷新 Cookie 后从当前 CookieJar 取签名 token，缺少设备 ID 时明确失败，不使用随机设备 ID。媒体 Referer 沿用上游 `MediaAccess`；session-bound TikTok 视频仅把同会话匿名 `tt_chain_token` 放入 secure `.tiktok.com` Cookie，遵循上游 `BOUND_COOKIES` 的域约束，不扩散到 tiktokcdn/tiktokv，登录 Cookie 保持原 host-only 范围。`MEDIA_WITHHELD` 映射为既有 `UNSUPPORTED_CONTENT`，不再当作提取器结构变化。升级验证见[双引擎稳定版升级记录](../docs/dual-engine-stable-upgrade-validation.md)。
 
 正式图集 GUI、文件格式、重启及对应安装包验证见 [双引擎验收](../docs/dual-engine-validation.md)；初始独立试验与设计见 [双引擎方案](../docs/dtk-dual-engine-plan.md)。旧单引擎 Windows/macOS 证据不能替代此次双引擎对应平台验收。
+
+## 抖音公开视频隐藏页面
+
+未启用认证时，桌面层参考 [Captae](https://github.com/sol1560/Captae) 的页面读取思路，独立实现隐藏 WebView 观察官方详情响应，再通过内存 JSONL 参数交给现有 DouyinIE 媒体 parser。未复制 Captae 的 AGPL 源码，不新增签名算法或第三方解析服务。原有 Cookie 签名补丁、DTK、媒体边界与许可证保持不变。具体会话隔离与失败语义见[匿名抖音解析](../docs/douyin-public-webview.md)。
 
 ## Douyin 详情请求补丁
 
@@ -155,3 +159,14 @@ Rust 增加 `same-file 1.0.6` 直接依赖（原锁文件已有），通过原�
 ## Telegram 封面处理
 
 复用 [image-rs/image 0.25.10](https://github.com/image-rs/image)（MIT OR Apache-2.0），仅启用 JPEG、PNG、WebP，负责远端封面解码校验及 Telegram 文档预览 JPEG 生成。保留完整原封面附件和视频原字节，缩略图不替代备份原件。该版本已有于锁文件，新增直接使用及 WebP 解码依赖；图像处理依赖的许可全文随 `telegram-storage-licenses.txt` 分发。升级时验证大小/解码限制、缩略图规格、自定义封面优先级、原件字节、取消和重试。
+
+## Material source icons
+
+The material filter uses six pinned SVG paths from [Simple Icons](https://github.com/simple-icons/simple-icons), rendered with existing neutral color tokens. Source revision, mapping and license are recorded in [simple-icons/NOTICE.md](simple-icons/NOTICE.md) and [simple-icons/LICENSE.md](simple-icons/LICENSE.md). This adds no runtime package or network request.
+
+
+## Windows 登录 Cookie 原生处理
+
+Windows 桌面将已由 Tauri 使用并锁定的 `webview2-com 0.39.1`（MIT，来源 [wravery/webview2-rs](https://github.com/wravery/webview2-rs)）和 `windows 0.62.2`（MIT OR Apache-2.0，来源 [microsoft/windows-rs](https://github.com/microsoft/windows-rs)）作为 Windows/desktop 可选直接依赖。没有新增解析到的包或升级版本；核心/probe 与其他系统不引入此适配。
+
+原生调用流程参考 [Captae 的 Windows 登录处理](https://github.com/sol1560/Captae) 的异步读取和原对象删除思路，并依据 [Microsoft CookieManager API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2cookiemanager) 和 [WebView2 线程约束](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model) 为本项目独立实现；未移植 Captae 的 AGPL 源文件或浏览器架构。所有 COM 调用在所属 UI 线程，删除保留原生域名/路径并回读确认；不上送或记录真实 Cookie。升级 Tauri/Wry/WebView2 相关依赖时运行 [原生回归](../docs/2026-11-29-windows-session-cleanup-validation.md)，不能仅凭单元谓词测试或编译证明清理成功。

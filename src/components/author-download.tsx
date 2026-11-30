@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { api, errorText, type AuthorBatch, type AuthorDownloadMode, type AuthorLink, type AuthorScan } from '@/api';
+import { api, errorText, type AuthorBatch, type AuthorDownloadMode, type AuthorLink, type AuthorScan, type OutputPreset } from '@/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
 
-export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onSubmitError }: {
+export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onSubmitError, outputPreset }: {
+  outputPreset?:OutputPreset;
   author: AuthorLink;
   updateScan: (scanId: string, scan: AuthorScan) => void;
   onDismiss: (scanId: string) => void;
@@ -67,7 +68,7 @@ export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onS
 
   function confirm(result: AuthorScan, mode: AuthorDownloadMode) {
     void run(mode, async () => {
-      const batch = await api.confirmAuthorScan(result.id, result.status === 'partial', mode);
+      const batch = await api.confirmAuthorScan(result.id, result.status === 'partial', mode, outputPreset);
       onSubmitted(result.id, batch);
     });
   }

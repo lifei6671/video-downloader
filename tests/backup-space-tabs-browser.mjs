@@ -49,7 +49,7 @@ async (page) => {
   const ready = () => target.locator('#backup-key:not(:disabled)').waitFor();
   try {
     await target.goto(page.url().split('/').slice(0, 3).join('/') + '/');
-    await button('系统设置').click(); await button('远端备份').click(); await ready();
+    await button('设置').click(); await button('远端备份').click(); await ready();
     if (await target.getByRole('textbox', { name: '空间名称', exact: true }).count()) throw new Error('Saved space still has name field below tabs');
     await tab('R2 / space-a').hover();
     const nameTooltip = target.getByRole('tooltip'); await nameTooltip.waitFor();
@@ -125,6 +125,7 @@ async (page) => {
     await renameInput.fill('取消改名'); await target.keyboard.press('Escape');
     await tab('R2 / old-bucket').waitFor();
     if (await renameCount() !== firstRename) throw new Error('Escape saved a name');
+      if(!await target.getByRole('dialog',{name:'设置',exact:true}).isVisible())throw Error('Rename Escape closed settings');
     await tab('R2 / old-bucket').focus(); await target.keyboard.press('F2'); await renameInput.waitFor();
     await renameInput.fill('素材归档');
     await renameInput.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true, bubbles: true });
@@ -137,7 +138,7 @@ async (page) => {
     await tab('素材归档').waitFor(); await ready();
     if (await renameCount() !== firstRename + 1) throw new Error('Enter and blur saved twice');
     if (await target.evaluate(() => window.tabCurrent) !== 'saved-1') throw new Error('Rename changed default');
-    await button('关于软件').click(); await button('系统设置').click(); await ready();
+    await button('关闭设置').click();await button('关于软件').click(); await button('设置').click(); await ready();
     await tab('素材归档').click(); await ready();
     if (await target.getByRole('textbox', { name: '空间名称', exact: true }).count()) throw new Error('Saved name field returned after reload');
     await target.getByLabel('Access Key ID', { exact: true }).fill('replacement-key');

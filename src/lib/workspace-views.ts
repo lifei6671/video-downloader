@@ -1,0 +1,51 @@
+import type { BackupAsset, Task } from '@/api';
+
+export type DownloadCategory = 'run' | 'completed' | 'failed' | 'canceled';
+
+export function downloadCategory(task: Task): DownloadCategory {
+  if (task.canceling) return 'run';
+  if (task.status === 'completed' || task.status === 'failed' || task.status === 'canceled') return task.status;
+  return 'run';
+}
+
+export function matchesMedia(task: Task, platform: string, query: string) {
+  const video = task.video;
+  const source = video?.platform ?? (task.telegram_link ? 'telegram' : undefined);
+  if (platform !== 'all' && platform !== source) return false;
+  return !query.trim() || [video?.title, video?.author, video?.author_profile?.nickname,
+    video?.author_profile?.id, task.telegram_link, video?.canonical_url, task.id]
+    .filter(Boolean).join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+}
+
+// A completed task and its remote asset are two views of the same material.
+// A replacement still in progress must not suppress the previous valid asset.
+export function libraryRecords(tasks: Task[], assets: BackupAsset[]) {
+  const completed = tasks.filter(task => task.status === 'completed' && task.download_requested);
+  const represented = new Set(completed.map(task => task.asset_id).filter(Boolean));
+  return {
+    tasks: completed,
+    assets: assets.filter(asset => !represented.has(asset.asset_id)
+      && (asset.asset_state === 'active' || !!asset.path || asset.remote_state === 'pending_delete')),
+  };
+}
+
+export type MaterialPeriod = 'all' | 'today' | '7d' | '30d';
+
+// Remote-only records have no download timestamp; retain their existing order.
+export function latestMaterialKey(tasks: Task[], assets: BackupAsset[]) {
+  const records = [
+    ...tasks.slice().sort((a,b)=>(b.completed_at??b.created_at)-(a.completed_at??a.created_at))
+      .map(task=>({key:task.id,video:task.video})),
+    ...assets.map(asset=>({key:`asset:${asset.asset_id}`,video:asset.metadata})),
+  ];
+  return (records.find(record=>record.video?.kind!=='image_album'&&!record.video?.output_audio)??records[0])?.key??null;
+}
+
+// Bounds follow local calendar days. Unknown timestamps belong only to any time.
+export function matchesMaterialPeriod(timestamp: number | null | undefined, period: MaterialPeriod, now = new Date()) {
+  if (period === 'all') return true;
+  if (!timestamp || !Number.isFinite(timestamp)) return false;
+  const start=new Date(now);start.setHours(0,0,0,0);
+  if(period!=='today')start.setDate(start.getDate()-(period==='7d'?6:29));
+  return timestamp*1000>=start.getTime()&&timestamp*1000<=now.getTime();
+}

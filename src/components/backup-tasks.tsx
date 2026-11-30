@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Cloud, CircleCheck, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X } from 'lucide-react';
+import { AlertCircle, Cloud, CircleCheck, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X, MoreHorizontal, Link2 } from 'lucide-react';
+import { detailCopy } from '@/lib/detail-copy';
+import { InspectorVideoPreview } from '@/components/inspector-video-preview';
+import { PlatformIcon } from '@/components/platform-icon';
+import { DetailText, DetailSection, DetailLocation, PublicationTime } from '@/components/workspace-detail';
 import { TaskCardFeedback, TaskCardMessage, TaskCardNotice } from '@/components/task-row';
 import { bytes } from '@/lib/format-bytes';
 import { backupUploadCleanup, isBackupUnconfirmed, taskCardStatus, type CardStatus } from '@/lib/task-card-status';
@@ -11,7 +15,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { BackupDataDialog } from '@/components/backup-conflicts';
 import { toast } from 'sonner';
@@ -218,6 +222,28 @@ export function useBackupTasks(active: boolean) {
   return { assetsById, operationsByAsset, syncStatuses, exitingIds, settings, setSettings, settingsLoaded, deleteActivity, backupEnabled, cancelingUploads, cancelUpload, revision, assets, exitingAssets, finishAssetRemoval, operations, operation, restoring, submittingDeletes, deleteErrors, deleteAsset, refreshing, refresh, reload, run, restore };
 }
 export type BackupTasks = ReturnType<typeof useBackupTasks>;
+
+export function BackupDetailSection({backup,assetId}: {backup:BackupTasks;assetId:string}) {
+  if (backup.backupEnabled!==true || !backup.settings?.enabled) return null;
+  const history=(backup.operationsByAsset.get(assetId)??[])
+    .filter(operation=>operation.space_id===backup.settings!.space_id&&operation.asset_id===assetId)
+    .slice().sort((a,b)=>(b.created_at??0)-(a.created_at??0));
+  const kinds:Record<string,string>={upload:'上传备份',restore:'下载到本机',delete:'删除远端副本',metadata:'同步信息',transcript:'同步文案',cover:'同步封面',pull:'同步素材'};
+  const states:Record<string,string>={completed:'已完成',pending:'等待中',running:'进行中',retry_wait:'等待重试',blocked:'失败',canceled:'已取消'};
+  return <DetailSection title="备份与同步">
+    <BackupTaskFeedback backup={backup} assetId={assetId} syncStatus={backup.syncStatuses.get(assetId)}/>
+    <BackupDeleteProgress backup={backup} assetId={assetId}/><BackupRestoreProgress backup={backup} assetId={assetId}/>
+    {history.length?<ol className="download-event-log backup-event-log" aria-label="备份与同步历史">{history.map(operation=>{
+      const timestamp=operation.created_at;
+      const date=timestamp!=null&&timestamp>0?new Date(timestamp*1000):null;
+      const message=`${kinds[operation.kind]??'同步'}，${states[operation.state]??'状态未知'}`;
+      return <li key={operation.operation_id}>
+        {date?<Tooltip><TooltipTrigger asChild><time tabIndex={0} dateTime={date.toISOString()} aria-label={`发起于 ${date.toLocaleString('zh-CN',{hour12:false})}`}>{date.toLocaleTimeString('zh-CN',{hour12:false})}</time></TooltipTrigger><TooltipContent>发起于 {date.toLocaleString('zh-CN',{hour12:false})}</TooltipContent></Tooltip>:<time>—</time>}
+        <span>{message}{operation.last_error?`：${errorText(operation.last_error)}`:''}</span>
+      </li>;
+    })}</ol>:<p className="inspector-hint">暂无备份与同步记录</p>}
+  </DetailSection>;
+}
 
 export function backupDeletion(backup: BackupTasks, assetId: string) {
   const operation = (backup.operationsByAsset.get(assetId) ?? []).find(value => value.kind === 'delete' && !['completed','canceled'].includes(value.state) && value.phase !== 'superseded' && !deletionFinished(value));
@@ -488,7 +514,74 @@ function Cover({ asset, revision }: { asset: BackupAsset; revision: number }) {
 export function canPlayBackupAsset(asset: BackupAsset, deleting: boolean, restoreInProgress: boolean) {
   return !deleting && !restoreInProgress && (!!asset.path || asset.in_current_space !== false && !asset.remote_deleted);
 }
-export function BackupAssetRow({ asset, backup, play, openTranscript, syncStatus, feed = false }: {
+
+function assetPlatform(asset:BackupAsset) {
+  return ({douyin:'抖音',youtube:'YouTube',tiktok:'TikTok',xiaohongshu:'小红书',weixin:'微信视频号',bilibili:'B 站',telegram:'Telegram'} as Record<string,string>)[asset.metadata.platform??'']||'未知来源';
+}
+
+function assetFormat(asset:BackupAsset) {
+  return asset.metadata.kind==='image_album'?'图集':asset.original_filename.split('.').pop()?.toUpperCase()||'视频';
+}
+
+function BackupAssetMore({ asset, backup, play, openTranscript }: {
+  asset: BackupAsset;
+  backup: BackupTasks;
+  play: (target: HTMLElement | null, streaming?: true) => void;
+  openTranscript: (target: HTMLElement | null) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const playable = canPlayBackupAsset(asset, !!backupDeletion(backup, asset.asset_id), backup.restoring.has(asset.asset_id));
+  return <DropdownMenu><Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
+    <Button ref={trigger} size="icon" variant="ghost" aria-label="素材更多操作"><MoreHorizontal /></Button>
+  </DropdownMenuTrigger></TooltipTrigger><TooltipContent>更多操作</TooltipContent></Tooltip>
+    <DropdownMenuContent align="end" collisionPadding={12} className="task-action-menu">
+      <BackupAssetMenuItems asset={asset} backup={backup} transcript={() => openTranscript(trigger.current)}
+        play={playable ? () => play(trigger.current) : undefined} stream={playable ? () => play(trigger.current, true) : undefined} />
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+export function BackupAssetDetails({ asset, backup, play, openTranscript, open, removedIds }: {
+  open: boolean; removedIds: ReadonlySet<string>;
+  asset: BackupAsset;
+  backup: BackupTasks;
+  play: (target: HTMLElement | null, streaming?: true) => void;
+  openTranscript: (target: HTMLElement | null) => void;
+}) {
+  const [playing,setPlaying]=useState(false);
+  const deletion = backupDeletion(backup, asset.asset_id);
+  const playable = canPlayBackupAsset(asset, !!deletion, backup.restoring.has(asset.asset_id));
+  const copy = detailCopy(asset.metadata, asset.original_filename);
+  const platform = assetPlatform(asset);
+  const source=asset.metadata.canonical_url;
+  const duration=asset.metadata.duration_ms;
+  return <section className="asset-details task-inspector">
+    {asset.metadata.kind==='image_album'?<div className="detail-cover"><Cover asset={asset} revision={backup.revision}/><Tooltip><TooltipTrigger asChild><Button className="inspector-preview-play" size="icon" variant="outline" aria-label="在这里查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip></div>
+      :<InspectorVideoPreview subject={playable?{id:asset.asset_id,path:asset.path,completed_at:null,video:asset.metadata,asset:true}:null} playing={playing} open={open&&!deletion} onPlay={()=>setPlaying(true)} onStop={()=>setPlaying(false)} removedIds={removedIds}
+        caption={duration!=null&&<span className="inspector-caption">{Math.floor(duration/60000)}:{String(Math.floor(duration/1000)%60).padStart(2,'0')}</span>}><Cover asset={asset} revision={backup.revision}/></InspectorVideoPreview>}
+    <div className="inspector-heading"><h2><DetailText className="detail-title">{copy.title}</DetailText></h2>{copy.description&&<p className="inspector-description">{copy.description}</p>}{asset.metadata.author&&<p className="text-xs text-muted-foreground">{asset.metadata.author}</p>}
+    </div>
+    <div className="inspector-actions">
+      {asset.metadata.kind==='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip>}
+      {asset.metadata.kind!=='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看文案" disabled={!!deletion} onClick={event=>openTranscript(event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>}
+      {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={!!deletion} onClick={()=>void navigator.clipboard.writeText(source).then(()=>toast.success('原链接已复制')).catch(error=>toast.error(errorText(error)))}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
+      <BackupTaskStatus backup={backup} assetId={asset.asset_id}/><BackupAssetMore asset={asset} backup={backup} play={(target,streaming)=>streaming||asset.metadata.kind==='image_album'?play(target,streaming):setPlaying(true)} openTranscript={openTranscript}/>
+    </div>
+    <DetailSection title="信息"><dl className="inspector-facts">
+      <dt>来源</dt><dd>{source?<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={!!deletion} onClick={()=>void api.openSourceLink(source).catch(error=>toast.error(errorText(error)))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>{source}</TooltipContent></Tooltip>:platform}</dd><dt>格式</dt><dd>{assetFormat(asset)}</dd>
+      {!asset.metadata.output_audio&&<><dt>分辨率</dt><dd>{asset.metadata.width&&asset.metadata.height?`${asset.metadata.width} × ${asset.metadata.height}`:'未知'}</dd></>}
+      {asset.metadata.kind!=='image_album'&&<><dt>时长</dt><dd>{duration!=null?`${Math.floor(duration/60000)}:${String(Math.floor(duration/1000)%60).padStart(2,'0')}`:'未知'}</dd></>}
+      <dt>大小</dt><dd>{bytes(asset.content_bytes)}</dd>
+      <PublicationTime timestamp={asset.metadata.published_at} date={asset.metadata.published_date} asFact/>
+      <dt>位置</dt><dd><DetailLocation path={asset.path} directory={asset.metadata.kind==='image_album'} disabled={!!deletion||backup.restoring.has(asset.asset_id)} empty="仅远端" onReveal={async()=>{await backup.run(()=>api.revealAsset(asset.asset_id));}}/></dd>
+    </dl></DetailSection>
+    <BackupDetailSection backup={backup} assetId={asset.asset_id}/>
+  </section>;
+
+}
+export function BackupAssetRow({ asset, backup, play, openTranscript, syncStatus, feed = false, selected, onSelect }: {
+  selected?: boolean;
+  onSelect?: () => void;
   asset: BackupAsset;
   backup: BackupTasks;
   play: (target: HTMLElement | null, streaming?: true) => void;
@@ -509,21 +602,25 @@ export function BackupAssetRow({ asset, backup, play, openTranscript, syncStatus
   const location = deletion ? deletion.failed ? '删除失败' : deletion.phase === 'complete' ? '删除完成' : '删除中' : status === 'queued' ? '待下载' : status === 'downloading' ? '下载中' : status === 'failed' ? '下载失败' : asset.local_state === 'present' ? '本机有副本' : asset.remote_state === 'pending_delete' ? '远端待删除' : asset.remote_deleted ? '本机待处理' : '仅云端';
   const playDisabled = !canPlayBackupAsset(asset, !!deletion, feed && restoring);
   const playAction = <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className={feed ? 'task-feed-play cursor-pointer' : undefined} aria-label={feed && restoring ? '正在下载' : feed && status === 'failed' ? '重试下载' : asset.metadata.kind === 'image_album' ? '查看图集' : '播放视频'} disabled={playDisabled} onClick={e => play(e.currentTarget)}>{feed && restoring ? <Spinner aria-hidden="true" /> : feed && status === 'failed' ? <RotateCcw aria-hidden="true" /> : <Play aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{feed && restoring ? '正在下载' : feed && status === 'failed' ? '下载失败，点击重试下载' : asset.metadata.kind === 'image_album' ? '查看图集' : '在应用内播放'}</TooltipContent></Tooltip>;
-  return <ContextMenu><ContextMenuTrigger asChild><Card ref={row} size="sm" className="task-row task-context-target task-row-asset" data-asset-id={asset.asset_id} tabIndex={0} aria-label="远端视频操作" onKeyDown={event => {
+  return <ContextMenu><ContextMenuTrigger asChild><Card ref={row} size="sm" className="task-row task-context-target task-row-asset" data-selected={selected || undefined} data-asset-id={asset.asset_id} tabIndex={0} aria-label="远端视频操作" onClick={event => {
+    if (!(event.target instanceof Element) || !event.target.closest('button,a,[role="menuitem"]')) onSelect?.();
+  }} onKeyDown={event => {
+    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onSelect?.(); return; }
     if (event.target !== event.currentTarget || !(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) return;
     event.preventDefault();
     const bounds = event.currentTarget.getBoundingClientRect();
     event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: bounds.right - 24, clientY: bounds.top + bounds.height / 2 }));
   }}><CardContent className="task-row-content">
-    <div className="task-row-cover"><Cover asset={asset} revision={backup.revision} />{feed && <>{syncStatus ? <Badge variant={syncStatus.variant} className="task-feed-status">{syncStatus.label}</Badge> : <BackupAssetCoverBadge backup={backup} assetId={asset.asset_id} />}{!deletion && (backupAction ? <BackupCardAction backup={backup} assetId={asset.asset_id} /> : playAction)}{!deletion && <BackupRestoreProgress backup={backup} assetId={asset.asset_id} />}<BackupDeleteProgress backup={backup} assetId={asset.asset_id} cover /></>}</div>
+    <div className="task-row-cover"><Cover asset={asset} revision={backup.revision} />{asset.metadata.duration_ms!=null&&<span className="task-thumbnail-caption">{Math.floor(asset.metadata.duration_ms/60000)}:{String(Math.floor(asset.metadata.duration_ms/1000)%60).padStart(2,'0')}</span>}{feed && <>{syncStatus ? <Badge variant={syncStatus.variant} className="task-feed-status">{syncStatus.label}</Badge> : <BackupAssetCoverBadge backup={backup} assetId={asset.asset_id} />}{!deletion && (backupAction ? <BackupCardAction backup={backup} assetId={asset.asset_id} /> : playAction)}{!deletion && <BackupRestoreProgress backup={backup} assetId={asset.asset_id} />}<BackupDeleteProgress backup={backup} assetId={asset.asset_id} cover /></>}</div>
     <div className="task-row-information"><CardTitle className="task-row-heading"><span className="task-title-backup"><BackupTaskStatus backup={backup} assetId={asset.asset_id} /></span><Tooltip><TooltipTrigger asChild><span className="task-row-title" tabIndex={0}>{title}</span></TooltipTrigger><TooltipContent collisionPadding={8} className="max-h-[var(--radix-tooltip-content-available-height)] max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-y-auto break-all">{title}</TooltipContent></Tooltip></CardTitle>
-      <div className="task-row-byline">{author && <Tooltip><TooltipTrigger asChild><span className="task-row-author" tabIndex={0}>{author}</span></TooltipTrigger><TooltipContent collisionPadding={8} className="max-h-[var(--radix-tooltip-content-available-height)] max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-y-auto break-all">{author}</TooltipContent></Tooltip>}{!feed && syncStatus ? <Badge variant={syncStatus.variant}>{syncStatus.label}</Badge> : <span>{location}</span>}{feed && <div role="group" aria-label="下载信息" className="task-row-metadata flex flex-wrap items-center text-xs text-muted-foreground"><Tooltip><TooltipTrigger asChild><span tabIndex={0}>{resolution}</span></TooltipTrigger><TooltipContent>{width > 0 && height > 0 ? `${width} × ${height}` : resolution}</TooltipContent></Tooltip><Tooltip><TooltipTrigger asChild><span tabIndex={0}>{bytes(asset.content_bytes)}</span></TooltipTrigger><TooltipContent>文件大小</TooltipContent></Tooltip></div>}</div>
+      <div className="task-row-byline">{author && <Tooltip><TooltipTrigger asChild><span className="task-row-author" tabIndex={0}>{author}</span></TooltipTrigger><TooltipContent collisionPadding={8} className="max-h-[var(--radix-tooltip-content-available-height)] max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-y-auto break-all">{author}</TooltipContent></Tooltip>}{feed&&<span className="task-row-platform"><PlatformIcon platform={asset.metadata.platform??''}/>{assetPlatform(asset)}</span>}{!feed && syncStatus ? <Badge variant={syncStatus.variant}>{syncStatus.label}</Badge> : <span>{location}</span>}{feed && <div role="group" aria-label="下载信息" className="task-row-metadata flex flex-wrap items-center text-xs text-muted-foreground"><Tooltip><TooltipTrigger asChild><span tabIndex={0}>{resolution}</span></TooltipTrigger><TooltipContent>{width > 0 && height > 0 ? `${width} × ${height}` : resolution}</TooltipContent></Tooltip><Tooltip><TooltipTrigger asChild><span tabIndex={0}>{bytes(asset.content_bytes)}</span></TooltipTrigger><TooltipContent>文件大小</TooltipContent></Tooltip></div>}</div>
       {!feed && <BackupDeleteProgress backup={backup} assetId={asset.asset_id} />}
       <TaskCardFeedback><BackupTaskFeedback backup={backup} assetId={asset.asset_id} syncStatus={syncStatus} /></TaskCardFeedback>
     </div>
     {!feed && <div className="task-row-footer"><div className="task-row-controls">
       {playAction}
       <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label="查看文案" disabled={!!deletion} onClick={e => openTranscript(e.currentTarget)}><FileText aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>
+      <BackupAssetMore asset={asset} backup={backup} play={play} openTranscript={openTranscript} />
     </div></div>}
   </CardContent></Card></ContextMenuTrigger><ContextMenuContent collisionPadding={8} className="task-action-menu task-context-menu" aria-label="远端视频操作"><BackupAssetMenuItems asset={asset} backup={backup} transcript={() => openTranscript(row.current)} play={playDisabled ? undefined : () => play(row.current)} stream={playDisabled ? undefined : () => play(row.current, true)} context /></ContextMenuContent></ContextMenu>;
 }

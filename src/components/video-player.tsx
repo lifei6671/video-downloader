@@ -29,6 +29,7 @@ export function PlaybackSession({ task, open, close, removedIds, onMediaSize, on
   loop?: boolean;
   preloading?: boolean;
 }) {
+  const audio=task.video?.output_audio===true||/\.(mp3|aac|flac)$/i.test(task.path??'');
   const video = useRef<HTMLVideoElement>(null);
   const session = useRef({ active: false, fallback: false, externalPending: false, mediaReady: false });
   const sourceRequest = useRef<Promise<{path: string | null; source: string}> | null>(null);
@@ -105,7 +106,7 @@ export function PlaybackSession({ task, open, close, removedIds, onMediaSize, on
 
   function prepareMetadata(element: HTMLVideoElement) {
     if (progress.current.metadataReady || session.current.fallback) return;
-    if (!element.videoWidth || !element.videoHeight) {
+    if (!audio && (!element.videoWidth || !element.videoHeight)) {
       if (session.current.active) void openExternal();
       return;
     }
@@ -115,7 +116,7 @@ export function PlaybackSession({ task, open, close, removedIds, onMediaSize, on
       progress.current.positioned = true;
     }
     if (!session.current.active) return;
-    onMediaSize?.({ width: element.videoWidth, height: element.videoHeight });
+    onMediaSize?.({ width: element.videoWidth||640, height: element.videoHeight||360 });
     progress.current.metadataReady = true;
   }
 
@@ -186,7 +187,7 @@ export function PlaybackSession({ task, open, close, removedIds, onMediaSize, on
 
   const media = <>
     <div className="video-player-stage" aria-busy={loading || externalPending}>
-      <video ref={video} src={source} controls={!preloading} autoPlay={open && !preloading} loop={loop} playsInline preload={loop ? 'auto' : 'metadata'} aria-label="本地视频播放器"
+      <video ref={video} src={source} controls={!preloading} autoPlay={open && !preloading} loop={loop} playsInline preload={loop ? 'auto' : 'metadata'} aria-label={audio?'本地音频播放器':'本地视频播放器'}
         onCanPlay={() => { if (open && !session.current.fallback) setLoading(false); }}
         onWaiting={() => { if (session.current.active && !session.current.fallback) setLoading(true); }}
         onPlay={() => { if (session.current.active && !session.current.fallback) { setPaused(false); setFailure(''); } }}

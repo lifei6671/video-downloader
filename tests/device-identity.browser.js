@@ -14,10 +14,10 @@ async page => {
     await page.setViewportSize({width,height});
     await page.goto(base+'/tests/fixtures/platform-settings.html');
     await page.evaluate(()=>sessionStorage.clear());await page.reload();
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await page.getByRole('button',{name:'平台账号',exact:true}).click();
     for(const [platform,name,button] of [['douyin','抖音','登录抖音'],['xiaohongshu','小红书','登录小红书'],
-      ['tiktok','TikTok','登录 TikTok'],['bilibili','B 站','登录B 站'],['weixin','微信视频号','登录腾讯元宝']]) {
+      ['tiktok','TikTok','登录 TikTok'],['bilibili','B 站','登录B 站'],['weixin','微信视频号','登录腾讯元宝'],['youtube','YouTube','登录YouTube']]) {
       await page.getByRole('tab',{name,exact:true}).click();
       const panel=page.getByRole('tabpanel',{name,exact:true}).locator('form');
       await panel.getByRole('tab',{name:platform==='weixin'?'元宝登录':'内置登录',exact:true}).click();
@@ -36,11 +36,12 @@ async page => {
     }
     await page.getByRole('tab',{name:'YouTube',exact:true}).click();
     const yt=page.getByRole('tabpanel',{name:'YouTube',exact:true}).locator('form');
+    await yt.getByRole('tab',{name:'手动 Cookie',exact:true}).click();
     await yt.getByRole('button',{name:'打开 YouTube 登录',exact:true}).click();
     check(await page.evaluate(()=>window.platformSettingsTest.youtubeOpens===1),'external browser login changed');
     check(!await page.evaluate(()=>window.platformSettingsTest.snapshot().settings.profiles.find(p=>p.platform==='youtube').login_device),'external browser identity was guessed');
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'layout overflow');
-    results.push({width,height,nativePlatforms:5,externalYouTube:true});
+    results.push({width,height,nativePlatforms:6,externalYouTube:true});
   }
   return results;
 }

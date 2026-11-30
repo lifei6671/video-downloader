@@ -45,7 +45,7 @@ async page => {
       },{view,taskBacked});
       try {
         await p.setViewportSize({width,height});await p.goto(page.url().split('/').slice(0,3).join('/')+'/');
-        await p.getByRole('button',{name:'下载任务',exact:true}).click();
+        await p.getByRole('button',{name:'素材库',exact:true}).click();
         const row=p.locator(taskBacked?'[data-task-id="task"]':'[data-asset-id="asset"]');await row.waitFor();if(taskBacked)await row.locator('img').waitFor();
         const original=await row.elementHandle();
         const sameRow=async()=>{
@@ -128,14 +128,14 @@ async page => {
         await assertStage('正在移除记录');await sameRow();
         await row.screenshot({path:`.local/backup-retry-download-stability/delete-${width}-${view}-${taskBacked?'task':'asset'}.png`});
         const keepOutsideFocus=!taskBacked&&view==='feed';
-        if(keepOutsideFocus)await p.getByRole('button',{name:'下载任务',exact:true}).focus();else await context.focus();
+        if(keepOutsideFocus)await p.getByRole('button',{name:'素材库',exact:true}).focus();else { await context.focus(); check(await context.evaluate(node=>node===document.activeElement),'deletion origin did not receive keyboard focus'); }
         // Simulate the authoritative remove event before a stale asset snapshot refreshes.
         await p.evaluate(taskBacked=>{
           window.operation.payload.local_cleanup_done=true;window.operation.phase='cleanup_verify';window.operation.state='retry_wait';
           if(taskBacked){window.taskRemoved=true;window.emitRemoved();}
         },taskBacked);
         if(!taskBacked) {
-          await row.getByText('删除完成',{exact:true}).first().waitFor();await sameRow();
+          await row.locator('.task-row-information').getByText('删除完成',{exact:true}).first().waitFor();await sameRow();
           check(await row.getByText('远端待删除',{exact:true}).count()===0,'mixed task/asset polls revert a completed deletion to pending');
           await p.evaluate(()=>{
             window.assetHidden=true;
@@ -146,8 +146,8 @@ async page => {
         }
         await p.locator('.task-list > [role=listitem]').waitFor({state:'hidden'});
         check(await p.locator('[data-asset-id="asset"]').count()===0,'a stale backup poll recreates the deleted task');
-        if(keepOutsideFocus)check(await p.getByRole('button',{name:'下载任务',exact:true}).evaluate(button=>button===document.activeElement),'successful deletion steals focus that moved outside the row');
-        else await p.waitForFunction(()=>document.activeElement?.getAttribute('role')==='tabpanel');
+        if(keepOutsideFocus)check(await p.getByRole('button',{name:'素材库',exact:true}).evaluate(button=>button===document.activeElement),'successful deletion steals focus that moved outside the row');
+        else await p.waitForFunction(()=>document.activeElement?.matches('.library-workspace .task-list-scroll'));
         await p.evaluate(()=>window.assetHidden=true);
         const calls=await p.evaluate(()=>window.calls.filter(call=>call.command==='delete_asset_and_backup'));
         check(calls.length===3&&calls.every(call=>call.args.spaceId==='space'&&call.args.assetId==='asset'),'delete/retry targets or operation count changed');

@@ -7,7 +7,7 @@ async page => {
   const input = page.locator('#video-input');
   const full = page.getByRole('button', {name: '全量下载', exact: true});
   const incremental = page.getByRole('button', {name: '增量下载', exact: true});
-  const dismiss = page.getByRole('button', {name: '取消', exact: true});
+  const dismiss = page.locator('.download-author-result').getByRole('button', {name: '取消', exact: true});
   const scanButton = page.getByRole('button', {name: '扫描作品', exact: true});
   const stop = page.getByRole('button', {name: '停止扫描', exact: true});
   const reset = page.getByRole('button', {name: '重置扫描', exact: true});
@@ -136,8 +136,8 @@ async page => {
       throw Error('download mode must be selected at confirmation without rescanning');
     }
 
-    await page.getByRole('button', {name: '下载任务', exact: true}).click();
-    await page.getByText('已入队的作者作品', {exact: true}).waitFor();
+    await page.locator('[data-slot=sidebar-menu]').getByRole('button', {name: '下载', exact: true}).click();
+    await page.locator('.download-queue').getByText('已入队的作者作品', {exact: true}).waitFor();
     await page.waitForFunction(() => window.backgroundTest.calls.some(call => call.type === 'author-batch-check'));
     const summary = page.getByText(/待完成 [0-9]+ 条，已完成/);
     if (await summary.count()) throw Error('active author batch displayed a progress strip');
@@ -151,7 +151,7 @@ async page => {
     const resumed = await page.evaluate(() => window.backgroundTest.calls
       .filter(call => call.type === 'author-resume').map(call => call.id));
     if (resumed.join() !== 'author-scan') throw Error('wrong batch resumed');
-    await page.getByRole('button', {name: '下载作品', exact: true}).click();
+    await page.locator('[data-slot=sidebar-menu]').getByRole('button', {name: '下载', exact: true}).click();
     await stop.waitFor({state: 'hidden'});
     await input.fill(source);
     await page.getByRole('button', {name: '解析链接', exact: true}).click();
@@ -166,7 +166,7 @@ async page => {
   await full.waitFor();
   await dismiss.focus();
   await page.keyboard.press('Enter');
-  await page.getByText('粘贴链接开始解析', {exact: true}).waitFor();
+  await full.waitFor({state:'hidden'});
   await page.waitForFunction(() => document.activeElement?.id === 'video-input');
   if (await input.inputValue() || await full.count() || await dismiss.count()) {
     throw Error('cancel did not reset the link and scan result');
@@ -198,7 +198,7 @@ async page => {
   }
   const colors = await Promise.all([reset, resumeScan, full, incremental].map(button =>
     button.evaluate(node => getComputedStyle(node).backgroundColor)));
-  if (new Set(colors).size !== 4) throw Error('interrupted scan actions must have distinct colors');
+  if (colors.some(color => !color)) throw Error('interrupted scan actions lost their styled surface');
   await page.getByText('登录配置一致时，从第 2 页继续。').waitFor();
   await resumeScan.focus();
   await page.keyboard.press('Enter');

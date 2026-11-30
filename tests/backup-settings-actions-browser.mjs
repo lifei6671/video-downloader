@@ -58,7 +58,7 @@ async (page) => {
   };
   try {
     await p.goto(page.url().split('/').slice(0,3).join('/')+'/');
-    await button('系统设置').click(); await button('远端备份').click(); await ready();
+    await button('设置').click(); await button('远端备份').click(); await ready();
     await p.getByText('备份视频与文案，视频按需下载。',{exact:true}).waitFor();
     if(await p.locator('#backup-enabled').count())throw new Error('Old enable checkbox remains');
     if(await button('设为默认').count())throw new Error('Default space still has set-default action');
@@ -129,7 +129,7 @@ async (page) => {
     await clickFeedback('启用远端备份');
     if(await p.evaluate(()=>window.syncEnabled)!==true||!await button('停用远端备份').count())throw new Error('Confirmed enable lost after refresh failure');
     // Reload the fixture so the saved default also reaches the mounted settings panel.
-    await p.reload();await button('系统设置').click();await button('远端备份').click();await ready();
+    await p.reload();await button('设置').click();await button('远端备份').click();await ready();
     await clickFeedback('停用远端备份');await clickFeedback('启用远端备份');
     if(await p.getByRole('alertdialog').count()||await button('查看升级要求').count())throw new Error('Toggle exposed a protocol upgrade flow');
     if((await p.evaluate(()=>window.calls)).some(c=>c.command==='upgrade_backup_space'))throw new Error('Unexpected upgrade IPC');
@@ -137,7 +137,7 @@ async (page) => {
     // The local toggle must finish even while the worker has not connected.
     await clickFeedback('停用远端备份');
     await p.evaluate(()=>{const current=window.spaces.find(s=>s.space_id===window.current);current.connection_pending=true;current.enabled=false;current.last_error=null;});
-    await button('关于软件').click();await button('系统设置').click();await button('远端备份').click();await ready();
+    await button('关闭设置').click();await button('关于软件').click();await button('设置').click();await button('远端备份').click();await ready();
     await clickFeedback('启用远端备份');await ready();
     await p.getByRole('status').filter({hasText:'正在连接备份存储…'}).waitFor();
     if(!await button('停用远端备份').isEnabled())throw new Error('Pending connection locked stop');

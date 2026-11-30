@@ -7,6 +7,8 @@ async (page) => {
   p.on('pageerror', error => errors.push(error.message));
   await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.addInitScript(provider => {
+    window.__YINGQU_CUSTOM_TITLEBAR__=true;
+    window.captionCalls=[];
     const space = {
       provider_type: provider, profile: provider === 's3' ? 'r2' : 'telegram', region: 'auto', path_style: true,
       endpoint: 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com',
@@ -31,7 +33,8 @@ async (page) => {
     };
     window.databaseCalls = [];
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
-    window.__TAURI_INTERNALS__ = { convertFileSrc: x => x, transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (command, args) => {
+    window.__TAURI_INTERNALS__ = { metadata:{currentWindow:{label:'main'}}, convertFileSrc: x => x, transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (command, args) => {
+      if(command.startsWith('plugin:window|'))window.captionCalls.push(command);
       if (command.includes('database_backup')) window.databaseCalls.push({ command, args });
       switch (command) {
         case 'get_settings': return { download_directory: 'C:/fixture', filename_template: '{title}', max_downloads: 2, profiles: [] };
@@ -100,20 +103,22 @@ async (page) => {
   }
   try {
     await p.goto(page.url().split('/').slice(0, 3).join('/') + '/');
-    await button('系统设置').click();
+    await button('设置').click();
     await button('远端备份').click();
-    const toggle = p.getByRole('checkbox', { name: '自动备份数据库' });
+    const toggle = p.getByRole('switch', { name: '自动备份数据库' });
     await p.locator('#backup-database-enabled:not(:disabled)').waitFor();
     if (await toggle.isChecked()) throw Error('Database backup default must be off');
     if (!await button('立即备份').isDisabled()) throw Error('Manual backup was not gated by opt-in');
     const toggleBounds = await toggle.boundingBox();
-    const labelBounds = await p.getByText('自动备份数据库', { exact: true }).boundingBox();
-    if (!toggleBounds || !labelBounds || Math.abs(toggleBounds.x - labelBounds.x) > 60) throw Error('Checkbox is not adjacent to its label');
+    const labelBounds = await p.getByText('自动备份数据库', { exact: true }).locator('..').boundingBox();
+    if (!toggleBounds || !labelBounds || toggleBounds.x <= labelBounds.x + labelBounds.width || Math.abs(toggleBounds.y + toggleBounds.height / 2 - labelBounds.y - labelBounds.height / 2) > 2) throw Error('Setting switch is not right-aligned with its label');
     await p.getByText('本机暂无成功备份记录').waitFor();
     await toggle.focus();
     await p.keyboard.press('Space');
     const setup = p.getByRole('dialog', { name: '设置数据库恢复密码' });
     await setup.waitFor();
+    await p.locator('.window-caption-controls button[aria-label="最小化"]').click();
+    if(!await setup.isVisible()||!await p.evaluate(()=>window.captionCalls.includes('plugin:window|minimize')))throw Error('Nested settings dialog blocked caption or dismissed itself');
     await setup.getByText('密码丢失后，无法从备份恢复数据。', { exact: true }).waitFor();
     await p.keyboard.press('Escape');
     await setup.waitFor({ state: 'hidden' });
@@ -267,7 +272,7 @@ async (page) => {
       if (calls.some(call => call.command === 'list_database_backups')) throw Error('Telegram recovery enumerated snapshots');
     } else if (restored?.args.snapshotId !== 'fixture-snapshot' || restored.args.spaceId !== 'a') throw Error('Wrong R2 restore target');
     await p.reload();
-    await button('系统设置').click();
+    await button('设置').click();
     await button('远端备份').click();
     await toggle.click();
     await setup.waitFor();

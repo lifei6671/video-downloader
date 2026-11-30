@@ -7,7 +7,7 @@
 - 单个 YouTube watch、youtu.be、Shorts、embed 链接统一成 `watch?v=作品ID`；缓存保留 `v`，忽略追踪和播放列表参数。不支持播放列表、直播、任意站点或 DTK 的 YouTube 解析。
 - 设置中新增 YouTube 独立 Cookie、代理、User-Agent，复用现有保存/显示/隐藏/清除流程。未修改时保存禁用，成功后用图标和 12px 主题色文本提示。
 - “系统设置 → 平台账号 → YouTube → HTTP 分块下载”可选择继承上游默认、关闭分块或自定义。默认继承；自定义输入 1–1024 的整数 MiB，初始建议值 10 MiB。沿用“保存平台配置”，仅新任务使用新值，已经解析/排队/下载的任务保留配置快照。继承上游默认不等于关闭分块，速度需按实际网络和 CDN 测试，不承诺加速。
-- YouTube 账号设置可打开系统浏览器完成 Google 登录。认证解析使用用户手动保存的 YouTube Cookie，未启用时尝试匿名解析。Google 的 OAuth 政策限制嵌入式用户代理。参见 [Google OAuth 2.0 政策](https://developers.google.com/identity/protocols/oauth2/policies)。
+- YouTube 账号设置支持“内置登录 / 手动 Cookie”。内置窗口在官方页面完成 Google 登录，返回 YouTube 并读取有效会话后绑定真实 WebView 身份；仅保存 YouTube 域 Cookie，不把 Google 域凭据传给引擎。重新登录和清除会话会清理该平台隔离浏览器内的 Google/YouTube Cookie，不删除手动 Cookie。手动页保留系统浏览器登录入口。Google 可能拒绝某些内嵌浏览器环境；此时使用手动 Cookie，见 [Google 账号帮助](https://support.google.com/accounts/answer/7675428?hl=en)。此流程为官方网页会话登录，不是 OAuth 客户端授权。
 - YouTube 规格优先最高分辨率，配对兼容的 MP4/M4A 或 WebM 音视频，通过 FFmpeg `-c copy` 合并。大小只在真实已知时相加；缺少所选规格明确失败。下载传输总字节与合并后文件大小分别校验，Rust 继续执行文件内容校验及不覆盖提交。
 - 分离规格标记“需 FFmpeg”，合并期间显示状态并保留取消能力；合并单独限时 600 秒，不增加其他网络读取超时。取消/异常回收整个 Windows Job / Unix 进程组，包括 FFmpeg 与 JS 子进程。
 

@@ -1,8 +1,9 @@
 import { useRef, type ReactNode } from 'react';
-import { Copy, Download, FileText, FolderOpen, ListVideo, ListX, MoreHorizontal, Play, Trash2, X } from 'lucide-react';
+import { Copy, Download, FileText, FolderOpen, Globe, Library, ListVideo, ListX, MoreHorizontal, Play, Trash2, X } from 'lucide-react';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import type { Task } from '@/api';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 export type CoverMenuActions = {
@@ -13,10 +14,9 @@ export type CoverMenuActions = {
   copy: () => void;
 };
 
-export function TaskMoreMenu({ task, busy, play, stream, reveal, copy, copyPath, remove, deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children, onOpenChange }: {
+export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children }: {
   task: Task;
   children?: ReactNode;
-  onOpenChange?: (open: boolean) => void;
   transcript?: { label: string; open: (returnFocus: HTMLElement | null) => void };
   backupActions?: ReactNode;
   cancel?: (returnFocus: HTMLElement | null) => void;
@@ -26,6 +26,8 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, copy, copyPath,
   play?: () => void;
   stream?: (returnFocus: HTMLElement | null) => void;
   reveal: () => void;
+  locateMaterial?: () => void;
+  openSource?: () => void;
   copy: () => void;
   copyPath: () => void;
   remove: () => void;
@@ -45,13 +47,17 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, copy, copyPath,
   const removable = ['completed', 'failed', 'canceled'].includes(task.status);
   const available = hasFile || hasLink || removable || !!cancel || !!coverActions;
   const items = <>
+      {hasFile && <Item disabled={busy} onSelect={reveal}><FolderOpen />在文件资源管理器中显示</Item>}
+      {locateMaterial && <Item disabled={busy} onSelect={locateMaterial}><Library />在素材库查看</Item>}
+      {(hasFile || locateMaterial) && hasLink && <Separator />}
+      {hasLink && <Item disabled={busy} onSelect={copy}><Copy />复制原链接</Item>}
+      {hasLink && openSource && <Item disabled={busy} onSelect={openSource}><Globe />在浏览器中打开</Item>}
+      {task.status === 'completed' && task.path && task.video?.kind !== 'image_album' && <Item disabled={busy} onSelect={copyPath}><Copy />复制本地地址</Item>}
+      {(hasFile || hasLink) && (play || stream || transcript || backupActions) && <Separator />}
       {play && <Item disabled={busy} onSelect={play}><Play />播放视频</Item>}
-      {context && stream && <Item disabled={busy} onSelect={() => stream(row.current)}><ListVideo />流式播放</Item>}
-      {hasFile && <Item disabled={busy} onSelect={reveal}><FolderOpen />打开文件夹</Item>}
+      {stream && <Item disabled={busy} onSelect={() => stream(context ? row.current : trigger.current)}><ListVideo />流式播放</Item>}
       {transcript && <Item disabled={busy} onSelect={() => transcript.open(context ? row.current : trigger.current)}><FileText />{transcript.label}</Item>}
       {backupActions}
-      {hasLink && <Item disabled={busy} onSelect={copy}><Copy />复制原链接</Item>}
-      {task.status === 'completed' && task.path && task.video?.kind !== 'image_album' && <Item disabled={busy} onSelect={copyPath}><Copy />复制本地地址</Item>}
       {coverActions && <>
         {(hasFile || hasLink || transcript) && <Separator />}
         <Item disabled={busy || coverActions.saving || coverActions.copying || !coverActions.available} onSelect={coverActions.save}><Download />{coverActions.saving ? '保存中…' : '保存封面'}</Item>
@@ -73,7 +79,6 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, copy, copyPath,
       removalFocus.current = neighbor?.querySelector<HTMLElement>('button:not(:disabled):not([aria-disabled="true"])') ?? null;
       list.current = row.current?.closest<HTMLElement>('.task-list-scroll') ?? null;
     }
-    onOpenChange?.(open);
   }}>
     <ContextMenuTrigger asChild disabled={!available}>
       <div ref={row} className="task-context-target" tabIndex={0} aria-label="任务操作" onContextMenu={event => { if (!available) event.preventDefault(); }} onKeyDown={event => {
@@ -97,9 +102,9 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, copy, copyPath,
   </ContextMenu>;
   if (!available) return null;
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild>
-      <Button ref={trigger} size="icon" variant="ghost" aria-label="更多操作" disabled={busy}><MoreHorizontal aria-hidden="true" /></Button>
-    </DropdownMenuTrigger>
+    <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
+      <Button ref={trigger} className="task-icon-action" size="icon" variant="ghost" aria-label="更多操作" disabled={busy}><MoreHorizontal aria-hidden="true" /></Button>
+    </DropdownMenuTrigger></TooltipTrigger><TooltipContent>更多操作</TooltipContent></Tooltip>
     <DropdownMenuContent collisionPadding={8} className="task-action-menu" align="end" aria-label="任务操作">{items}</DropdownMenuContent>
   </DropdownMenu>;
 }

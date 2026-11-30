@@ -7,13 +7,13 @@ async page => {
   const preview=()=>page.getByRole('status',{name:'实时预览',exact:true});
   const text=async expected=>page.waitForFunction(expected=>document.querySelector('[aria-labelledby="filename-preview-label"]')?.textContent===expected,expected);
   const calls=()=>page.evaluate(()=>window.filenameSettingsTest.previewCalls.length);
-  const settings=()=>page.getByRole('button',{name:'系统设置',exact:true}).click();
+  const settings=()=>page.getByRole('button',{name:'设置',exact:true}).click();
   const fresh=async()=>{
     await page.goto(base+'/tests/fixtures/filename-settings.html?directory=/Users/test/Videos');
     await page.evaluate(()=>sessionStorage.clear());await page.reload();await settings();
     await text('youtube/creator-sample-video.mp4');
   };
-  const leave=()=>page.getByRole('button',{name:'下载任务',exact:true}).click();
+  const leave=()=>page.getByRole('button',{name:'关闭设置',exact:true}).click();
   const results=[];
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){
     await page.setViewportSize({width,height});await fresh();

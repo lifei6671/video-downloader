@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, CircleX } from 'lucide-react';
 import { cn } from 'cn';
 import { errorText, type ResolvePhase, type Task } from '@/api';
@@ -14,6 +14,44 @@ const phaseStep: Record<ResolvePhase, number> = {
   loading_preview: 2, loading_author: 2, finalizing: 2, cache_hit: 2, completed: 2,
 };
 const steps = ['读取作品信息', '整理可用规格', '准备解析结果'];
+
+const phaseLabels: Record<ResolvePhase,string> = {
+  checking_link:'校验分享链接',checking_cache:'检查解析缓存',starting_engine:'启动解析引擎',
+  loading_configuration:'读取平台配置',resolving_link:'展开分享链接',connecting_account:'连接平台账号',
+  fetching_metadata:'读取作品资料',selecting_formats:'整理可用规格',loading_preview:'读取封面与图集',
+  loading_author:'读取作者资料',finalizing:'准备解析结果',cache_hit:'读取已缓存的结果',completed:'解析完成',
+};
+
+export function ResolveStage({task}:{task:Task}) {
+  return task.resolve_progress?<span className="resolve-stage" role="status" data-resolve-phase={task.resolve_progress.phase}>{phaseLabels[task.resolve_progress.phase]}</span>:null;
+}
+
+export function PendingDownloadProgress({task, queuePosition}:{task:Task;queuePosition:number}) {
+  const element = useRef<HTMLDivElement>(null);
+  const reading = [...(task.history ?? [])].reverse().find(entry => entry.kind === 'reading');
+  const started = Math.max(reading?.at ?? 0, task.download_requested_at ?? 0) || task.created_at * 1000;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !element.current?.closest('[hidden], [inert]')) setNow(Date.now());
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [started]);
+  const phase = task.resolve_progress?.phase;
+  const parsingLabel = phase === 'selecting_formats' ? '正在选择下载规格…'
+    : phase === 'loading_preview' ? '正在读取预览…' : phase === 'loading_author' ? '正在读取作者信息…'
+    : phase && phaseStep[phase] === 2 ? '准备下载…' : '正在读取作品信息…';
+  const label = task.status === 'queued' ? `等待下载${queuePosition > 0 ? `，队列第 ${queuePosition} 位` : ''}`
+    : task.status === 'ready' ? '准备下载…'
+    : task.status === 'downloading' ? '正在连接下载…'
+    : parsingLabel;
+  const elapsed = Math.max(0, (now - started) / 1000).toFixed(1);
+  return <div ref={element} className="download-pending-status">
+    <div className="download-pending-stats"><span role="status" data-resolve-phase={phase}>{label}</span><time aria-label={`已耗时 ${elapsed} 秒`} dateTime={`PT${elapsed}S`}>{elapsed}s</time></div>
+    <Progress value={null} className="download-pending-progress" aria-label={label} />
+  </div>;
+}
 
 export function ResolveProgressCard({ task, source, error, actions }: { task?: Task; source: string; error?: string; actions?: ReactNode }) {
   const progress = task?.resolve_progress;

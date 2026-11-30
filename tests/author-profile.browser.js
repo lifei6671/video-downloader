@@ -1,14 +1,22 @@
 // Run through the installed Playwright CLI against npm run dev. All IPC is mocked.
 async page => {
+  page.setDefaultTimeout(12000);
+  page.setDefaultNavigationTimeout(20000);
   const results = [];
   const base = page.url().split('/').slice(0,3).join('/');
+  await page.setViewportSize({width:1440,height:900});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const check = (value, message) => { if (!value) throw new Error(message); };
+  const settleDetail = async width => page.waitForFunction(width => {
+    return [...document.querySelectorAll('.workspace-detail')]
+      .some(element => element.getBoundingClientRect().width > 0);
+  }, width);
   for (const platform of ['douyin', 'tiktok', 'youtube', 'telegram', 'missing', 'broken']) {
     await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-${platform}`);
     await page.waitForFunction(() => window.backgroundTest.loaded);
-    const group = page.getByRole('group', {name: platform === 'telegram' ? '频道信息' : '作者信息', exact: true});
+    await page.locator('.download-queue .task-row-title').first().click();
+    const group = page.locator('.workspace-detail:visible,.workspace-detail-sheet:visible').getByRole('group', {name: platform === 'telegram' ? '频道信息' : '作者信息', exact: true});
     await group.waitFor();
     check((await group.innerText()).includes(platform === 'telegram' ? 'channel_name' : '作者昵称'), `name: ${platform}`);
     check((await group.innerText()).includes('ID:') === (platform !== 'telegram'), `id visibility: ${platform}`);
@@ -20,9 +28,12 @@ async page => {
     } else {
       check(await group.getByRole('img').count() === 0, 'fallback should not load remote image');
     }
-    for (const pageName of ['下载作品', '下载任务']) {
-      await page.getByRole('button', {name: pageName, exact: true}).click();
-      if (pageName === '下载任务') {
+    for (const pageName of ['下载', '素材库']) {
+      await page.setViewportSize({width:1440,height:900});
+      await settleDetail(1440);
+      await page.locator('[data-slot=sidebar-menu]').getByRole('button', {name: pageName, exact: true}).click();
+      await page.locator('.media-workspace:visible [data-task-id] .task-row-title').first().click();
+      if (pageName === '素材库') {
         await group.getByText(platform === 'telegram' ? 'channel_name' : '作者昵称', {exact: true}).waitFor();
         if (hasAvatar) {
           const image = group.getByRole('img');
@@ -37,21 +48,28 @@ async page => {
       }
       for (const [width, height] of [[1440, 900], [1280, 800], [1024, 680]]) {
         await page.setViewportSize({width, height});
+        await settleDetail(width);
+        await group.waitFor();
         check(await group.isVisible(), `${platform} ${pageName}: author hidden at ${width}`);
         check(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), `${platform}: page overflow at ${width}`);
         const bounds = await group.boundingBox();
         check(bounds.x >= 0 && bounds.x + bounds.width <= width, `${platform}: author overflow at ${width}`);
-        if (platform === 'douyin') await page.screenshot({path: `.local/author-${pageName === '下载作品' ? 'preview' : 'tasks'}-${width}.png`});
+        if (platform === 'douyin') await page.screenshot({path: `.local/author-${pageName === '下载' ? 'preview' : 'tasks'}-${width}.png`});
       }
-      if (pageName === '下载任务' && platform !== 'telegram') {
-        const search = page.getByPlaceholder('搜索作品标题或作者');
+      await page.setViewportSize({width:1440,height:900});
+      await settleDetail(1440);
+      if (pageName === '素材库' && platform !== 'telegram') {
+        const search = page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true});
         for (const query of ['作者昵称', 'MS4w.author-id']) {
           await search.fill(query);
+          await page.locator('.library-workspace [data-task-id] .task-row-title').first().click();
           check(await group.isVisible(), `search failed for ${query}`);
         }
         await search.fill('不存在的作者');
-        check(await group.count() === 0, 'nonmatching author stayed visible');
+        check(await group.isVisible(),'search dismissed the selected author details');
+        check(await page.locator('.library-workspace [data-task-id]').count()===0,'nonmatching author stayed in material results');
         await search.fill('');
+        await page.locator('.library-workspace [data-task-id] .task-row-title').first().click();
       }
     }
     if (platform === 'douyin') {
@@ -63,7 +81,7 @@ async page => {
         window.backgroundTest.setSnapshot(tasks);
         window.dispatchEvent(new Event('focus'));
       });
-      await page.getByText('MS4w.' + 'author-id-'.repeat(6), {exact:true}).waitFor();
+      await group.getByText('ID: MS4w.' + 'author-id-'.repeat(6), {exact:true}).waitFor();
       await page.evaluate(() => {
         const tasks = window.backgroundTest.snapshot();
         const listed = tasks.find(task => task.download_requested);
@@ -73,7 +91,7 @@ async page => {
         window.backgroundTest.setSnapshot(tasks);
         window.dispatchEvent(new Event('focus'));
       });
-      await page.getByText('旧记录昵称', {exact:true}).waitFor();
+      await group.getByText('旧记录昵称', {exact:true}).waitFor();
     }
     results.push(platform);
   }
@@ -88,8 +106,9 @@ async page => {
     window.backgroundTest.setSnapshot(tasks);
     window.dispatchEvent(new Event('focus'));
   });
-  await page.getByRole('button', {name: '下载任务', exact: true}).click();
-  const cached = page.getByRole('img', {name: '作者昵称的头像', exact: true});
+  await page.getByRole('button', {name: '素材库', exact: true}).click();
+  await page.locator('.library-workspace [data-task-id] .task-row-title').first().click();
+  const cached = page.locator('.workspace-detail:visible').getByRole('img', {name: '作者昵称的头像', exact: true});
   await cached.waitFor();
   await cached.evaluate(image => image.decode());
   check((await cached.getAttribute('src')).startsWith('blob:'), 'legacy batch did not load the shared avatar');
@@ -98,13 +117,13 @@ async page => {
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-results`);
   await page.evaluate(() => localStorage.removeItem('yingqu.task-view'));
   await page.reload();
-  await page.getByRole('button', {name: '下载任务', exact: true}).click();
+  await page.getByRole('button', {name: '素材库', exact: true}).click();
   const search = page.getByRole('textbox', {name: '搜索作品标题或作者', exact: true});
   await search.fill('原作品');
-  await page.getByRole('tab', {name: '抖音', exact: true}).click();
-  const completed = page.getByLabel('已完成', {exact: true});
+  await page.getByRole('button',{name:'筛选素材',exact:true}).click();await page.getByRole('radio',{name:'抖音',exact:true}).click();await page.getByRole('button',{name:'关闭筛选',exact:true}).click();
+  const completed = page.getByRole('radio', {name:'全部', exact:true});
   await completed.click();
-  const authorLink = page.getByRole('button', {name: '查看作者昵称的作品', exact: true});
+  const authorLink = page.locator('.library-workspace [role=list]').getByRole('button', {name: '查看作者昵称的作品', exact: true});
   await authorLink.focus();
   await page.keyboard.press('Enter');
   const profile = page.getByRole('region', {name: '作者昵称', exact: true});
@@ -130,6 +149,7 @@ async page => {
   check(await page.getByText('3 条', {exact: true}).isVisible(), 'profile counted an unsubmitted preview');
   for (const [width, height] of [[1440, 900], [1280, 800], [1024, 680]]) {
     await page.setViewportSize({width, height});
+    await profile.waitFor();
     const toCards = page.getByRole('button', {name: '切换为卡片', exact: true});
     await toCards.focus();
     await page.keyboard.press('Enter');
@@ -150,19 +170,23 @@ async page => {
   });
   await profile.getByText('1.3万', {exact: true}).waitFor();
   check(await profile.getByText('年龄', {exact: true}).count() === 0, 'older work event did not clear the previously visible age');
-  await page.getByRole('button', {name: '返回下载任务', exact: true}).click();
-  check(await search.inputValue() === '原作品', 'return lost task search');
-  check(await page.getByRole('tab', {name: '抖音', exact: true}).getAttribute('aria-selected') === 'true', 'return lost platform filter');
-  check(await completed.getAttribute('data-state') === 'on', 'return lost status filter');
+  await page.getByRole('button', {name: '返回素材库', exact: true}).click();
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '查看作者昵称的作品');
+  check(await search.inputValue() === '原作品', 'return lost task search');
+  await page.getByRole('button',{name:'筛选素材',exact:true}).click();check(await page.getByRole('radio',{name:'抖音',exact:true}).isChecked(), 'return lost platform filter');await page.getByRole('button',{name:'关闭筛选',exact:true}).click();
+  check(await completed.getAttribute('data-state') === 'on', 'return lost status filter');
+
   await authorLink.click();
   await profile.waitFor();
-  await page.getByRole('button', {name: '下载任务', exact: true}).click();
+  await page.getByRole('button', {name: '素材库', exact: true}).click();
   check(await search.inputValue() === '原作品', 'sidebar return lost task search');
   results.push('author-home');
 
+  await page.setViewportSize({width:1440,height:900});
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-missing`);
-  const previewAuthor = page.getByRole('button', {name: '查看作者昵称的作品', exact: true});
+  await page.locator('.download-queue .task-row-title').first().click();
+  const previewAuthor = page.locator('.workspace-detail:visible,.workspace-detail-sheet:visible').getByRole('button', {name: '查看作者昵称的作品', exact: true});
+  await page.locator('.download-queue .task-row-title').first().click();
   await previewAuthor.click();
   await profile.waitFor();
   check(await profile.getByRole('img').count() === 0, 'missing profile avatar requested remote media');
@@ -177,20 +201,22 @@ async page => {
     window.backgroundTest.emit(task);
   });
   await profile.getByRole('img').waitFor();
-  await page.getByRole('button', {name: '返回下载作品', exact: true}).click();
+  await page.getByRole('button', {name: '返回下载', exact: true}).click();
   await previewAuthor.waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '查看作者昵称的作品');
   results.push('profile-preview-return');
 
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-results`);
+  await page.locator('.download-queue .task-row-title').first().click();
   await previewAuthor.click();
   await profile.waitFor();
   check(JSON.stringify(await workIds()) === JSON.stringify(['second', 'first', 'legacy']), 'opening from an unsubmitted preview included that preview');
-  await page.getByRole('button', {name: '返回下载作品', exact: true}).click();
+  await page.getByRole('button', {name: '返回下载', exact: true}).click();
   await previewAuthor.waitFor();
   results.push('unsubmitted-preview-is-not-an-author-record');
 
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-preview-only`);
+  await page.locator('.download-queue .task-row-title').first().click();
   await previewAuthor.click();
   await profile.getByRole('img', {name: '作者昵称的头像', exact: true}).waitFor();
   await page.getByText('暂无作品记录', {exact: true}).waitFor();
@@ -198,8 +224,8 @@ async page => {
   results.push('preview-only-author-keeps-profile-with-empty-records');
 
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-telegram`);
-  await page.getByRole('button', {name: '下载任务', exact: true}).click();
-  await page.getByRole('button', {name: '查看channel_name的作品', exact: true}).click();
+  await page.getByRole('button', {name: '素材库', exact: true}).click();
+  await page.locator('.library-workspace [role=list]').getByRole('button', {name: '查看channel_name的作品', exact: true}).click();
   const channel = page.getByRole('region', {name: 'channel_name', exact: true});
   await channel.waitFor();
   check(await channel.getByText('频道 ID', {exact: true}).isVisible() && await channel.getByText('100', {exact: true}).isVisible(), 'channel profile lost its stable identity');
@@ -207,7 +233,7 @@ async page => {
   results.push('channel-home');
 
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-results`);
-  await page.getByRole('button', {name: '下载任务', exact: true}).click();
+  await page.getByRole('button', {name: '素材库', exact: true}).click();
   await page.locator('[data-task-id="different"]').waitFor();
   await page.evaluate(() => {
     const task = window.backgroundTest.snapshot().find(task => task.id === 'different');
@@ -215,7 +241,7 @@ async page => {
       completed_at: null, path: null, bytes: 0});
   });
   await page.locator('[data-task-id="different"]').waitFor({state: 'hidden'});
-  await page.getByRole('button', {name: '查看account_handle的作品', exact: true}).click();
+  await page.locator('.library-workspace [role=list]').getByRole('button', {name: '查看account_handle的作品', exact: true}).click();
   check(JSON.stringify(await workIds()) === JSON.stringify(['legacy']), 'legacy profile ignored a conflicting author identity from an unsubmitted preview');
   await works.getByLabel('任务操作', {exact: true}).focus();
   await page.keyboard.press('Shift+F10');

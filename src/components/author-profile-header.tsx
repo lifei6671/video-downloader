@@ -49,7 +49,7 @@ export function AuthorProfileHeader({ identity, source, tasks, platformName }: {
         {identity.platform !== 'douyin' && authorId && <div><dt>{identity.platform === 'telegram' ? '频道 ID' : '作者 ID'}</dt><dd>{authorId}</dd></div>}
         {counts.map(([field, label]) => {
           const count = profiles.find(item => item?.[field] != null)?.[field];
-          return count == null ? null : <div key={field}><dt>{label}</dt><dd className="tabular-nums">{field === 'follower_count' ? formatFollowers(count) : countFormat.format(count)}</dd></div>;
+          return count == null ? null : <div key={field}><dt>{label}</dt><dd className="tabular-nums">{field === 'following_count' ? countFormat.format(count) : formatFollowers(count)}</dd></div>;
         })}
         {age != null && <div><dt>年龄</dt><dd className="tabular-nums">{age} 岁</dd></div>}
         {labels.map(([field, label]) => {

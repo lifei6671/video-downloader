@@ -17,6 +17,7 @@ api.concurrency=async value=>{
   return structuredClone(settings);
 };
 api.settings=async()=>structuredClone(settings);
+api.cookie=async()=>'';
 api.tasks=async()=>[];
 api.subscribe=async()=>()=>{};
 api.backupSettings=async()=>null;

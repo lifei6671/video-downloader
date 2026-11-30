@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod browser_identity;
+pub mod douyin_browser;
 mod cover_store;
 pub mod desktop_core;
 pub mod files;
@@ -18,3 +19,8 @@ pub mod update_download;
 pub mod updates;
 
 mod telegram_reconnect;
+
+pub mod download_options;
+mod task_history;
+mod media_output;
+pub mod clipboard_links;

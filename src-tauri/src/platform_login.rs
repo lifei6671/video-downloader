@@ -11,6 +11,9 @@ use super::{error, AppCore};
 use yingqu_core::browser_identity::BrowserIdentity;
 use yingqu_core::settings::{AccountAuth, Settings};
 
+#[cfg(windows)]
+mod windows;
+
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 const WINDOW_LABEL: &str = "platform-login";
 
@@ -56,6 +59,13 @@ fn site(platform: &str) -> Option<Site> {
             // Xiaohongshu also issues web_session to anonymous visitors.
             auth_cookies: &["web_session", "id_token"],
         },
+        "youtube" => Site {
+            title: "登录 YouTube",
+            login_url: "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Dzh-CN%26next%3Dhttps%253A%252F%252Fwww.youtube.com%252F&hl=zh-CN",
+            cookie_url: "https://www.youtube.com/",
+            cookie_domains: &["www.youtube.com", "youtube.com"],
+            auth_cookies: &["SAPISID", "__Secure-3PAPISID"],
+        },
         "tiktok" => Site {
             title: "登录 TikTok",
             login_url: "https://www.tiktok.com/login/qrcode",
@@ -84,9 +94,26 @@ fn login_navigation(site: &Site, url: &tauri::Url) -> bool {
                 "www.douyin.com" => host == "sso.douyin.com",
                 "www.xiaohongshu.com" => host == "passport.xiaohongshu.com",
                 "www.bilibili.com" => host == "passport.bilibili.com",
+                "www.youtube.com" => matches!(
+                    host,
+                    "accounts.google.com"
+                        | "gds.google.com"
+                        | "accounts.youtube.com"
+                        | "consent.google.com"
+                        | "consent.youtube.com"
+                ),
                 _ => false,
             }
     })
+}
+
+fn session_navigation(site: &Site, url: &tauri::Url) -> bool {
+    if site.cookie_domains[0] == "www.youtube.com" {
+        // Google authentication may set cookies before redirecting back to YouTube.
+        https_host(url).is_some_and(|host| site.cookie_domains.contains(&host))
+    } else {
+        login_navigation(site, url)
+    }
 }
 
 fn cookie_path_matches(request: &str, path: &str) -> bool {
@@ -106,10 +133,10 @@ fn session_header(
     let mut applicable = cookies
         .iter()
         .filter(|cookie| {
-            cookie
-                .domain()
-                .is_some_and(|domain| site.cookie_domains.contains(&domain))
-                && cookie_path_matches(url.path(), cookie.path().unwrap_or_default())
+            cookie.domain().is_some_and(|domain| {
+                site.cookie_domains
+                    .contains(&domain.trim_start_matches('.'))
+            }) && cookie_path_matches(url.path(), cookie.path().unwrap_or_default())
                 && cookie
                     .expires_datetime()
                     .is_none_or(|time| time.unix_timestamp() > now)
@@ -171,29 +198,45 @@ async fn wait_for_session(
             _ = &mut deadline => return Err("PLATFORM_LOGIN_TIMEOUT"),
             _ = tick.tick() => {}
         }
-        let cookie_window = window.clone();
-        let url = url.clone();
-        let cookie_site = site.clone();
-        // WebView2 dispatches Cookie reads back to the UI thread.
-        let read = tokio::task::spawn_blocking(move || {
-            #[cfg(target_os = "macos")]
-            // WKWebView's URL lookup omits parent-domain cookies.
-            let cookies = cookie_window.cookies();
-            #[cfg(not(target_os = "macos"))]
-            let cookies = cookie_window.cookies_for_url(url.clone());
-            let cookies = cookies.map_err(|_| "PLATFORM_COOKIE_READ_FAILED")?;
+        #[cfg(windows)]
+        let read = async {
+            let cookies = windows::cookies(window, Some(url.clone())).await?;
             Ok::<_, &'static str>(session_header(
-                &cookie_site,
+                &site,
                 &cookies,
                 &url,
                 chrono::Utc::now().timestamp(),
             ))
-        });
+        };
+        #[cfg(not(windows))]
+        let read = {
+            let cookie_window = window.clone();
+            let url = url.clone();
+            let cookie_site = site.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    #[cfg(target_os = "macos")]
+                    // WKWebView's URL lookup omits parent-domain cookies.
+                    let cookies = cookie_window.cookies();
+                    #[cfg(not(target_os = "macos"))]
+                    let cookies = cookie_window.cookies_for_url(url.clone());
+                    let cookies = cookies.map_err(|_| "PLATFORM_COOKIE_READ_FAILED")?;
+                    Ok::<_, &'static str>(session_header(
+                        &cookie_site,
+                        &cookies,
+                        &url,
+                        chrono::Utc::now().timestamp(),
+                    ))
+                })
+                .await
+                .map_err(|_| "PLATFORM_COOKIE_READ_FAILED")?
+            }
+        };
         let header = tokio::select! {
             biased;
             _ = closed.wait_for(|closed| *closed) => return Ok(None),
             _ = &mut deadline => return Err("PLATFORM_LOGIN_TIMEOUT"),
-            result = read => result.map_err(|_| "PLATFORM_COOKIE_READ_FAILED")??,
+            result = read => result?,
         };
         if let Some(header) = header {
             let identity = tokio::select! {
@@ -237,7 +280,7 @@ async fn browser_identity(
         .url
         .parse()
         .map_err(|_| "PLATFORM_LOGIN_DEVICE_FAILED")?;
-    if !login_navigation(site, &url) {
+    if !session_navigation(site, &url) {
         return Ok(None);
     }
     if let Some(identity) = &reading.identity {
@@ -284,9 +327,25 @@ fn build_login_window(
         .map_err(|_| "PLATFORM_LOGIN_WINDOW_FAILED")?
         .center()
         .on_navigation(move |url| {
-            clear && url.as_str() == "about:blank" || login_navigation(&navigation_site, url)
+            let allowed =
+                clear && url.as_str() == "about:blank" || login_navigation(&navigation_site, url);
+            #[cfg(debug_assertions)]
+            if navigation_site.cookie_domains[0] == "www.youtube.com" {
+                eprintln!(
+                    "YouTube login navigation: scheme={} host={} allowed={allowed}",
+                    url.scheme(),
+                    url.host_str().unwrap_or("")
+                );
+            }
+            allowed
         })
         .on_new_window(move |url, _| {
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "Platform login popup denied: scheme={} host={}",
+                url.scheme(),
+                url.host_str().unwrap_or("")
+            );
             if matches!(
                 https_host(&url),
                 Some("rule.tencent.com" | "privacy.qq.com")
@@ -312,12 +371,26 @@ fn build_login_window(
 
 fn should_clear_cookie(site: &Site, cookie: &Cookie<'_>, auth_only: bool) -> bool {
     let domain = cookie.domain().unwrap_or_default().trim_start_matches('.');
-    site.cookie_domains
-        .iter()
-        .any(|root| domain == *root || domain.ends_with(&format!(".{root}")))
-        && (!auth_only || site.auth_cookies.contains(&cookie.name()))
+    let youtube_google = !auth_only
+        && site.cookie_domains[0] == "www.youtube.com"
+        && (domain == "google.com" || domain.ends_with(".google.com"));
+    youtube_google
+        || site.cookie_domains.iter().any(|root| {
+            (domain == *root || domain.ends_with(&format!(".{root}")))
+                && (!auth_only || site.auth_cookies.contains(&cookie.name()))
+        })
 }
 
+#[cfg(windows)]
+async fn remove_site_cookies(
+    window: &WebviewWindow,
+    site: std::sync::Arc<Site>,
+    auth_only: bool,
+) -> Result<(), &'static str> {
+    windows::clear(window, site, auth_only).await
+}
+
+#[cfg(not(windows))]
 async fn remove_site_cookies(
     window: &WebviewWindow,
     site: std::sync::Arc<Site>,
@@ -376,9 +449,10 @@ pub(super) async fn login_platform(
         }
     });
     let result = async {
-        // Force a fresh authentication result while retaining device cookies and
-        // LocalStorage. A stale persisted session must not close the login page.
-        remove_site_cookies(&window, site.clone(), true).await?;
+        // YouTube also needs Google SSO cleared to permit choosing a new account.
+        // Other sites retain device cookies; every platform keeps LocalStorage.
+        let auth_only = platform != "youtube";
+        remove_site_cookies(&window, site.clone(), auth_only).await?;
         window
             .navigate(
                 site.login_url
@@ -561,7 +635,121 @@ mod tests {
                 );
             }
         }
-        assert!(site("youtube").is_none());
+        assert!(site("telegram").is_none());
+    }
+
+    #[test]
+    fn youtube_waits_for_return_and_restricts_google_redirects() {
+        let site = site("youtube").unwrap();
+        for origin in [
+            "www.youtube.com",
+            "youtube.com",
+            "accounts.google.com",
+            "gds.google.com",
+            "accounts.youtube.com",
+            "consent.google.com",
+            "consent.youtube.com",
+        ] {
+            let url = format!("https://{origin}/fixture").parse().unwrap();
+            assert!(login_navigation(&site, &url), "{origin}");
+            assert_eq!(
+                session_navigation(&site, &url),
+                site.cookie_domains.contains(&origin),
+                "{origin}"
+            );
+        }
+        for url in [
+            "https://google.com/",
+            "https://accounts.google.com.evil.test/",
+            "https://gds.google.com.evil.test/",
+            "http://gds.google.com/",
+            "https://gds.google.com:8443/",
+            "https://evil.youtube.com/",
+            "http://accounts.google.com/",
+            "https://user@www.youtube.com/",
+            "https://accounts.google.com:8443/",
+        ] {
+            assert!(!login_navigation(&site, &url.parse().unwrap()), "{url}");
+            assert!(!session_navigation(&site, &url.parse().unwrap()), "{url}");
+        }
+    }
+
+    #[test]
+    fn youtube_exports_only_valid_youtube_cookies_with_either_login_marker() {
+        let site = site("youtube").unwrap();
+        let url = site.cookie_url.parse().unwrap();
+        for marker in site.auth_cookies {
+            let mut cookies = vec![
+                Cookie::parse(format!("{marker}=google-only; Domain=.google.com; Path=/")).unwrap(),
+                Cookie::parse(format!("{marker}=expired; Domain=.youtube.com; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT")).unwrap(),
+                Cookie::parse(format!("{marker}=other-path; Domain=www.youtube.com; Path=/signin")).unwrap(),
+                Cookie::parse("PREF=fixture; Domain=.youtube.com; Path=/").unwrap(),
+            ];
+            assert!(
+                session_header(&site, &cookies, &url, 2).is_none(),
+                "{marker}"
+            );
+            cookies.push(
+                Cookie::build((*marker, "youtube-session"))
+                    .domain(".youtube.com")
+                    .path("/")
+                    .secure(true)
+                    .http_only(true)
+                    .build(),
+            );
+            let header = session_header(&site, &cookies, &url, 2).unwrap();
+            assert!(
+                header.contains(&format!("{marker}=youtube-session"))
+                    && header.contains("PREF=fixture"),
+                "{marker}"
+            );
+            assert!(
+                !header.contains("google-only")
+                    && !header.contains("expired")
+                    && !header.contains("other-path"),
+                "{marker}"
+            );
+        }
+    }
+
+    #[test]
+    fn youtube_clears_google_sso_without_clearing_other_platforms() {
+        let site = site("youtube").unwrap();
+        for domain in [
+            ".youtube.com",
+            "www.youtube.com",
+            ".google.com",
+            "accounts.google.com",
+            "consent.youtube.com",
+        ] {
+            let cookie = Cookie::build(("SID", "fixture"))
+                .domain(domain)
+                .path("/")
+                .build();
+            assert!(should_clear_cookie(&site, &cookie, false), "{domain}");
+        }
+        for domain in [
+            "google.com.evil.test",
+            ".tencent.com",
+            "www.douyin.com",
+            "notgoogle.com",
+        ] {
+            let cookie = Cookie::build(("SID", "fixture"))
+                .domain(domain)
+                .path("/")
+                .build();
+            assert!(!should_clear_cookie(&site, &cookie, false), "{domain}");
+        }
+        let google = Cookie::build(("SAPISID", "fixture"))
+            .domain(".google.com")
+            .path("/")
+            .build();
+        assert!(!should_clear_cookie(&site, &google, true));
+        assert!(!should_clear_cookie(
+            &super::site("douyin").unwrap(),
+            &google,
+            false
+        ));
     }
 
     #[test]

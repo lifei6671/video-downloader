@@ -1,3 +1,4 @@
+import { SettingsRow } from '@/components/settings-group';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, errorText, type Settings, type Profile, type BackupSettings, type TelegramStorageChannel, type TelegramStorageStatus } from '@/api';
 import { Button } from '@/components/ui/button';
@@ -12,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 const networkError = (code: string) => ['TELEGRAM_CONNECTION_ERROR', 'TELEGRAM_TIMEOUT', 'TELEGRAM_NOT_CONNECTED', 'TELEGRAM_TRANSFER_TIMEOUT', 'BACKUP_NETWORK_ERROR'].includes(code);
 
-export function TelegramStorageSettings({ space, name, connected, saving, actions, accountOnly = false, active = true, network, networkSaved }: { network?: Profile; networkSaved?: (value: Settings) => void; active?: boolean; accountOnly?: boolean; space?: BackupSettings; name?: string; connected?: (value: BackupSettings) => Promise<void>; saving?: (value: boolean) => void; actions?: ReactNode }) {
+export function TelegramStorageSettings({ space, name, connected, saving, actions, accountOnly = false, active = true, network, networkSaved, onStatusChange }: { onStatusChange?: (value: TelegramStorageStatus) => void; network?: Profile; networkSaved?: (value: Settings) => void; active?: boolean; accountOnly?: boolean; space?: BackupSettings; name?: string; connected?: (value: BackupSettings) => Promise<void>; saving?: (value: boolean) => void; actions?: ReactNode }) {
   const purpose = accountOnly ? 'download' : 'backup';
   const [status, setStatus] = useState<TelegramStorageStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -67,6 +68,7 @@ export function TelegramStorageSettings({ space, name, connected, saving, action
   function receiveStatus(value: TelegramStorageStatus) {
     const previous = currentStatus.current;
     currentStatus.current = value; setStatus(value);
+    onStatusChange?.(value);
     if (value.phase !== 'password') setPassword('');
     if (value.phase !== 'ready' || previous?.account?.id !== value.account?.id) {
       setChannels([]); setChannel(''); setChannelsLoaded(false); autoChannels.current = '';
@@ -179,10 +181,10 @@ export function TelegramStorageSettings({ space, name, connected, saving, action
     {!status && !error && <p role="status" className="flex items-center gap-2 text-sm"><Spinner />正在读取账号…</p>}
     {status && !status.configured && <p role="status" className="text-sm text-muted-foreground">此构建尚未配置 Telegram 应用身份。</p>}
     {(status?.configured || space) && <>
-      {phase === 'ready' && status?.account && <Field><FieldLabel>登录账号</FieldLabel><p className="text-sm break-words">{status.account.name || status.account.id}</p></Field>}
-      {space?.telegram && status?.account?.id !== space.telegram.account_id && <Field><FieldLabel>绑定账号</FieldLabel><p className="text-sm break-words">{space.telegram.account_id}</p></Field>}
+      {phase === 'ready' && status?.account && <SettingsRow label="登录账号"><span>{status.account.name||status.account.id}</span></SettingsRow>}
+      {space?.telegram && status?.account?.id !== space.telegram.account_id && <SettingsRow label="绑定账号"><span>{space.telegram.account_id}</span></SettingsRow>}
       {space?.telegram && phase === 'ready' && status?.account?.id !== space.telegram.account_id && <p role="alert" className="text-sm text-destructive">当前登录账号与此备份空间不匹配。</p>}
-      {space && <Field><FieldLabel>私有频道</FieldLabel><p className="text-sm break-words">{channelTitle || `频道 ${space.telegram?.channel_id}`}</p></Field>}
+      {space && <SettingsRow label="私有频道"><span>{channelTitle||`频道 ${space.telegram?.channel_id}`}</span></SettingsRow>}
       {phase === 'ready' && status?.account ? <>
         <div className="flex flex-wrap gap-2">{!accountOnly && !space && (!channelsLoaded || error) && !busy && <Button type="button" variant="outline" onClick={() => void loadChannels()}>重新读取频道</Button>}
           <Button type="button" variant="outline" disabled={!!busy} onClick={() => startQr(true)}>切换其他账号</Button>
@@ -194,10 +196,10 @@ export function TelegramStorageSettings({ space, name, connected, saving, action
           <Button type="button" variant="outline" disabled={!!busy} onClick={() => startQr(true)}>切换其他账号</Button>
         </> : ['qr', 'password'].includes(phase ?? '') && <Button type="button" variant="outline" onClick={() => setLoginOpen(true)}>继续登录</Button>}
       </div>}
-      {!accountOnly && !space && <Field><FieldLabel id="telegram-storage-channel-label">私有频道<span aria-hidden="true" className="backup-required-mark text-destructive" /></FieldLabel><Select value={channel} disabled={!!busy || phase !== 'ready' || !channels.length} onValueChange={setChannel}>
+      {!accountOnly && !space && <SettingsRow label={<>私有频道<span aria-hidden="true" className="backup-required-mark text-destructive"/></>} labelId="telegram-storage-channel-label"><Select value={channel} disabled={!!busy || phase !== 'ready' || !channels.length} onValueChange={setChannel}>
         <SelectTrigger ref={channelInput} aria-labelledby="telegram-storage-channel-label"><SelectValue placeholder={busy === 'channels' ? '正在读取频道…' : '选择私有频道'} /></SelectTrigger>
         <SelectContent>{channels.map(value => <SelectItem key={value.id} value={value.id}>{value.title}{value.can_post ? '' : '（只读）'}</SelectItem>)}</SelectContent>
-      </Select></Field>}
+      </Select></SettingsRow>}
       {connected && <div className="flex flex-wrap gap-2">
         <Button type="button" className="min-w-28" aria-busy={busy === 'connect'} disabled={!!busy || !status?.configured || !!space?.telegram && phase === 'ready' && status?.account?.id !== space.telegram.account_id || !space && (phase !== 'ready' || !channel)} onClick={() => void connectSpace()}>{busy === 'connect' && <Spinner aria-hidden="true" />}{space ? '重新连接' : '保存配置'}</Button>
         {!space && <TelegramDatabaseRestore telegram={phase === 'ready' && status?.account && channel ? { account_id: status.account.id, channel_id: channel } : null} disabled={!!busy} />}

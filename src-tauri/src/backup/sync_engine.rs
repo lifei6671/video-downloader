@@ -263,6 +263,11 @@ pub fn fields(asset: &Asset) -> FieldPatch {
         source["kind"] = "image_album".into();
         source["album_files"] = m["album_files"].clone();
     }
+    for field in ["description", "output_preset", "output_container", "output_audio"] {
+        if let Some(value) = m.get(field) {
+            source[field] = value.clone();
+        }
+    }
     if let Some((field, value)) = super::model::publication_field(m) {
         source[field] = value;
     }
@@ -491,7 +496,9 @@ impl SyncEngine {
         let count = assets.len();
         self.core.backup_db(|db| {
             let tx = db.unchecked_transaction()?;
-            for asset in assets { import_asset(&tx,scope,&asset)?; }
+            for asset in assets {
+                import_asset(&tx, scope, &asset)?;
+            }
             tx.commit()?;
             Ok(())
         })?;
@@ -716,7 +723,8 @@ impl SyncEngine {
                 .context("BACKUP_HASH_PENDING")?;
             let path = capture.asset.path.clone().context("FILE_MISSING")?;
             let album = super::album::is_album(&capture.asset);
-            let direct_album = album && self.provider.scope().provider_type == ProviderType::Telegram;
+            let direct_album =
+                album && self.provider.scope().provider_type == ProviderType::Telegram;
             let packed = if album && !direct_album {
                 let files = super::album::files(&capture.asset.metadata)?;
                 let cancel = self.core.backup_cancellation();
@@ -751,7 +759,7 @@ impl SyncEngine {
                 .upload_source(
                     operation,
                     "video",
-                    if album {
+                    if album || matches!(container.as_str(), "mp3" | "aac" | "flac") {
                         None
                     } else {
                         VideoAttributes::from_metadata(&capture.asset.metadata)
@@ -925,23 +933,25 @@ impl SyncEngine {
         };
         let direct_album = container == "album";
         let source = MediaSource {
-                video,
-                base_revision: payload["capture"]["baseline"]["revision"].as_u64(),
-                recreate_revision: payload["capture"]["pending"]["recreate_revision"].as_u64(),
-                asset_id: remote.into(),
-                kind: kind.into(),
-                path,
-                bytes,
-                sha256,
-                container,
-                operation_id: operation.into(),
-                device_id: device.into(),
-                control: Some(Arc::new(control)),
-            };
+            video,
+            base_revision: payload["capture"]["baseline"]["revision"].as_u64(),
+            recreate_revision: payload["capture"]["pending"]["recreate_revision"].as_u64(),
+            asset_id: remote.into(),
+            kind: kind.into(),
+            path,
+            bytes,
+            sha256,
+            container,
+            operation_id: operation.into(),
+            device_id: device.into(),
+            control: Some(Arc::new(control)),
+        };
         let upload = if direct_album {
             let files = super::album::files(&payload["capture"]["asset"]["metadata"])?;
             self.provider.upload_album(source, files, persisted)
-        } else { self.provider.upload_media(source, persisted) };
+        } else {
+            self.provider.upload_media(source, persisted)
+        };
         tokio::pin!(upload);
         // The queue independently checks cancellation every 100 ms. UI polling is
         // once per second; changed progress needs only a small durable row update.
@@ -996,8 +1006,17 @@ pub fn import_asset(db: &Connection, scope: &Scope, remote: &RemoteAsset) -> Res
     if !snapshot.deleted {
         let source = snapshot.fields.get("source");
         let album = source.is_some_and(|s| s["kind"] == "image_album");
-        if album { super::album::files(source.context("BACKUP_INVALID_ALBUM")?)?; }
-        if album != snapshot.media.as_ref().is_some_and(|m| matches!(m.container.as_str(), "tar" | "album")) { bail!("BACKUP_INVALID_ALBUM"); }
+        if album {
+            super::album::files(source.context("BACKUP_INVALID_ALBUM")?)?;
+        }
+        if album
+            != snapshot
+                .media
+                .as_ref()
+                .is_some_and(|m| matches!(m.container.as_str(), "tar" | "album"))
+        {
+            bail!("BACKUP_INVALID_ALBUM");
+        }
         if let Some(reference) = snapshot.media.as_ref().filter(|r| r.container == "album") {
             super::album::validate_reference(
                 reference,
@@ -1632,7 +1651,9 @@ pub async fn maintenance_once(
 }
 async fn maintenance_loop(core: Arc<Core>, mut cancel: tokio::sync::watch::Receiver<bool>) {
     while !*cancel.borrow() {
-        if let Err(error) = maintenance_once(&mut cancel, super::spaces::cleanup_probes(&core)).await {
+        if let Err(error) =
+            maintenance_once(&mut cancel, super::spaces::cleanup_probes(&core)).await
+        {
             if error.to_string() != "CANCELED" {
                 eprintln!("backup probe maintenance: {error}");
             }

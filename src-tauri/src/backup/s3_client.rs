@@ -165,6 +165,9 @@ fn content_type(key: &str) -> &'static str {
     {
         "json" => "application/json",
         "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        "aac" => "audio/aac",
+        "flac" => "audio/flac",
         "mov" => "video/quicktime",
         "mkv" => "video/matroska",
         "webm" => "video/webm",

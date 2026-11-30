@@ -29,8 +29,10 @@ fn default_resolver() -> String {
 impl Video {
     pub fn validate(&self) -> Result<()> {
         if self.platform == "bilibili" {
-            if self.kind != "video" || self.resolver != "yt-dlp"
-                || !valid_bilibili_identity(&self.video_id, &self.canonical_url) {
+            if self.kind != "video"
+                || self.resolver != "yt-dlp"
+                || !valid_bilibili_identity(&self.video_id, &self.canonical_url)
+            {
                 bail!("INVALID_ENGINE_RESULT");
             }
             return Ok(());
@@ -120,13 +122,30 @@ pub(crate) fn valid_weixin_share(raw: &str) -> bool {
 }
 
 pub(crate) fn valid_bilibili_identity(id: &str, raw: &str) -> bool {
-    let Some((bvid, page)) = id.rsplit_once("_p") else { return false; };
-    if bvid.len() != 12 || !bvid.starts_with("BV") || !bvid[2..].bytes().all(|b| b.is_ascii_alphanumeric())
-        || page.is_empty() || page.len() > 4 || page.starts_with('0') || !page.bytes().all(|b| b.is_ascii_digit()) { return false; }
-    let Ok(url) = url::Url::parse(raw) else { return false; };
-    url.scheme() == "https" && url.host_str() == Some("www.bilibili.com")
-        && url.username().is_empty() && url.password().is_none() && url.port().is_none() && url.fragment().is_none()
-        && url.path() == format!("/video/{bvid}/") && url.query() == Some(format!("p={page}").as_str())
+    let Some((bvid, page)) = id.rsplit_once("_p") else {
+        return false;
+    };
+    if bvid.len() != 12
+        || !bvid.starts_with("BV")
+        || !bvid[2..].bytes().all(|b| b.is_ascii_alphanumeric())
+        || page.is_empty()
+        || page.len() > 4
+        || page.starts_with('0')
+        || !page.bytes().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str() == Some("www.bilibili.com")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+        && url.path() == format!("/video/{bvid}/")
+        && url.query() == Some(format!("p={page}").as_str())
 }
 
 #[derive(Serialize)]
@@ -184,6 +203,19 @@ pub(crate) fn finalize_to_with(
     path: &Path,
     commit: impl FnOnce(&Path, u64) -> Result<()>,
 ) -> Result<Downloaded> {
+    let (source, size) = validate_staged(video, result, staging)?;
+    commit(&source, size)?;
+    Ok(Downloaded {
+        path: path.to_owned(),
+        bytes: size,
+    })
+}
+
+pub(crate) fn validate_staged(
+    video: &Video,
+    result: &Value,
+    staging: &Path,
+) -> Result<(PathBuf, u64)> {
     video.validate()?;
     if result["platform"] != video.platform || result["video_id"] != video.video_id {
         bail!("INVALID_ENGINE_RESULT");
@@ -191,7 +223,7 @@ pub(crate) fn finalize_to_with(
     let container = result["container"]
         .as_str()
         .context("INVALID_ENGINE_RESULT")?;
-    if !matches!(container, "mp4" | "webm")
+    if !matches!(container, "mp4" | "webm" | "mkv" | "mp3" | "aac" | "flac")
         && !(video.platform == "telegram" && matches!(container, "mov" | "mkv"))
     {
         bail!("INVALID_MEDIA_CONTENT");
@@ -230,11 +262,7 @@ pub(crate) fn finalize_to_with(
     }
     file.sync_all().context("IO_ERROR")?;
     drop(file);
-    commit(&source, size)?;
-    Ok(Downloaded {
-        path: path.to_owned(),
-        bytes: size,
-    })
+    Ok((source, size))
 }
 
 pub(crate) fn video_header_valid(container: &str, head: &[u8]) -> bool {
@@ -242,6 +270,15 @@ pub(crate) fn video_header_valid(container: &str, head: &[u8]) -> bool {
         "mp4" => head.get(4..8) == Some(b"ftyp"),
         "mov" => matches!(head.get(4..8), Some(b"ftyp" | b"moov" | b"mdat" | b"wide")),
         "webm" | "mkv" => head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]),
+        "mp3" => {
+            head.starts_with(b"ID3")
+                || head.first() == Some(&0xff)
+                    && head
+                        .get(1)
+                        .is_some_and(|b| b & 0xe0 == 0xe0 && b & 0x06 != 0)
+        }
+        "aac" => head.first() == Some(&0xff) && head.get(1).is_some_and(|b| b & 0xf6 == 0xf0),
+        "flac" => head.starts_with(b"fLaC"),
         _ => false,
     }
 }
@@ -535,13 +572,21 @@ mod tests {
     #[test]
     fn bilibili_identity_binds_bv_and_part_to_a_single_official_url() {
         use super::*;
-        let mut video = Video { platform:"bilibili".into(),video_id:"BV13XH56SEYt_p1".into(),
-            canonical_url:"https://www.bilibili.com/video/BV13XH56SEYt/?p=1".into(),kind:"video".into(),resolver:"yt-dlp".into() };
+        let mut video = Video {
+            platform: "bilibili".into(),
+            video_id: "BV13XH56SEYt_p1".into(),
+            canonical_url: "https://www.bilibili.com/video/BV13XH56SEYt/?p=1".into(),
+            kind: "video".into(),
+            resolver: "yt-dlp".into(),
+        };
         video.validate().unwrap();
-        for url in ["https://www.bilibili.com/video/BV13XH56SEYt/?p=2",
+        for url in [
+            "https://www.bilibili.com/video/BV13XH56SEYt/?p=2",
             "https://www.bilibili.com.evil.test/video/BV13XH56SEYt/?p=1",
-            "https://www.bilibili.com/video/BV13XH56SEYt/?p=1&SESSDATA=fixture"] {
-            video.canonical_url = url.into(); assert!(video.validate().is_err());
+            "https://www.bilibili.com/video/BV13XH56SEYt/?p=1&SESSDATA=fixture",
+        ] {
+            video.canonical_url = url.into();
+            assert!(video.validate().is_err());
         }
     }
     use super::*;
