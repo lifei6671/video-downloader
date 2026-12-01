@@ -19,7 +19,7 @@ import { PlatformIcon } from '@/components/platform-icon';
 import { bytes } from '@/lib/format-bytes';
 import { PlatformAuthSettings, type AccountAuthActions } from '@/components/platform-auth';
 import { BackupSettingsForm } from '@/components/backup-settings';
-import { backupAssetStatus, backupDeletion, BackupDeleteProgress, BackupRestoreProgress, BackupAssetCoverBadge, UnifiedTaskBadge, BackupCardAction, backupCardStatus, BackupTaskStatus, BackupTaskFeedback, BackupTransferMenuItems, BackupAssetRow, BackupAssetDetails, BackupDetailSection, InspectorBackupBadge, canPlayBackupAsset, useBackupTasks } from '@/components/backup-tasks';
+import { backupAssetStatus, backupDeletion, BackupDeleteProgress, BackupRestoreProgress, BackupAssetCoverBadge, UnifiedTaskBadge, BackupCardAction, backupCardStatus, BackupTaskStatus, BackupTaskFeedback, BackupTransferMenuItems, BackupAssetRow, BackupAssetDetails, BackupDetailSection, InspectorBackupBadge, canPlayBackupAsset, canReleaseLocalCopy, useBackupTasks } from '@/components/backup-tasks';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, Download, Play, ListVideo, ListX, CircleCheck, CircleX, Settings as SettingsIcon, Link, Link2, Folder, FolderOpen, Film, Eye, EyeOff, Copy, ClipboardPaste, AlertCircle, HardDrive, Search, RotateCcw, Trash2, Info, KeyRound, PackageCheck, Monitor, CalendarClock, Images, Maximize2, Minimize2, MoreHorizontal, FileText, X } from 'lucide-react';
@@ -1374,6 +1374,13 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       }
     });
   }
+  async function releaseTaskCopy(task: Task) {
+    await api.releaseAsset(task.asset_id!);
+    const snapshot = await api.tasks();
+    setTasks(old => mergeTasks(old, snapshot, removedIds.current));
+    await backup.reload();
+    toast.success('本机副本已释放');
+  }
   async function parse(event?: React.FormEvent, sourceOverride?: string) {
     const source=sourceOverride??input;
     event?.preventDefault();
@@ -1595,14 +1602,8 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         ? playTaskEntry(task, returnFocus, 0)
         : { kind: 'task', id: task.id, returnFocus, streamStep: 0 })
       : undefined;
-    const releaseLocalCopy = member?.remote_state === 'backed_up' && !member.remote_deleted ? () => {
-      void run(async () => {
-        await api.releaseAsset(task.asset_id!);
-        const snapshot = await api.tasks();
-        setTasks(old => mergeTasks(old, snapshot, removedIds.current));
-        toast.success('本机副本已释放');
-      });
-    } : undefined;
+    const releaseLocalCopy = task.asset_id && canReleaseLocalCopy(backup,task.asset_id)
+      ? () => { void runTaskAction(task.id,()=>releaseTaskCopy(task)); } : undefined;
     return <TaskMoreMenu removeLabel={page==='tasks'&&!activeAuthor?'从素材库移除':undefined} removeAction={page==='download'&&children===undefined?(inline?'hidden':task.status==='failed'?'button':'menu'):'menu'} locateMaterial={task.status==='completed'&&page==='download'?()=>showMaterial(task):undefined} openSource={task.video?.canonical_url||task.telegram_link?()=>{void run(()=>api.openSourceLink(task.video?.canonical_url??task.telegram_link!));}:undefined} stream={stream} children={children} backupActions={task.asset_id ? <BackupTransferMenuItems backup={backup} assetId={task.asset_id} context={children !== undefined} /> : undefined} coverActions={coverActions} task={task} play={canPlayTask(task) ? () => {if(inline)setInlinePlayback(task.id);else playTask(task);} : undefined} deleteBackup={deleteFromBackup} release={releaseLocalCopy} busy={busy || !!deleting || waitingTaskActions.has(task.id)} waitingCancel={waitingTaskActions.has(task.id) ? () => { void api.cancel(task.id).catch(reportActionError); } : undefined} cancel={taskListPage && ['parsing','ready','queued','downloading'].includes(task.status) ? returnFocus => requestCancel(task, returnFocus) : undefined} transcript={task.status === 'completed' && task.video?.kind !== 'image_album' && (!task.file_missing || videoTranscripts.values[task.id]?.has_result || !!asset && (asset.has_transcript || asset.in_current_space !== false && !asset.remote_deleted)) ? { label: videoTranscripts.values[task.id]?.state === 'running' ? '正在提取文案' : videoTranscripts.values[task.id]?.has_result || asset?.has_transcript ? '查看文案' : '提取文案', open: returnFocus => videoTranscripts.open(task.id, returnFocus) } : undefined} reveal={() => { void run(() => api.reveal(task.id)); }} copy={() => { void run(async() => {await navigator.clipboard.writeText(task.video?.canonical_url ?? task.telegram_link!);toast.success('原链接已复制');}); }} copyPath={() => { void run(async () => { await navigator.clipboard.writeText(displayPath(task.path)); toast.success('本地地址已复制'); }); }} remove={() => { if(page==='tasks'&&!activeAuthor)removeLibraryRecord(`task:${task.id}`);else void runTaskAction(task.id, () => removeTask(task.id)); }} deleteFile={deleteUnavailable ? undefined : deleteFromBackup ? () => { void backup.deleteAsset(task.asset_id!); } : () => { void runTaskAction(task.id, () => removeTask(task.id, true)); }} />;
   }
   function discardAction(task: Task) {
@@ -1779,6 +1780,8 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     const weixinTask = task.video?.platform === 'weixin' || task.id === selected && isWeixinShare(resolveSource);
     const actionBlocked = busy || waitingTaskActions.has(task.id) || !!(task.asset_id && backupDeletion(backup, task.asset_id));
     const linkedAsset = backup.assetsById.get(task.asset_id ?? '');
+    const releaseLocal = !!backupSettings?.enabled && !!linkedAsset && linkedAsset.in_current_space !== false;
+    const localDeleteBlocked = !backup.settingsLoaded || releaseLocal && !canReleaseLocalCopy(backup,task.asset_id!);
     const transcriptAvailable = !task.file_missing || videoTranscripts.values[task.id]?.has_result || !!linkedAsset && (linkedAsset.has_transcript || linkedAsset.in_current_space !== false && !linkedAsset.remote_deleted);
     const source = taskSourceUrl(task);
     const isAlbum = task.video?.kind === 'image_album';
@@ -1813,7 +1816,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         {task.status==='completed'&&!isAlbum&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label={videoTranscripts.values[task.id]?.has_result?'查看文案':'提取文案'} disabled={actionBlocked||!transcriptAvailable} onClick={event=>videoTranscripts.open(task.id,event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>视频文案</TooltipContent></Tooltip>}
         {page!=='tasks'&&task.asset_id&&<BackupTaskStatus backup={backup} assetId={task.asset_id}/>}
         {page==='tasks'&&!activeAuthor?<><Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="从素材库移除" disabled={actionBlocked} onClick={()=>removeLibraryRecord(`task:${task.id}`)}><ListX/></Button></TooltipTrigger><TooltipContent>从素材库移除</TooltipContent></Tooltip>
-          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label={isAlbum?'删除本地图集':'删除本地视频'} disabled={actionBlocked||task.file_missing} onClick={()=>void runTaskAction(task.id,()=>removeTask(task.id,true))}><Trash2/></Button></TooltipTrigger><TooltipContent>{isAlbum?'删除本地图集':'删除本地视频'}</TooltipContent></Tooltip></>:taskMenu(task,undefined,undefined,true)}
+          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label={isAlbum?'删除本地图集':'删除本地视频'} disabled={actionBlocked||task.file_missing||localDeleteBlocked} onClick={()=>void runTaskAction(task.id,()=>releaseLocal?releaseTaskCopy(task):removeTask(task.id,true))}><Trash2/></Button></TooltipTrigger><TooltipContent>{isAlbum?'删除本地图集':'删除本地视频'}</TooltipContent></Tooltip></>:taskMenu(task,undefined,undefined,true)}
         </>}
         {page==='download'&&<Tooltip><TooltipTrigger asChild><Button className="inspector-remove" size="icon" variant="ghost" aria-label="移除下载记录" disabled={actionBlocked} onClick={()=>void runTaskAction(task.id,async()=>{const retained=task.status==='completed'?(await removeTask(task.id),null):await api.discard(task.id);if(retained)setTasks(old=>mergeTasks(old,[retained],removedIds.current));else if(task.status!=='completed')removeTasks([task.id]);})}><Trash2/></Button></TooltipTrigger><TooltipContent>从下载列表移除</TooltipContent></Tooltip>}
       </div>

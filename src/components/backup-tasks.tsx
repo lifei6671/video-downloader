@@ -225,6 +225,13 @@ export function useBackupTasks(active: boolean) {
 }
 export type BackupTasks = ReturnType<typeof useBackupTasks>;
 
+export function canReleaseLocalCopy(backup: BackupTasks, assetId: string) {
+  const asset = backup.assetsById.get(assetId);
+  return !!backup.settings?.enabled && !!asset && asset.in_current_space !== false
+    && asset.remote_state === 'backed_up' && !asset.remote_deleted && !!asset.path
+    && !asset.has_pending_local_changes;
+}
+
 export function InspectorBackupBadge({backup,assetId}: {backup:BackupTasks;assetId:string}) {
   const asset=backup.assetsById.get(assetId);
   if (!asset?.backup_locations?.length && asset?.remote_state!=='backed_up') return null;
@@ -533,7 +540,7 @@ function BackupAssetMenuItems({ asset, backup, transcript, context = false, play
     <BackupTransferMenuItems backup={backup} assetId={asset.asset_id} context={context} />
     {hasTransfers && <Separator />}
     <Item disabled={busy} onSelect={removeLibrary}><ListX />从素材库移除</Item>
-    {asset.in_current_space !== false && asset.remote_state === 'backed_up' && !asset.remote_deleted && asset.path && <Item onSelect={() => void backup.run(() => api.releaseAsset(asset.asset_id), '本机副本已释放')}><Trash2 />释放本机空间</Item>}
+    {canReleaseLocalCopy(backup,asset.asset_id) && <Item onSelect={() => void backup.run(() => api.releaseAsset(asset.asset_id), '本机副本已释放')}><Trash2 />释放本机空间</Item>}
     {asset.in_current_space !== false && backup.settings?.enabled && (backup.settings.provider_type !== 'telegram' || backup.settings.can_delete_owned_media) && !asset.remote_deleted && <Item variant="destructive" onSelect={() => void backup.deleteAsset(asset.asset_id)}><Trash2 />从当前同步库删除</Item>}
   </>;
 }
@@ -608,7 +615,7 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
       {asset.metadata.kind!=='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看文案" disabled={!!deletion} onClick={event=>openTranscript(event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>}
       {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={!!deletion} onClick={()=>void navigator.clipboard.writeText(source).then(()=>toast.success('原链接已复制')).catch(error=>toast.error(errorText(error)))}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
       <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="从素材库移除" disabled={busy||!!deletion} onClick={removeLibrary}><ListX/></Button></TooltipTrigger><TooltipContent>从素材库移除</TooltipContent></Tooltip>
-      {asset.path&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="删除本地副本" disabled={busy||!!deletion} onClick={()=>void backup.run(()=>api.releaseAsset(asset.asset_id),'本机副本已删除')}><Trash2/></Button></TooltipTrigger><TooltipContent>删除本地副本</TooltipContent></Tooltip>}
+      {asset.path&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="删除本地副本" disabled={busy||!!deletion||!canReleaseLocalCopy(backup,asset.asset_id)} onClick={()=>void backup.run(()=>api.releaseAsset(asset.asset_id),'本机副本已删除')}><Trash2/></Button></TooltipTrigger><TooltipContent>删除本地副本</TooltipContent></Tooltip>}
     </div>
     <DetailSection title="信息"><dl className="inspector-facts">
       <dt>来源</dt><dd>{source?<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={!!deletion} onClick={()=>void api.openSourceLink(source).catch(error=>toast.error(errorText(error)))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>{source}</TooltipContent></Tooltip>:platform}</dd><dt>格式</dt><dd>{assetFormat(asset)}</dd>

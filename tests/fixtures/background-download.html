@@ -567,5 +567,32 @@ if(scenario==='visual-list-media-actions') {
   api.backupAssets=async()=>[structuredClone(asset),{...structuredClone(asset),asset_id:'asset-video',task_id:movie.id,path:movie.path,metadata:structuredClone(movie.video),original_filename:'video.mp4'},{...structuredClone(asset),asset_id:'remote-video',task_id:null,path:'C:\\TestVideos\\remote.mp4',metadata:{...structuredClone(movie.video),title:'远端视频回归'},original_filename:'remote.mp4'},{...structuredClone(asset),asset_id:'remote-album',task_id:null,metadata:{...structuredClone(album.video),title:'远端图集回归',album_files:structuredClone(album.files)}}];api.backupOperations=async()=>[{operation_id:'media-op',space_id:space,asset_id:asset.asset_id,kind:'upload',state:'completed',phase:'completed',payload:{},attempt:1,last_error:null}];
   api.backupOperationEvents=async()=>structuredClone(events);
 }
+// Local-copy deletion regression: all file and remote actions stay in this fixture.
+const localCopyCase = new URLSearchParams(location.search).get('localCopyCase');
+if (localCopyCase && scenario === 'visual-list-media-actions') {
+  const settings = await api.backupSettings(), assets = await api.backupAssets(settings.space_id);
+  if (localCopyCase === 'disabled') settings.enabled = false;
+  if (localCopyCase === 'no-delete-permission') settings.can_delete_owned_media = false;
+  for (const asset of assets) {
+    if (localCopyCase === 'pending') asset.remote_state = 'pending';
+    if (localCopyCase === 'unsynced') asset.has_pending_local_changes = true;
+    if (localCopyCase === 'foreign') asset.in_current_space = false;
+  }
+  if (localCopyCase === 'ordinary') { assets.length = 0; for (const task of tasks) task.asset_id = null; }
+  api.backupSettings = async () => structuredClone(settings);
+  api.backupAssets = async () => structuredClone(assets);
+  api.releaseAsset = async id => {
+    control.calls.push({type:'release-local',id});
+    if (localCopyCase === 'verify-error') throw 'BACKUP_CHECKSUM_MISMATCH';
+    const asset = assets.find(asset => asset.asset_id === id); asset.path = null;
+    const task = tasks.find(task => task.asset_id === id);
+    if (task) { task.path = null; task.file_missing = true; task.revision++; listener(structuredClone(task)); }
+  };
+  api.deleteFile = async id => {
+    control.calls.push({type:'delete-file',id});
+    tasks = tasks.filter(task => task.id !== id); removedListener(id);
+  };
+  api.deleteAsset = async (spaceId,id) => { control.calls.push({type:'delete-remote',spaceId,id}); return 'explicit-remote-delete'; };
+}
 await import('/src/main');
 </script></body></html>

@@ -73,7 +73,7 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
       {menuRemovable && <Item disabled={busy} onSelect={remove}><ListX />{removeLabel}</Item>}
       {hasFile && release && <Item disabled={busy} onSelect={release}><Trash2 />释放本机空间</Item>}
       {deleteFile && (hasFile || deleteBackup) && <Item variant="destructive" disabled={busy} onSelect={deleteFile}>
-        <Trash2 />{task.video?.kind === 'image_album' ? '删除本地图集' : deleteBackup ? '从当前同步库删除' : '删除本地视频'}
+        <Trash2 />{deleteBackup ? '从当前同步库删除' : task.video?.kind === 'image_album' ? '删除本地图集' : '删除本地视频'}
       </Item>}
   </>;
   if (context) return <ContextMenu onOpenChange={open => {
