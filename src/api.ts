@@ -63,7 +63,8 @@ export interface Task { local_removed_images?:number[]; source_url?:string|null;
 export type AccountAuth = 'login' | 'manual';
 export interface BrowserIdentity { user_agent: string; client_hints: Record<string, string>; environment?: { platform: string; language: string; timezone: string; screen_width: number; screen_height: number; hardware_concurrency: number | null; device_memory: number | null } }
 export interface Profile { http_chunk_size?: number | null; bypass_proxy?: boolean; platform: string; user_agent: string; proxy: string | null; cookie_configured: boolean; login_configured?: boolean; account_auth?: AccountAuth | null; login_device?: BrowserIdentity }
-export interface Settings { output_preset?:OutputPreset; clipboard_monitor?:boolean; download_directory: string; filename_template: string; max_downloads: number; profiles: Profile[] }
+export interface GeneralPreferences { close_to_tray: boolean; auto_update: boolean }
+export interface Settings { general?: GeneralPreferences; output_preset?:OutputPreset; clipboard_monitor?:boolean; download_directory: string; filename_template: string; max_downloads: number; profiles: Profile[] }
 export interface FilenamePreview { path: string; segments: { text: string; variable: string | null }[] }
 export type TelegramPurpose = 'download' | 'backup';
 export interface BackupUpdate { telegram?: { account_id: string; channel_id: string } | null; create_library: boolean; cleanup_deleted_records: boolean; deleted_record_retention_days: number; display_name?: string; provider_type: 's3' | 'telegram'; profile: 'r2' | 's3' | 'telegram'; endpoint: string; bucket: string; prefix: string; region: string; path_style: boolean; enabled: boolean; credentials?: { access_key_id: string; secret_access_key: string } }
@@ -178,6 +179,11 @@ export const api = {
   setPlatformAuth: (platform: string, mode: AccountAuth, cookie?: string) => invoke<Settings>('set_platform_auth', { platform, mode, cookie }),
   openYoutubeLogin: () => invoke<void>('plugin:opener|open_url', { url: 'https://www.youtube.com/signin' }),
   checkForUpdates: () => invoke<UpdateCheck>('check_for_updates'),
+  availableUpdate: () => invoke<UpdateCheck | null>('get_available_update'),
+  subscribeAvailableUpdate: (callback: (update: UpdateCheck) => void) => listen<UpdateCheck>('update_available', event => callback(event.payload)),
+  launchAtStartup: () => invoke<boolean>('get_launch_at_startup'),
+  setLaunchAtStartup: (enabled: boolean) => invoke<boolean>('set_launch_at_startup', { enabled }),
+  generalPreferences: (preferences: Partial<GeneralPreferences>) => invoke<Settings>('set_general_preferences', { closeToTray: preferences.close_to_tray, autoUpdate: preferences.auto_update }),
   updateDownload: () => invoke<UpdateDownload | null>('get_update_download'),
   startUpdateDownload: (releaseTag: string) => invoke<UpdateDownload>('start_update_download', { releaseTag }),
   cancelUpdateDownload: (downloadId: string) => invoke<UpdateDownload>('cancel_update_download', { downloadId }),
@@ -483,6 +489,8 @@ const errors: Record<string, string> = {
   WEIXIN_MEDIA_PROTECTED: '当前视频受保护，无法保存为可播放文件',
   NETWORK_TARGET_REJECTED: '平台返回了不受支持的网络地址',
   CREDENTIAL_ERROR: '系统凭据存储不可用，配置未能读取或保存',
+  AUTOSTART_READ_FAILED: '无法读取开机启动设置，请重试',
+  AUTOSTART_SAVE_FAILED: '无法更改开机启动设置，请检查系统权限后重试',
   CREDENTIAL_CLEANUP_ERROR: '新配置已保存，但旧凭据清理失败',
   DATABASE_ERROR: '无法保存任务记录，请检查磁盘空间并重启应用',
   INTERRUPTED: '上次任务已中断，请重新解析并从头下载',

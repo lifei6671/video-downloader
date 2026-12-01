@@ -59,6 +59,8 @@ struct Inner {
     task: Option<JoinHandle<()>>,
     installer: Option<Installer>,
     revision: u64,
+    automatic_task: Option<JoinHandle<()>>,
+    available: Option<UpdateCheck>,
 }
 
 pub struct UpdateDownloads {
@@ -66,6 +68,33 @@ pub struct UpdateDownloads {
     current: String,
     inner: Mutex<Inner>,
     emit: Box<dyn Fn(&DownloadStatus) + Send + Sync>,
+    automatic_enabled: watch::Sender<bool>,
+}
+
+// Check immediately when enabled, then six hours after each completed attempt.
+const AUTOMATIC_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+
+async fn poll_updates<F, Fut>(mut enabled: watch::Receiver<bool>, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    loop {
+        let active = *enabled.borrow_and_update();
+        if active {
+            tokio::select! {
+                biased;
+                changed = enabled.changed() => { if changed.is_err() { return; } continue; }
+                () = check() => {}
+            }
+            tokio::select! {
+                changed = enabled.changed() => { if changed.is_err() { return; } }
+                () = tokio::time::sleep(AUTOMATIC_CHECK_INTERVAL) => {}
+            }
+        } else if enabled.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 fn cached_installer_version(name: &str) -> Option<semver::Version> {
@@ -142,7 +171,49 @@ impl UpdateDownloads {
             current,
             inner: Mutex::new(Inner::default()),
             emit: Box::new(emit),
+            automatic_enabled: watch::channel(false).0,
         })
+    }
+
+    pub fn start_automatic(
+        self: &Arc<Self>,
+        enabled: bool,
+        emit: impl Fn(&UpdateCheck) + Send + Sync + 'static,
+    ) {
+        self.automatic_enabled.send_replace(enabled);
+        let receiver = self.automatic_enabled.subscribe();
+        let manager = self.clone();
+        let mut inner = self.inner.lock().unwrap();
+        if inner.closing || inner.automatic_task.is_some() {
+            return;
+        }
+        inner.automatic_task = Some(tokio::spawn(async move {
+            poll_updates(receiver, || async {
+                match manager.check().await {
+                    Ok(update) if update.has_update => {
+                        manager.inner.lock().unwrap().available = Some(update.clone());
+                        emit(&update);
+                    }
+                    Ok(_) => {}
+                    Err(error) => eprintln!("Automatic update check failed: {error}"),
+                }
+            })
+            .await;
+        }));
+    }
+
+    pub fn set_automatic(&self, enabled: bool) {
+        self.automatic_enabled.send_if_modified(|current| {
+            if *current == enabled {
+                return false;
+            }
+            *current = enabled;
+            true
+        });
+    }
+
+    pub fn available(&self) -> Option<UpdateCheck> {
+        self.inner.lock().unwrap().available.clone()
     }
 
     pub async fn check(&self) -> Result<UpdateCheck, String> {
@@ -410,14 +481,18 @@ impl UpdateDownloads {
     }
 
     pub async fn shutdown(&self) {
-        let task = {
+        let (task, automatic_task) = {
             let mut inner = self.inner.lock().unwrap();
             inner.closing = true;
             if let Some(cancel) = &inner.cancel {
                 cancel.send_replace(true);
             }
-            inner.task.take()
+            (inner.task.take(), inner.automatic_task.take())
         };
+        if let Some(task) = automatic_task {
+            task.abort();
+            let _ = task.await;
+        }
         if let Some(task) = task {
             let _ = task.await;
         }
@@ -448,6 +523,59 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tokio::net::TcpListener;
+
+    #[tokio::test(start_paused = true)]
+    async fn automatic_updates_wait_until_enabled_repeat_and_stop_when_disabled() {
+        let (enabled, receiver) = watch::channel(false);
+        let (attempts, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let task = tokio::spawn(poll_updates(receiver, move || {
+            attempts.send(()).unwrap();
+            std::future::ready(())
+        }));
+        tokio::task::yield_now().await;
+        tokio::time::advance(AUTOMATIC_CHECK_INTERVAL * 2).await;
+        assert!(received.try_recv().is_err());
+        enabled.send_replace(true);
+        received.recv().await.unwrap();
+        tokio::time::advance(AUTOMATIC_CHECK_INTERVAL - Duration::from_secs(1)).await;
+        assert!(received.try_recv().is_err());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        received.recv().await.unwrap();
+        enabled.send_replace(false);
+        tokio::task::yield_now().await;
+        tokio::time::advance(AUTOMATIC_CHECK_INTERVAL * 2).await;
+        assert!(received.try_recv().is_err());
+        enabled.send_replace(true);
+        received.recv().await.unwrap();
+        drop(enabled);
+        task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn automatic_updates_cancel_inflight_check_on_disable() {
+        let (enabled, receiver) = watch::channel(true);
+        let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+        let (finished, mut finishes) = tokio::sync::mpsc::unbounded_channel();
+        let (release, waiting) = watch::channel(false);
+        let task = tokio::spawn(poll_updates(receiver, move || {
+            let mut waiting = waiting.clone();
+            let started = started.clone();
+            let finished = finished.clone();
+            async move {
+                started.send(()).unwrap();
+                waiting.changed().await.unwrap();
+                finished.send(()).unwrap();
+            }
+        }));
+        starts.recv().await.unwrap();
+        enabled.send_replace(false);
+        tokio::task::yield_now().await;
+        release.send_replace(true);
+        tokio::task::yield_now().await;
+        assert!(finishes.try_recv().is_err());
+        drop(enabled);
+        task.await.unwrap();
+    }
 
     fn checked() -> UpdateCheck {
         UpdateCheck {

@@ -844,6 +844,16 @@ body:has(.windows-titlebar) .stream-playback-dialog[data-slot="dialog-content"] 
 .nav-count { margin-left:auto; color:var(--gray-9); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums; }
 .nav-version { margin-left:auto; font-size:12px; color:var(--gray-9); }
 .workspace-sidebar-scroll { min-height:0; overflow-y:auto; flex:1; margin-top:24px; }
+.sidebar-update-notice { display:flex; flex:none; align-items:center; gap:4px; margin:12px 0; padding:4px; min-width:0; border:0.5px solid var(--border); border-radius:10px; background:var(--surface-subtle); }
+.sidebar-update-notice .sidebar-update-open[data-variant][data-size] { justify-content:flex-start; gap:8px; flex:1; min-width:0; height:auto; min-height:56px; padding:8px; border-radius:6px; }
+.sidebar-update-open>svg { color:var(--accent-text); flex:none; }
+.sidebar-update-open>span { display:flex; min-width:0; flex-direction:column; align-items:flex-start; gap:4px; }
+.sidebar-update-open strong { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; font-size:12px; line-height:18px; font-weight:600; }
+.sidebar-update-open>span>span { font-size:12px; line-height:18px; color:var(--accent-text); }
+.sidebar-update-notice .sidebar-update-close[data-variant][data-size] { flex:none; width:24px; height:24px; border-radius:6px; color:var(--on-surface-secondary); }
+.workspace-sidebar[data-collapsed] .sidebar-update-notice { width:32px; padding:0; flex-direction:column; border-color:transparent; background:transparent; }
+.workspace-sidebar[data-collapsed] .sidebar-update-open[data-variant][data-size] { flex:none; width:32px; height:32px; min-height:32px; justify-content:center; padding:0; }
+.workspace-sidebar[data-collapsed] .sidebar-update-open>span { display:none; }
 .sidebar-running h2 { font-size:12px; font-weight:400; color:var(--gray-9); margin:0 12px 8px; }
 .sidebar-running button { font-size:14px; height:34px; padding:0 12px; gap:12px; }
 .sidebar-running button>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

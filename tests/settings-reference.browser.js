@@ -30,7 +30,7 @@ async page => {
     await search.fill('Telegram');
     check(await page.locator('.settings-navigation button').count()===1&&await button('远端备份').isVisible(),'category search does not match capabilities');
     await button('清空设置搜索').click();
-    check(await page.locator('.settings-navigation button').count()===4,'clearing category search');
+    check(await page.locator('.settings-navigation button').count()===5,'clearing category search');
     await page.keyboard.press('Control+k');
     check(await panel().isVisible()&&await page.evaluate(()=>!!document.activeElement?.closest('.settings-dialog')),'global search escaped settings');
     await button('保存命名规则').scrollIntoViewIfNeeded();

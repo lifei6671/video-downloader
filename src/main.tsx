@@ -13,6 +13,8 @@ import { DesktopFrame, useDesktopLayout } from '@/components/desktop-frame';
 import { InspectorVideoPreview } from '@/components/inspector-video-preview';
 import { WorkspaceFilters } from '@/components/workspace-filters';
 import { SettingsDialog } from '@/components/settings-dialog';
+import { GeneralSettings } from '@/components/general-settings';
+import { useAutomaticUpdateNotice } from '@/components/automatic-update-notice';
 import { SettingsGroup, SettingsRow, SettingsSwitch } from '@/components/settings-group';
 import { WorkspaceSidebar } from '@/components/workspace-shell';
 import { PlatformIcon } from '@/components/platform-icon';
@@ -845,8 +847,9 @@ function DownloadProgress({ task, hideIndicator = false }: { task: Task; hideInd
     {percent == null ? <span className="flex items-center gap-2"><Spinner />正在下载</span> : !hideIndicator && <span>{percent}%</span>}{task.total_items != null && <span>{task.completed_items ?? 0} / {task.total_items} 张</span>}<span>{bytes(task.bytes)} / {task.total_bytes == null && task.total_bytes_estimate != null ? '约 ' : ''}{bytes(total ?? null)}</span><span>{task.speed_bps == null ? '速度 —' : bytes(task.speed_bps) + '/s'}</span>{task.eta_seconds != null && <span>预计剩余 {remainingTime(task.eta_seconds)}</span>}
   </div></div>;
 }
-type SettingsSection = 'download' | 'accounts' | 'dependencies' | 'backup';
+type SettingsSection = 'general' | 'download' | 'accounts' | 'dependencies' | 'backup';
 const settingsSections: { id: SettingsSection; label: string; description: string; Icon: typeof Download }[] = [
+  { id: 'general', label: '通用设置', description: '开机启动、关闭窗口、最小化到托盘、自动更新。', Icon: SettingsIcon },
   { id: 'download', label: '下载设置', description: '下载目录、保存位置、同时下载数量、并发、文件命名规则。', Icon: Download },
   { id: 'accounts', label: '平台账号', description: '按平台管理账号认证、Cookie、网络代理与 User-Agent。', Icon: KeyRound },
   { id: 'backup', label: '远端备份', description: 'R2、S3、Telegram、数据库备份、视频与文案同步。', Icon: HardDrive },
@@ -944,6 +947,14 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     return () => document.removeEventListener('contextmenu', preventContextMenu, true);
   }, []);
   const [page, setPage] = useState('download');
+  const [requestedUpdate, setRequestedUpdate] = useState<import('./api').UpdateCheck | null>(null);
+  const automaticUpdate = useAutomaticUpdateNotice();
+  function openAutomaticUpdate() {
+    if (!automaticUpdate.update) return;
+    setRequestedUpdate({ ...automaticUpdate.update });
+    setAuthorPage(null);
+    setPage('about');
+  }
   const settingsReturnPage=useRef('download');
   const settingsReturnFocus=useRef<HTMLElement|null>(null);
   function openSettings(){settingsReturnFocus.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setPage('settings');}
@@ -1877,6 +1888,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const platforms = [['all','全部平台'],['douyin','抖音'],['xiaohongshu','小红书'],['weixin','微信视频号'],['tiktok','TikTok'],['youtube','YouTube'],['bilibili','B 站'],['telegram','Telegram']];
   return <TooltipProvider><div className="workspace-shell" inert={settingsActive} aria-hidden={settingsActive||undefined} data-sidebar-collapsed={sidebarCollapsed||undefined}>
     <WorkspaceSidebar page={activeAuthor?.origin??page} brand={brandIcon} version={__APP_VERSION__} tasks={tasks} materialCount={materials.tasks.length+materials.assets.length}
+      update={automaticUpdate.update} openUpdate={openAutomaticUpdate} dismissUpdate={automaticUpdate.dismiss}
       collapsed={sidebarCollapsed} toggleSidebar={toggleSidebar}
       navigate={id=>{if(id==='settings'){openSettings();}else if(activeAuthor?.origin===id)returnFromAuthorPage();else{setPage(id);setAuthorPage(null);}}}
       search={()=>{setPage('tasks');setAuthorPage(null);requestAnimationFrame(()=>taskSearchRef.current?.focus());}}
@@ -1948,6 +1960,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       empty={<Empty className="min-h-[160px] gap-2 p-4"><EmptyHeader><EmptyMedia variant="icon"><ListVideo /></EmptyMedia><EmptyTitle>暂无作品记录</EmptyTitle></EmptyHeader></Empty>} />}
     {(settingsActive || settingsVisited) && settings && <SettingsDialog returnFocus={()=>{const trigger=settingsReturnFocus.current;return trigger?.isConnected&&trigger.getClientRects().length?trigger:currentTaskList()??document.querySelector<HTMLButtonElement>('.workspace-sidebar button[aria-label="设置"]');}} open={settingsActive} onClose={()=>setPage(settingsReturnPage.current)} section={settingsSection} onSectionChange={id=>setSettingsSection(id as SettingsSection)} categories={settingsSections}>
       <section id="settings-operation-area" aria-label={settingsSectionInfo?.label} className="flex min-h-0 min-w-0 flex-col gap-4">{settingsSection !== 'backup' && <header className="settings-pane-heading"><h2>{settingsSectionInfo?.label}</h2>{settingsSection === 'dependencies' && <RuntimeDependenciesToolbar runtime={runtimeDependencies} />}</header>}
+        <div hidden={settingsSection !== 'general'} className="settings-category-scroll"><GeneralSettings settings={settings} saved={setSettings} active={settingsActive && settingsSection === 'general'}/></div>
         <div hidden={settingsSection !== 'download'} className="settings-category-scroll"><SettingsGroup>
           <SettingsRow label="下载目录" htmlFor="download-directory" description={<Input id="download-directory" className="settings-path-input" readOnly value={displayPath(settings.download_directory)}/>}>
             <Button variant="outline" aria-label="选择文件夹" disabled={busy} onClick={()=>run(async()=>setSettings(await api.directory()))}>更改</Button>
@@ -1970,7 +1983,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         <div hidden={settingsSection !== 'dependencies'} className="settings-category-scroll"><RuntimeDependencies runtime={runtimeDependencies} /></div>
       </section>
     </SettingsDialog>}
-    {page === 'about' && <About busy={busy} openPage={(page, releaseTag) => { void run(() => api.openProjectPage(page, releaseTag)); }} copyVersion={() => { void run(async () => { await navigator.clipboard.writeText(aboutVersionInfo); toast.success('版本信息已复制'); }); }} />}
+    {page === 'about' && <About busy={busy} requestedUpdate={requestedUpdate} onUpdateOpened={()=>setRequestedUpdate(null)} openPage={(page, releaseTag) => { void run(() => api.openProjectPage(page, releaseTag)); }} copyVersion={() => { void run(async () => { await navigator.clipboard.writeText(aboutVersionInfo); toast.success('版本信息已复制'); }); }} />}
     </div></div></main>
     <VideoTranscriptDialog client={videoTranscripts} tasks={tasks} assets={backup.assets} runtime={runtimeDependencies} />
     <TaskMediaDialog canDeleteAlbumImage={canDeleteAlbumImage} task={viewedTask} entry={mediaEntry} playable={viewPlaysVideo} preload={preload} coverOperations={coverOperations} removedIds={removedIds.current} adjacent={adjacentMedia} navigate={(previous, next) => setMediaEntry(current => current === previous ? next : current)} close={() => setMediaEntry(null)} fallbackFocus={() => taskListPage ? currentTaskList() : inputRef.current} />

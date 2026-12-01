@@ -51,7 +51,7 @@ function WindowTitlebar({collapsed,toggleSidebar}:{collapsed:boolean;toggleSideb
     <div className="window-drag-region" aria-label="拖动窗口" onMouseDown={drag}/>
     <div className="window-caption-controls">
       {([['minimize','最小化',Minus],['maximize',maximized?'还原窗口':'最大化',maximized?Copy:Square],['close','关闭窗口',X]] as const).map(([kind,label,Icon]) =>
-        <Tooltip key={kind}><TooltipTrigger asChild><button type="button" className={kind==='close'?'window-close':''} aria-label={label} onClick={()=>void action(kind)}><Icon aria-hidden="true"/></button></TooltipTrigger><TooltipContent side="bottom" collisionPadding={8}>{kind==='close'?'关闭到托盘':label}</TooltipContent></Tooltip>)}
+        <Tooltip key={kind}><TooltipTrigger asChild><button type="button" className={kind==='close'?'window-close':''} aria-label={label} onClick={()=>void action(kind)}><Icon aria-hidden="true"/></button></TooltipTrigger><TooltipContent side="bottom" collisionPadding={8}>{label}</TooltipContent></Tooltip>)}
     </div>
   </header>;
 }

@@ -9,6 +9,7 @@ use tauri::{
     webview::PageLoadEvent,
     Emitter, Manager, State, WebviewWindowBuilder,
 };
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -739,6 +740,54 @@ async fn get_settings(app: tauri::AppHandle) -> Result<Settings, &'static str> {
         .map_err(|_| "DATABASE_ERROR")
 }
 #[tauri::command]
+async fn get_launch_at_startup(app: tauri::AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.autolaunch().is_enabled().map_err(|error| {
+            eprintln!("Unable to read autostart: {error}");
+            "AUTOSTART_READ_FAILED".to_string()
+        })
+    })
+    .await
+    .map_err(|_| "AUTOSTART_READ_FAILED".to_string())?
+}
+#[tauri::command]
+async fn set_launch_at_startup(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let manager = app.autolaunch();
+        (if enabled {
+            manager.enable()
+        } else {
+            manager.disable()
+        })
+        .map_err(|error| {
+            eprintln!("Unable to change autostart: {error}");
+            "AUTOSTART_SAVE_FAILED".to_string()
+        })?;
+        manager
+            .is_enabled()
+            .map_err(|_| "AUTOSTART_READ_FAILED".to_string())
+    })
+    .await
+    .map_err(|_| "AUTOSTART_SAVE_FAILED".to_string())?
+}
+#[tauri::command]
+fn set_general_preferences(
+    core: State<AppCore>,
+    downloads: State<Arc<UpdateDownloads>>,
+    close_to_tray: Option<bool>,
+    auto_update: Option<bool>,
+) -> Result<Settings, String> {
+    let settings = core
+        .set_general_preferences(close_to_tray, auto_update)
+        .map_err(error)?;
+    downloads.set_automatic(settings.general.auto_update);
+    Ok(settings)
+}
+#[tauri::command]
+fn get_available_update(downloads: State<Arc<UpdateDownloads>>) -> Option<UpdateCheck> {
+    downloads.available()
+}
+#[tauri::command]
 fn read_clipboard_text(app: tauri::AppHandle) -> Result<String, String> {
     app.clipboard()
         .read_text()
@@ -1363,8 +1412,15 @@ fn start_desktop(app: &tauri::AppHandle) {
                         .is_some_and(|window| window.is_focused().unwrap_or(false));
                     core.set_backup_foreground(focused);
                     handle.manage(core.clone());
-                    handle.manage(updates);
+                    handle.manage(updates.clone());
                     if !lifecycle.exiting.load(Ordering::SeqCst) {
+                        let update_handle = handle.clone();
+                        let automatic = core.settings().general.auto_update;
+                        tauri::async_runtime::spawn(async move {
+                            updates.start_automatic(automatic, move |update| {
+                                let _ = update_handle.emit("update_available", update);
+                            });
+                        });
                         let backup_core = core.clone();
                         tauri::async_runtime::spawn(async move {
                             backup_core.start_backup_service();
@@ -1440,6 +1496,7 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .on_page_load(|webview, page| {
@@ -1566,6 +1623,10 @@ fn main() {
             export_video_transcript,
             list_tasks,
             get_settings,
+            get_launch_at_startup,
+            set_launch_at_startup,
+            set_general_preferences,
+            get_available_update,
             read_clipboard_text,
             read_clipboard_link,
             set_download_preferences,
@@ -1626,6 +1687,13 @@ fn main() {
                 ..
             } if label == "main" => {
                 api.prevent_close();
+                if app
+                    .try_state::<AppCore>()
+                    .is_some_and(|core| !core.settings().general.close_to_tray)
+                {
+                    request_exit(app);
+                    return;
+                }
                 if let Some(core) = app.try_state::<AppCore>() {
                     core.set_backup_foreground(false);
                 }

@@ -38,7 +38,7 @@ const credits = [
 const downloadPhases = { preparing: '正在获取安装包信息…', downloading: '正在下载安装包', verifying: '正在校验安装包…', canceling: '正在取消…', completed: '下载完成，已通过校验', canceled: '下载已取消', failed: '安装包下载失败' };
 const megabytes = (value: number) => `${(value / 1024 / 1024).toFixed(1)} MB`;
 
-export function About({ busy, openPage, copyVersion }: { busy: boolean; openPage: (page: ProjectPage, releaseTag?: string) => void; copyVersion: () => void }) {
+export function About({ busy, openPage, copyVersion, requestedUpdate, onUpdateOpened }: { busy: boolean; openPage: (page: ProjectPage, releaseTag?: string) => void; copyVersion: () => void; requestedUpdate?: UpdateCheck | null; onUpdateOpened?: () => void }) {
   const [update, setUpdate] = useState<{ status: 'idle' | 'checking' } | { status: 'checked'; result: UpdateCheck } | { status: 'error'; message: string }>({ status: 'idle' });
   const [updateOpen, setUpdateOpen] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -49,6 +49,12 @@ export function About({ busy, openPage, copyVersion }: { busy: boolean; openPage
   const [starting, setStarting] = useState(false);
   const downloading = !!download && ['preparing', 'downloading', 'verifying', 'canceling'].includes(download.phase);
   const checkButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!requestedUpdate) return;
+    setUpdate({ status: 'checked', result: requestedUpdate });
+    setUpdateOpen(true);
+    onUpdateOpened?.();
+  }, [requestedUpdate, onUpdateOpened]);
   function acceptDownload(incoming: UpdateDownload | null) {
     if (incoming) setDownload(previous => !previous || incoming.revision >= previous.revision ? incoming : previous);
   }

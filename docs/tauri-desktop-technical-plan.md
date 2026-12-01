@@ -204,7 +204,7 @@ FFmpeg 全量解码是验收手段，不作为产品运行依赖。首版重试�
 
 SQLite 位于应用数据目录，由 Rust 独占写入；Python 不访问。进度在内存维护并节流保存，状态转换持久化。source_url 为可重新提取的作品链接，任务表不保存完整分享文案、原始 info dict、Cookie、代理密码或签名媒体 URL。Cookie 单独保存在平台设置表。
 
-Cookie 按 2026-10-13 用户决定直接存 SQLite 的平台设置表，普通设置接口仅返回配置状态；设置编辑器通过专用命令读取已保存值。代理密码经系统安全存储保护，数据库只存引用；安全存储失败明确报错，不降级明文。关闭主窗口隐藏到托盘并继续当前任务；托盘“退出映取”和系统退出请求停止所有网络任务并等待引擎回收；重启保留有完整缓存的 ready 预览；退出停止和重启后的遗留 parsing/queued/downloading 标为 failed/INTERRUPTED，后台服务就绪后自动将已提交的中断任务按原 FIFO 重新排队，保留任务 ID、规格、请求时间和已明确确认的同规格重复下载意图，从头重新下载，不提供跨启动断点续传；主动取消、其他业务失败和未提交预览不自动下载；仅显式用户取消写入 canceled，退出停止不复用用户取消动作，已经校验提交的完成文件仍保持 completed。解析缓存仅保存元数据与预览字节，下载仍重新提取，具体见 [缓存契约](parse-cache-validation.md)。
+Cookie 按 2026-10-13 用户决定直接存 SQLite 的平台设置表，普通设置接口仅返回配置状态；设置编辑器通过专用命令读取已保存值。代理密码经系统安全存储保护，数据库只存引用；安全存储失败明确报错，不降级明文。通用设置的 `close_to_tray` 默认 true，开启时关闭主窗口隐藏到托盘并继续当前任务，关闭时通过既有退出流程停止并回收任务；托盘“退出映取”和系统退出请求停止所有网络任务并等待引擎回收；重启保留有完整缓存的 ready 预览；退出停止和重启后的遗留 parsing/queued/downloading 标为 failed/INTERRUPTED，后台服务就绪后自动将已提交的中断任务按原 FIFO 重新排队，保留任务 ID、规格、请求时间和已明确确认的同规格重复下载意图，从头重新下载，不提供跨启动断点续传；主动取消、其他业务失败和未提交预览不自动下载；仅显式用户取消写入 canceled，退出停止不复用用户取消动作，已经校验提交的完成文件仍保持 completed。解析缓存仅保存元数据与预览字节，下载仍重新提取，具体见 [缓存契约](parse-cache-validation.md)。
 
 文件移动与数据库事务不原子：对已记录提交意图的任务，启动时核对最终文件存在且大小匹配、暂存文件已消失，证据完整才补记 completed。无法证明时保留中断，不误删最终视频。已完成文件被外部删除时保留历史记录并提示缺失。
 
@@ -345,9 +345,9 @@ Rust 使用每任务配置快照与独立取消/完成信号，下载槽位在�
 
 ### 系统托盘与单实例
 
-使用 Tauri 原生 TrayIcon/Menu，提供“显示窗口”和“退出映取”；左键图标恢复窗口。单实例采用首个注册的 `tauri-plugin-single-instance` 插件，第二次启动不进入业务初始化，通知已有实例显示、取消最小化并聚焦主窗口。退出复用 `Core::shutdown`，重入退出只发起一次清理；关闭窗口只隐藏，应用真正退出后不继续后台下载。macOS Reopen 恢复现有窗口。
+使用 Tauri 原生 TrayIcon/Menu，提供“显示窗口”和“退出映取”；左键图标恢复窗口。单实例采用首个注册的 `tauri-plugin-single-instance` 插件，第二次启动不进入业务初始化，通知已有实例显示、取消最小化并聚焦主窗口。退出复用 `Core::shutdown`，重入退出只发起一次清理；关闭窗口按通用设置选择隐藏到托盘或完整退出，应用真正退出后不继续后台下载。macOS Reopen 恢复现有窗口。
 
-Windows 在 `WebviewWindowBuilder` 中按平台关闭系统装饰并注入自绘标题栏标记；前端 `DesktopFrame` 在初始化、失败和工作区阶段提供同一标题栏。拖动、最小化、最大化/还原及关闭调用现有 Tauri 窗口 API，最大化图标跟随窗口 resize 后的实际状态；关闭仍触发现有 `CloseRequested` 隐藏逻辑。窗口权限仅开放这些操作及状态读取，限定 main 窗口。macOS 不执行该分支，继续使用配置中的原生装饰。
+Windows 在 `WebviewWindowBuilder` 中按平台关闭系统装饰并注入自绘标题栏标记；前端 `DesktopFrame` 在初始化、失败和工作区阶段提供同一标题栏。拖动、最小化、最大化/还原及关闭调用现有 Tauri 窗口 API，最大化图标跟随窗口 resize 后的实际状态；关闭触发 `CloseRequested`，按通用设置选择隐藏或完整退出。窗口权限仅开放这些操作及状态读取，限定 main 窗口。macOS 不执行该分支，继续使用配置中的原生装饰。
 
 
 ## 2026-10-14 图集与应用标识
@@ -389,6 +389,10 @@ Telegram 原始视频通过 Rust grammers 直接读取消息与媒体，默认�
 平台账号中的 Telegram 提供共用扫码、2FA、恢复登录和退出入口。运行依赖不再检测或配置 tdl，不再启动本地 HTTP 服务或伪终端。旧 tdl 会话不迁移、不删除，旧任务重试转到 grammers。
 
 ### 关于页手动检查更新
+
+通用设置新增 `general_preferences` 单行表，保存 `close_to_tray`（默认 true）和 `auto_update`（默认 false），旧数据库自动建表并使用默认值；不改变已有目录、并发、平台与下载偏好。`get_settings` 返回 `general`，`set_general_preferences` 支持按字段更新，持久化成功后才更新生效状态并通知调度器。开机启动使用 [Tauri 官方 autostart 插件](https://github.com/tauri-apps/plugins-workspace/tree/v2/plugins/autostart)，许可证 MIT / Apache-2.0，复用与当前 Tauri 2 配套的系统集成，不自研注册表或 LaunchAgent 写入；通过专用 Rust 命令读取、启用和禁用操作系统登记，不在 SQLite 重复保存状态。Windows 登记当前可执行文件，在用户登录时启动；macOS 使用 LaunchAgent。
+
+启用自动检查后，Rust 后台立即沿用同一 `UpdateDownloads::check` 检查，完成每次尝试后等待6小时。隐藏到托盘不影响调度；禁用时取消尚未完成的自动检查并停止定时，退出时中止并等待调度任务。自动失败记录诊断，继续等待原间隔，不自动重试或安装。`update_available` 事件发送新版本结果，`get_available_update` 提供最近发现的快照；前端先订阅再读取快照，避免界面启动期间丢失结果，并按发行标签在本次界面运行内去重。通知嵌入左侧栏底部、设置入口上方，采用与侧栏适配的浅色提示，不使用浮动Toast；侧栏收起保留查看和关闭图标。点击查看复用关于页更新弹窗，并消费本次打开请求，避免离开后再次进入关于页时重开旧弹窗；提醒本身只有手动关闭才移除。手动检查和安装包校验链路保持。
 
 Rust 使用 reqwest（系统 TLS 与系统代理支持）读取固定静态清单 `https://github.com/lifei6671/video-downloader/releases/latest/download/update.json`，不调用 GitHub REST API，不使用平台 Cookie、代理凭据或下载引擎，不请求镜像或重试。清单协议 `schema_version=1`，保存正式版本标签、Markdown 说明、生成时间及三平台安装包的名称、大小、固定下载地址和 SHA-256。清单与安装包共用已有的 HTTPS GitHub / Release CDN 重定向边界；读取超时仍为 15 秒。404 表示更新信息暂不可用，403 表示拒绝访问，只有 429 提示请求过于频繁；缺少或不支持的清单协议、无效内容均明确失败。semver 比较正式版本，排除草稿与预发布；版本以 Tauri package_info 为准。检查过程仅在按钮内显示动画和进行中文案，不增加页面提示；无需更新使用顶部居中 Sonner Toast，检查失败在页面持续显示。前端发现更新后打开 shadcn/ui Dialog，通过 react-markdown 与 remark-gfm 渲染可滚动的更新说明，支持标题、列表、加粗、代码、引用、表格及只读任务列表；跳过原始 HTML，图片仅保留替代文字。仅 HTTP/HTTPS 链接可通过已有 Tauri opener 在系统默认浏览器打开，opener capability 同样限定这两种协议，失败在弹窗显示；其他链接只显示文字。关闭后恢复检查按钮焦点。
 
