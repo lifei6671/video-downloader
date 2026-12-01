@@ -1066,8 +1066,21 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const [downloadPlatform, setDownloadPlatform] = useState('all');
   const [downloadPeriod, setDownloadPeriod] = useState<MaterialPeriod>('all');
   const [downloadSearch, setDownloadSearch] = useState('');
-  const [downloadDetailId, setDownloadDetailId] = useState<string | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const removedIds = useRef(new Set<string>());
+  const [downloadDetails, setDownloadDetails] = useState<Partial<Record<DownloadCategory, { id: string; open: boolean }>>>({});
+  const downloadDetail = downloadDetails[downloadStatus];
+  const downloadDetailTask = tasks.find(task => task.id === downloadDetail?.id && !removedIds.current.has(task.id));
+  const detailOpen = !!(downloadDetail?.open && downloadDetailTask && matchesDownloadCategory(downloadDetailTask, downloadStatus,
+    downloadDetailTask.asset_id ? backup.syncStatuses.get(downloadDetailTask.asset_id)?.category : undefined));
+  const downloadDetailId = detailOpen ? downloadDetail!.id : null;
+  function setDownloadDetailId(id: string | null, category: DownloadCategory = downloadStatus) {
+    setDownloadDetails(previous => {
+      if (id) return { ...previous, [category]: { id, open: true } };
+      const selection = previous[category];
+      // Retain only the closing content so Radix can finish its exit animation.
+      return selection?.open ? { ...previous, [category]: { ...selection, open: false } } : previous;
+    });
+  }
   const inspectorOpen = page === 'tasks' || detailOpen;
   const [inlinePlayback,setInlinePlayback]=useState<string|null>(null);
   const detailTrigger = useRef<HTMLElement | null>(null);
@@ -1078,8 +1091,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     const awaitingReplacement = submitted?.taskId === selected && submitted.replacedRequestAt !== undefined && !!task
       && (task.revision <= submitted.afterRevision || (submitted.replacedRequestAt !== undefined
         && submitted.replacedRequestAt === (task.download_requested_at ?? null)));
-    setDownloadDetailId(selected);
-    setDetailOpen(awaitingReplacement || task?.status !== 'completed' || !!task.error);
+    if (awaitingReplacement || task?.status !== 'completed' || !!task.error) setDownloadDetailId(selected, 'run');
   }, [selected]);
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
   useEffect(()=>setInlinePlayback(null),[page,downloadDetailId,selectedRow,inspectorOpen,mediaEntry]);
@@ -1102,7 +1114,6 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   },[page]);
   const lastStatuses = useRef<Map<string, Pick<Task, 'status' | 'error' | 'download_requested_at'>> | null>(null);
   const submittedInput = useRef<{taskId: string; value: string; afterRevision: number; replacedRequestAt?: number | null} | null>(null);
-  const removedIds = useRef(new Set<string>());
   const removedAssetIds = useRef(new Set<string>());
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cancelTrigger = useRef<HTMLElement | null>(null);
@@ -1126,7 +1137,8 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         const previous = lastStatuses.current.get(task.id);
         if (task.status === 'completed') {
           if (!task.error && (previous?.status !== 'completed' || previous.download_requested_at !== task.download_requested_at)) {
-            if (downloadDetailId === task.id) setDetailOpen(false);
+            setDownloadDetails(previous => Object.fromEntries(Object.entries(previous).map(([category, selection]) =>
+              [category, selection.id === task.id ? { ...selection, open: false } : selection])));
             toast.success('下载完成', { id: task.id, description: `${task.video?.title||'视频'}，已放入素材库`, duration: 5000, action:{label:'查看',onClick:()=>showMaterial(task)} });
           } else if (previous && task.error && task.error !== 'CANCELED'
             && (previous.status !== 'completed' || previous.error !== task.error)) {
@@ -1170,7 +1182,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       const field = inputRef.current;
       const queuedId = await api.download(task.id, confirmDuplicate, replaceTaskId);
       if (background) {
-        setDownloadDetailId(queuedId || task.id);
+        setDownloadDetails(previous => previous.run?.open ? { ...previous, run: { id: queuedId || task.id, open: true } } : previous);
         setDownloadStatus('run');
         setDismissedPreviewIds(old => new Set(old).add(task.id));
         setSelected(null); setPreviewReset(true);
@@ -1331,6 +1343,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       setExitingTasks(old => [...old, ...departing]);
     }
     setTasks(old => old.filter(task => !fresh.has(task.id)));
+    setDownloadDetails(previous => Object.fromEntries(Object.entries(previous).filter(([, selection]) => !fresh.has(selection.id))));
     setSelected(old => old && fresh.has(old) ? null : old);
     setMediaEntry(old => old?.kind === 'task' && fresh.has(old.id) ? null : old);
     if (focusedRow) requestAnimationFrame(() => {
@@ -1422,6 +1435,19 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const syncing = taskStatus === 'syncing';
   const downloadSyncView = downloadStatus === 'syncing' || downloadStatus === 'sync_failed';
   const inDownloadCategory = (task: Task, category: DownloadCategory) => matchesDownloadCategory(task, category, task.asset_id ? backup.syncStatuses.get(task.asset_id)?.category : undefined);
+  useEffect(() => {
+    setDownloadDetails(previous => {
+      let next = previous;
+      for (const [category, selection] of Object.entries(previous)) {
+        if (selection.open && !tasks.some(task => task.id === selection.id && !removedIds.current.has(task.id)
+          && matchesDownloadCategory(task, category as DownloadCategory,
+            task.asset_id ? backup.syncStatuses.get(task.asset_id)?.category : undefined))) {
+          next = { ...next, [category]: { ...selection, open: false } };
+        }
+      }
+      return next;
+    });
+  }, [tasks, backup.syncStatuses]);
   const isSyncingTask = (task: Task) => !!task.asset_id && backup.syncStatuses.has(task.asset_id);
   const remoteAssets = [...backup.assets, ...backup.exitingAssets].filter(asset =>
     !removedAssetIds.current.has(`*:${asset.asset_id}`) && !removedAssetIds.current.has(`${asset.space_id}:${asset.asset_id}`));
@@ -1463,7 +1489,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     if(!libraryTask&&!libraryAsset)setSelectedRow(latestMaterial);
   },[page,!!activeAuthor,libraryTask?.id,libraryAsset?.asset_id,latestMaterial]);
   const inspectedTask = page === 'download'
-    ? allTaskRows.find(task => task.id === downloadDetailId && !removedIds.current.has(task.id))
+    ? downloadDetailTask
     : libraryTask;
   const inspectedAsset = page === 'tasks' ? libraryAsset : undefined;
   async function setLibraryVisibility(key: string, hidden: boolean) {
@@ -1489,7 +1515,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   }
   function inspect(id: string) {
     detailTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (page === 'download') { setDownloadDetailId(id); setDetailOpen(true); } else setSelectedRow(id);
+    if (page === 'download') setDownloadDetailId(id); else setSelectedRow(id);
   }
   function adjacentMedia(direction: MediaDirection): TaskMediaEntry | undefined {
     if (!taskListPage || mediaEntry?.streamStep === undefined || busy) return;
@@ -1823,7 +1849,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       bytes:inspectedAsset.content_bytes,total_bytes:null,speed_bps:null,error:null,created_at:0,completed_at:null,canceling:false,queue_order:null,download_requested:true,cover_path:null,cover_error:null,completed_items:null,total_items:null,cache_hit:false,cached_at:null,cover_cached:false,
     }:undefined;
     if (page!=='tasks'&&!inspectedTask&&!inspectedAsset) return null;
-    return <WorkspaceDetail download={page==='download'} docked={page==='tasks'} open={inspectorOpen && !!(inspectedTask || inspectedAsset)} onOpenChange={setDetailOpen}
+    return <WorkspaceDetail key={page==='download'?downloadStatus:'library'} download={page==='download'} docked={page==='tasks'} open={inspectorOpen && !!(inspectedTask || inspectedAsset)} onOpenChange={open=>{if(!open)setDownloadDetailId(null);}}
       label={page === 'download' ? '任务详情' : '素材详情'} returnFocus={() => detailTrigger.current?.isConnected ? detailTrigger.current : currentTaskList()}>
       {inspectedTask ? renderTaskDetails(inspectedTask) : inspectedAsset ? <BackupAssetDetails albumPreview={localAlbum&&<div className="inspector-preview is-album"><InspectorBackupBadge backup={backup} assetId={localAlbum.id}/><AlbumGallery task={localAlbum} onExpand={target=>setMediaEntry({kind:'asset',id:inspectedAsset!.asset_id,returnFocus:target,asset:assetPlayback(inspectedAsset!)})}/></div>} busy={busy} removeLibrary={()=>removeLibraryRecord(`asset:${inspectedAsset!.asset_id}`)} key={inspectedAsset.asset_id} asset={inspectedAsset} backup={backup} open={inspectorOpen&&!mediaEntry} removedIds={removedIds.current}
         play={(target, streaming) => setMediaEntry({kind: 'asset', id: inspectedAsset.asset_id, returnFocus: target, streamStep: streaming ? 0 : undefined, asset: assetPlayback(inspectedAsset)})}
@@ -1839,7 +1865,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       collapsed={sidebarCollapsed} toggleSidebar={toggleSidebar}
       navigate={id=>{if(id==='settings'){openSettings();}else if(activeAuthor?.origin===id)returnFromAuthorPage();else{setPage(id);setAuthorPage(null);}}}
       search={()=>{setPage('tasks');setAuthorPage(null);requestAnimationFrame(()=>taskSearchRef.current?.focus());}}
-      inspect={task=>{setPage('download');setAuthorPage(null);setDownloadPlatform('all');setDownloadSearch('');setDownloadStatus(downloadCategory(task));setDownloadDetailId(task.id);setDetailOpen(true);}}/>
+      inspect={task=>{setPage('download');setAuthorPage(null);setDownloadPlatform('all');setDownloadSearch('');setDownloadStatus(downloadCategory(task));setDownloadDetailId(task.id,downloadCategory(task));}}/>
     <main aria-hidden={settingsActive||undefined} data-download-empty={page==='download'&&tasks.length===0&&!author||undefined} className={cn('workspace-main',taskListPage&&'task-workspace',hasInspector&&'has-inspector',page==='settings'&&'settings-workspace')}>
       <header className={cn('app-page-header',taskListPage&&'task-page-header')}>
         {activeAuthor?<Button type="button" size="sm" variant="ghost" onClick={returnFromAuthorPage}><ArrowLeft/>{activeAuthor.origin==='tasks'?'返回素材库':'返回下载'}</Button>:<h1>{nav.find(n=>n.id===page)?.label}</h1>}
