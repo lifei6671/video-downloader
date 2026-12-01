@@ -3,6 +3,28 @@ import { api, type Task } from '@/api';
 
 type Entry = { taskId: string; source?: string; bytes: number; users: number; obsolete: boolean; ready: Promise<string> };
 const images = new Map<string, Entry>();
+const albumChangedEvent = 'yingqu:album-images-changed';
+
+export function albumImagesChanged(task: Pick<Task,'id'|'asset_id'>) {
+  const ids=[task.id,...task.asset_id?[task.asset_id]:[]];
+  forgetTaskImages(ids);
+  window.dispatchEvent(new CustomEvent<string[]>(albumChangedEvent,{detail:ids}));
+}
+
+// A local deletion changes neither a remote revision nor its immutable manifest.
+// Refresh every mounted presentation (inspector, dialog and cover) after IPC succeeds.
+export function useAlbumRevision(task: Pick<Task,'id'|'asset_id'>) {
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{
+    const refresh=(event:Event)=>{
+      const ids=(event as CustomEvent<string[]>).detail;
+      if(ids.includes(task.id)||!!task.asset_id&&ids.includes(task.asset_id))setRevision(value=>value+1);
+    };
+    window.addEventListener(albumChangedEvent,refresh);
+    return()=>window.removeEventListener(albumChangedEvent,refresh);
+  },[task.id,task.asset_id]);
+  return revision;
+}
 // Keep recently viewed images across page switches; mounted images stay valid.
 function trim() {
   const idle = [...images].filter(([, entry]) => entry.users === 0);

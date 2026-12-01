@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Cloud, CircleCheck, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X, MoreHorizontal, Link2 } from 'lucide-react';
+import { AlertCircle, Cloud, Circle, CircleAlert, CircleCheck, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X, MoreHorizontal, Link2 } from 'lucide-react';
 import { detailCopy } from '@/lib/detail-copy';
 import { InspectorVideoPreview } from '@/components/inspector-video-preview';
 import { PlatformIcon } from '@/components/platform-icon';
@@ -7,7 +7,7 @@ import { DetailText, DetailSection, DetailLocation, PublicationTime } from '@/co
 import { TaskCardFeedback, TaskCardMessage, TaskCardNotice } from '@/components/task-row';
 import { bytes } from '@/lib/format-bytes';
 import { backupUploadCleanup, isBackupUnconfirmed, taskCardStatus, type CardStatus } from '@/lib/task-card-status';
-import { api, errorText, type BackupAsset, type BackupOperation, type BackupSettings, type Task } from '@/api';
+import { api, errorText, type BackupAsset, type BackupOperationEvent, type BackupOperation, type BackupSettings, type Task } from '@/api';
 import { DeleteProgressTooltip, deleteProgressDetail, useDeleteActivity } from './delete-progress-tooltip';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -224,25 +224,57 @@ export function useBackupTasks(active: boolean) {
 }
 export type BackupTasks = ReturnType<typeof useBackupTasks>;
 
+export function InspectorBackupBadge({backup,assetId}: {backup:BackupTasks;assetId:string}) {
+  const asset=backup.assetsById.get(assetId);
+  if (!asset?.backup_locations?.length && asset?.remote_state!=='backed_up') return null;
+  return <Tooltip><TooltipTrigger asChild><span className="inspector-backup-badge" tabIndex={0} aria-label="已备份"><CircleCheck aria-hidden="true"/></span></TooltipTrigger><TooltipContent side="bottom">已备份{asset.backup_locations?.length?`至 ${asset.backup_locations.map(location=>location.display_name).join('、')}`:''}</TooltipContent></Tooltip>;
+}
+
+const backupKinds:Record<string,string>={upload:'上传备份',restore:'下载到本机',delete:'删除远端副本',metadata:'同步信息',transcript:'同步文案',cover:'同步封面',pull:'同步素材'};
+function backupEventLabel(event:BackupOperationEvent) {
+  const kind=backupKinds[event.kind]??'同步';
+  if(event.state==='completed')return `${kind}完成`;
+  if(event.state==='canceled')return `${kind}已取消`;
+  const phases:Record<string,string>={captured:'读取本地文件',media_uploaded:'上传媒体完成',publishing:'同步素材信息',finalizing:'整理本地记录',tombstone:'标记远端删除',objects:'清理远端文件',local_cleanup:'清理本地副本',cleanup_verify:'核对清理结果',cancel_cleaned:'取消清理完成',archive_ready:'等待发布删除记录',superseded:'已由新任务接替'};
+  if(event.phase==='transferring')return event.kind==='restore'?'下载媒体文件':'上传媒体文件';
+  if(event.phase==='queued')return event.state==='running'?`开始${kind}`:event.state==='pending'?'选择备份渠道':kind;
+  return phases[event.phase]??kind;
+}
+
 export function BackupDetailSection({backup,assetId}: {backup:BackupTasks;assetId:string}) {
-  if (backup.backupEnabled!==true || !backup.settings?.enabled) return null;
-  const history=(backup.operationsByAsset.get(assetId)??[])
-    .filter(operation=>operation.space_id===backup.settings!.space_id&&operation.asset_id===assetId)
-    .slice().sort((a,b)=>(b.created_at??0)-(a.created_at??0));
-  const kinds:Record<string,string>={upload:'上传备份',restore:'下载到本机',delete:'删除远端副本',metadata:'同步信息',transcript:'同步文案',cover:'同步封面',pull:'同步素材'};
-  const states:Record<string,string>={completed:'已完成',pending:'等待中',running:'进行中',retry_wait:'等待重试',blocked:'失败',canceled:'已取消'};
+  const [records,setRecords]=useState<{key:string;events:BackupOperationEvent[];error?:string}>();
+  const space=backup.settings?.space_id;
+  const enabled=backup.backupEnabled===true&&!!backup.settings?.enabled;
+  const key=`${space}:${assetId}`;
+  useEffect(()=>{
+    if(!enabled||!space)return;
+    let live=true;
+    void api.backupOperationEvents(space,assetId).then(events=>{if(live)setRecords({key,events});}).catch(error=>{if(live)setRecords(old=>({key,events:old?.key===key?old.events:[],error:errorText(error)}));});
+    return()=>{live=false;};
+  },[enabled,space,assetId,key,backup.operations]);
+  if(!enabled)return null;
+  const events=records?.key===key?records.events:[];
+  const latest=events[0]?.operation_id;
+  const steps=events.filter(event=>event.operation_id===latest).slice().reverse();
+  const states:Record<string,string>={pending:'等待中',running:'进行中',retry_wait:'等待重试',blocked:'失败',completed:'已完成',canceled:'已取消'};
+  const destination=backup.settings?.telegram_channel_title||backup.settings?.display_name||backup.settings?.profile?.toUpperCase();
   return <DetailSection title="备份与同步">
-    <BackupTaskFeedback backup={backup} assetId={assetId} syncStatus={backup.syncStatuses.get(assetId)}/>
-    <BackupDeleteProgress backup={backup} assetId={assetId}/><BackupRestoreProgress backup={backup} assetId={assetId}/>
-    {history.length?<ol className="download-event-log backup-event-log" aria-label="备份与同步历史">{history.map(operation=>{
-      const timestamp=operation.created_at;
-      const date=timestamp!=null&&timestamp>0?new Date(timestamp*1000):null;
-      const message=`${kinds[operation.kind]??'同步'}，${states[operation.state]??'状态未知'}`;
-      return <li key={operation.operation_id}>
-        {date?<Tooltip><TooltipTrigger asChild><time tabIndex={0} dateTime={date.toISOString()} aria-label={`发起于 ${date.toLocaleString('zh-CN',{hour12:false})}`}>{date.toLocaleTimeString('zh-CN',{hour12:false})}</time></TooltipTrigger><TooltipContent>发起于 {date.toLocaleString('zh-CN',{hour12:false})}</TooltipContent></Tooltip>:<time>—</time>}
-        <span>{message}{operation.last_error?`：${errorText(operation.last_error)}`:''}</span>
+    {steps.length>0&&<ol className="download-steps backup-steps" aria-label="备份与同步步骤">{steps.map((event,index)=>{
+      const failed=!!event.error&&event.error!=='CANCELED';
+      const current=index===steps.length-1&&!['completed','canceled','blocked'].includes(event.state);
+      return <li key={event.id} data-state={failed?'failed':current?'current':'done'} data-result={failed?'failed':undefined}>
+        {failed?<CircleAlert aria-hidden="true"/>:current?<Circle aria-hidden="true"/>:<CircleCheck aria-hidden="true"/>}
+        <div><span>{backupEventLabel(event)}</span>{event.phase==='queued'&&event.state==='pending'&&<small>{destination}</small>}
+          {failed?<small className="download-step-error">{errorText(event.error)}</small>:current&&<small>{states[event.state]??'进行中'}</small>}
+        </div>
       </li>;
-    })}</ol>:<p className="inspector-hint">暂无备份与同步记录</p>}
+    })}</ol>}
+    <BackupDeleteProgress backup={backup} assetId={assetId}/><BackupRestoreProgress backup={backup} assetId={assetId}/>
+    {records?.key===key&&records.error&&<p role="alert" className="text-xs text-destructive">{records.error}</p>}
+    {events.length?<ol className="download-event-log backup-event-log" aria-label="备份与同步历史">{events.map(event=><li key={event.id} data-level={event.error&&event.error!=='CANCELED'?'error':undefined}>
+      <time dateTime={new Date(event.at*1000).toISOString()}>{new Date(event.at*1000).toLocaleTimeString('zh-CN',{hour12:false})}</time>
+      <span>{backupEventLabel(event)}{event.error?`：${errorText(event.error)}`:''}{event.snapshot?'（历史状态）':''}</span>
+    </li>)}</ol>:!records?<Spinner aria-label="正在读取同步记录"/>:<p className="inspector-hint">暂无备份与同步记录</p>}
   </DetailSection>;
 }
 
@@ -543,7 +575,8 @@ function BackupAssetMore({ asset, backup, play, openTranscript, removeLibrary, b
   </DropdownMenu>;
 }
 
-export function BackupAssetDetails({ asset, backup, play, openTranscript, open, removedIds, removeLibrary, busy }: {
+export function BackupAssetDetails({ asset, backup, play, openTranscript, open, removedIds, removeLibrary, busy, albumPreview }: {
+  albumPreview?:React.ReactNode;
   removeLibrary:()=>void; busy:boolean;
   open: boolean; removedIds: ReadonlySet<string>;
   asset: BackupAsset;
@@ -559,8 +592,8 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
   const source=asset.metadata.canonical_url;
   const duration=asset.metadata.duration_ms;
   return <section className="asset-details task-inspector">
-    {asset.metadata.kind==='image_album'?<div className="detail-cover"><Cover asset={asset} revision={backup.revision}/><Tooltip><TooltipTrigger asChild><Button className="inspector-preview-play" size="icon" variant="outline" aria-label="在这里查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip></div>
-      :<InspectorVideoPreview subject={playable?{id:asset.asset_id,path:asset.path,completed_at:null,video:asset.metadata,asset:true}:null} playing={playing} open={open&&!deletion} onPlay={()=>setPlaying(true)} onStop={()=>setPlaying(false)} removedIds={removedIds}
+    {asset.metadata.kind==='image_album'?albumPreview??<div className="detail-cover" onDoubleClick={event=>{if(playable)play(event.currentTarget);}}><InspectorBackupBadge backup={backup} assetId={asset.asset_id}/><Cover asset={asset} revision={backup.revision}/><Tooltip><TooltipTrigger asChild><Button className="inspector-preview-play" size="icon" variant="outline" aria-label="在这里查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip></div>
+      :<InspectorVideoPreview overlay={<InspectorBackupBadge backup={backup} assetId={asset.asset_id}/>} subject={playable?{id:asset.asset_id,path:asset.path,completed_at:null,video:asset.metadata,asset:true}:null} playing={playing} open={open&&!deletion} onPlay={()=>setPlaying(true)} onStop={()=>setPlaying(false)} onExpand={target=>{setPlaying(false);play(target);}} removedIds={removedIds}
         caption={duration!=null&&<span className="inspector-caption">{Math.floor(duration/60000)}:{String(Math.floor(duration/1000)%60).padStart(2,'0')}</span>}><Cover asset={asset} revision={backup.revision}/></InspectorVideoPreview>}
     <div className="inspector-heading"><h2><DetailText className="detail-title">{copy.title}</DetailText></h2>{copy.description&&<p className="inspector-description">{copy.description}</p>}{asset.metadata.author&&<p className="text-xs text-muted-foreground">{asset.metadata.author}</p>}
     </div>
@@ -568,7 +601,8 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
       {asset.metadata.kind==='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip>}
       {asset.metadata.kind!=='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看文案" disabled={!!deletion} onClick={event=>openTranscript(event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>}
       {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={!!deletion} onClick={()=>void navigator.clipboard.writeText(source).then(()=>toast.success('原链接已复制')).catch(error=>toast.error(errorText(error)))}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
-      <BackupTaskStatus backup={backup} assetId={asset.asset_id}/><BackupAssetMore removeLibrary={removeLibrary} busy={busy} asset={asset} backup={backup} play={(target,streaming)=>streaming||asset.metadata.kind==='image_album'?play(target,streaming):setPlaying(true)} openTranscript={openTranscript}/>
+      <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="从素材库移除" disabled={busy||!!deletion} onClick={removeLibrary}><ListX/></Button></TooltipTrigger><TooltipContent>从素材库移除</TooltipContent></Tooltip>
+      {asset.path&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="删除本地副本" disabled={busy||!!deletion} onClick={()=>void backup.run(()=>api.releaseAsset(asset.asset_id),'本机副本已删除')}><Trash2/></Button></TooltipTrigger><TooltipContent>删除本地副本</TooltipContent></Tooltip>}
     </div>
     <DetailSection title="信息"><dl className="inspector-facts">
       <dt>来源</dt><dd>{source?<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={!!deletion} onClick={()=>void api.openSourceLink(source).catch(error=>toast.error(errorText(error)))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>{source}</TooltipContent></Tooltip>:platform}</dd><dt>格式</dt><dd>{assetFormat(asset)}</dd>
@@ -615,7 +649,7 @@ export function BackupAssetRow({ asset, backup, play, openTranscript, syncStatus
     const bounds = event.currentTarget.getBoundingClientRect();
     event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: bounds.right - 24, clientY: bounds.top + bounds.height / 2 }));
   }}><CardContent className="task-row-content">
-    <div className="task-row-cover"><Cover asset={asset} revision={backup.revision} />{asset.metadata.duration_ms!=null&&<span className="task-thumbnail-caption">{Math.floor(asset.metadata.duration_ms/60000)}:{String(Math.floor(asset.metadata.duration_ms/1000)%60).padStart(2,'0')}</span>}{feed && <>{syncStatus ? <Badge variant={syncStatus.variant} className="task-feed-status">{syncStatus.label}</Badge> : <BackupAssetCoverBadge backup={backup} assetId={asset.asset_id} />}{!deletion && (backupAction ? <BackupCardAction backup={backup} assetId={asset.asset_id} /> : playAction)}{!deletion && <BackupRestoreProgress backup={backup} assetId={asset.asset_id} />}<BackupDeleteProgress backup={backup} assetId={asset.asset_id} cover /></>}</div>
+    <div className="task-row-cover" onDoubleClick={event=>{event.stopPropagation();if(!playDisabled)play(event.currentTarget);}}><Cover asset={asset} revision={backup.revision} />{asset.metadata.duration_ms!=null&&<span className="task-thumbnail-caption">{Math.floor(asset.metadata.duration_ms/60000)}:{String(Math.floor(asset.metadata.duration_ms/1000)%60).padStart(2,'0')}</span>}{feed && <>{syncStatus ? <Badge variant={syncStatus.variant} className="task-feed-status">{syncStatus.label}</Badge> : <BackupAssetCoverBadge backup={backup} assetId={asset.asset_id} />}{!deletion && (backupAction ? <BackupCardAction backup={backup} assetId={asset.asset_id} /> : playAction)}{!deletion && <BackupRestoreProgress backup={backup} assetId={asset.asset_id} />}<BackupDeleteProgress backup={backup} assetId={asset.asset_id} cover /></>}</div>
     <div className="task-row-information"><CardTitle className="task-row-heading"><span className="task-title-backup"><BackupTaskStatus backup={backup} assetId={asset.asset_id} /></span><Tooltip><TooltipTrigger asChild><span className="task-row-title" tabIndex={0}>{title}</span></TooltipTrigger><TooltipContent collisionPadding={8} className="max-h-[var(--radix-tooltip-content-available-height)] max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-y-auto break-all">{title}</TooltipContent></Tooltip></CardTitle>
       <div className="task-row-byline">{author && <Tooltip><TooltipTrigger asChild><span className="task-row-author" tabIndex={0}>{author}</span></TooltipTrigger><TooltipContent collisionPadding={8} className="max-h-[var(--radix-tooltip-content-available-height)] max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-y-auto break-all">{author}</TooltipContent></Tooltip>}{feed&&<span className="task-row-platform"><PlatformIcon platform={asset.metadata.platform??''}/>{assetPlatform(asset)}</span>}{!feed && syncStatus ? <Badge variant={syncStatus.variant}>{syncStatus.label}</Badge> : <span>{location}</span>}{feed && <div role="group" aria-label="下载信息" className="task-row-metadata flex flex-wrap items-center text-xs text-muted-foreground"><Tooltip><TooltipTrigger asChild><span tabIndex={0}>{resolution}</span></TooltipTrigger><TooltipContent>{width > 0 && height > 0 ? `${width} × ${height}` : resolution}</TooltipContent></Tooltip><Tooltip><TooltipTrigger asChild><span tabIndex={0}>{bytes(asset.content_bytes)}</span></TooltipTrigger><TooltipContent>文件大小</TooltipContent></Tooltip></div>}</div>
       {!feed && <BackupDeleteProgress backup={backup} assetId={asset.asset_id} />}

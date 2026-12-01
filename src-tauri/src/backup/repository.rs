@@ -34,6 +34,7 @@ pub(crate) fn init_in_transaction(
     super::database::init_schema(tx)?;
     tx.execute_batch(include_str!("telegram-schema.sql"))?;
     tx.execute_batch(include_str!("operation-display.sql"))?;
+    tx.execute_batch(include_str!("operation-events.sql"))?;
     cover_store::init(tx)?;
     cover_store::migrate_backup(tx)?;
     // Reclaim captures left by older terminal paths, preserving uncertain/canceled work.

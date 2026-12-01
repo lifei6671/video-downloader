@@ -289,3 +289,9 @@ CMake 不在 PATH 时使用 `--cmake <绝对路径>`。构建沿用 `.local/sens
 ### 下载分类与范围清理
 
 下载页的同步分类复用当前备份空间的同步投影，不更改下载任务状态或创建远端伪任务。`clear_download_history` 必须接收 `taskIds` 与终态 `status`（completed / failed / canceled），并可附平台条件；Rust 在现有锁与删除事务中取交集，重新校验活跃任务及文案提取等排除条件。未提供记录集合的旧 IPC 调用拒绝执行；空集合不清理任何记录。界面在打开确认框时保存当前分类、搜索、平台和时间条件对应的记录 ID，确认不扩大范围。清理失败保留列表与确认框，成功按返回 ID 移除。
+
+### 图集成员与同步阶段记录
+
+`discard_download_task` 等待取消与资源回收后移除本地下载任务；替换下载恢复出的原完成记录不删除。`local_album_members` 返回仍在本地的原始成员索引，`save_album_image` 和 `delete_album_image` 使用同一索引定位。单张删除包含对应 Live Photo 视频，只删除经过清单校验的本地成员，保留下载记录、云端清单、远端文件及用户附加文件。任务在 `local_removed_images` 记录主动移除的成员，完整恢复时清空，不把主动移除误判为整本缺失。图集重下载仍可沿现有“释放本机空间”后“下载到本机”的整本恢复流程进行。
+
+`backup_operation_events` 保存状态、阶段与错误变化，按空间和素材查询；传输进度不逐采样写历史，每次实际传输开始仅记录一次。重试保留前次错误并记录新尝试。旧操作仅回填当前状态快照，不补造历史。专项回归：`cargo test --manifest-path src-tauri/Cargo.toml --locked --features desktop,probe --lib task_action_tests -- --test-threads=1`；浏览器使用 `tests/media-actions.browser.js` 与显式模拟 IPC 的 fixture，覆盖三个规定视口，不操作用户媒体。

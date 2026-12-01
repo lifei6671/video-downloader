@@ -1257,6 +1257,16 @@ button.task-icon-action[data-variant][data-size] { border-radius:50%; padding:0;
 .task-inspector .inspector-actions :is(button,a)[data-variant][data-size^=icon] { width:var(--detail-action-size); height:var(--detail-action-size); min-height:var(--detail-action-size); padding:0; border-radius:50%; }
 .task-inspector .inspector-preview-play[data-variant][data-size] { width:var(--detail-cover-action-size); height:var(--detail-cover-action-size); min-height:var(--detail-cover-action-size); padding:0; border-radius:50%; background:var(--glass); border:0.5px solid var(--glass-edge); backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)); color:var(--on-surface); box-shadow:var(--shadow-float); }
 .task-inspector .inspector-preview-play[data-variant][data-size]:hover { background:var(--glass-strong); }
+.task-inspector .inspector-actions button[data-size^=icon] { display:inline-flex; align-items:center; justify-content:center; border:0.5px solid var(--border-input); background:var(--surface); box-shadow:none; }
+.task-inspector .inspector-actions button[data-size^=icon]:hover { background:var(--surface-hover); }
+.inspector-backup-badge { position:absolute; top:10px; left:10px; z-index:4; width:var(--detail-action-size); height:var(--detail-action-size); display:flex; align-items:center; justify-content:center; border-radius:50%; color:var(--success); background:var(--glass); border:0.5px solid var(--glass-edge); backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)); }
+.inspector-backup-badge svg { width:var(--detail-action-icon-size); height:var(--detail-action-icon-size); stroke-width:var(--detail-action-stroke); }
+.album-empty { min-height:160px; display:flex; align-items:center; justify-content:center; gap:8px; font-size:12px; color:var(--on-surface-secondary); }
+.album-stage { outline:none; }
+.album-stage:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.backup-steps { margin-bottom:12px; }
+.backup-steps [data-result=failed] :is(svg,.download-step-error),.backup-steps [data-result=failed] div>span { color:var(--error); }
+.inspector-preview.is-album:has(.album-empty)>.inspector-backup-badge { display:none; }
 .inspector-inline-media { position:relative; width:100%; height:100%; }
 .task-inspector .inspector-inline-media .video-player-stage { width:100%; height:100%; min-height:0; aspect-ratio:16/9; }
 .task-inspector .inspector-inline-media video { display:block; width:100%; height:100%; object-fit:contain; }

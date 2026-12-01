@@ -29,6 +29,8 @@ pub mod douyin_author;
 mod redownload;
 #[path = "task_actions.rs"]
 pub mod task_actions;
+#[path = "album_actions.rs"]
+mod album_actions;
 #[path = "transcription.rs"]
 pub mod transcription;
 
@@ -46,6 +48,8 @@ pub enum Status {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_removed_images: Vec<usize>,
     // Validated public share URL for display and unresolved-task recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
@@ -177,7 +181,7 @@ fn file_missing(task: &Task) -> bool {
         } else {
             !std::fs::symlink_metadata(path)
                 .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
-                || task.files.iter().any(|file| {
+                || task.files.iter().enumerate().filter(|(index,_)|!task.local_removed_images.contains(index)).any(|(_,file)| {
                     !std::fs::symlink_metadata(path.join(&file.filename)).is_ok_and(|m| {
                         m.is_file() && !m.file_type().is_symlink() && m.len() == file.bytes
                     }) || file.video.as_ref().is_some_and(|video| {
@@ -1630,6 +1634,7 @@ impl Core {
         tx.execute("UPDATE asset_local_files SET path=?2,bytes=?3,sha256=?4,source_json=?5,local_state='present',verified_at=unixepoch() WHERE asset_id=?1",params![id,path.to_string_lossy(),source["size"].as_i64().context("BACKUP_INVALID_SIZE")?,hash,source.to_string()])?;
         for task in &mut tasks {
             task.path = Some(path.to_owned());
+            task.local_removed_images.clear();
             task.file_missing = false;
             task.revision += 1;
             persist(&tx, task)?;
@@ -2615,6 +2620,7 @@ impl Core {
             settings::snapshot(&inner.settings)?
         };
         let mut task = Task {
+            local_removed_images: Vec::new(),
             source_url: crate::clipboard_links::candidate(&input).map(|link| link.url),
             source_resolver: Some(resolver.clone()),
             output_preset: crate::download_options::OutputPreset::Original,
@@ -3915,6 +3921,19 @@ impl Core {
         });
         inner.workers.push(worker);
         Ok(())
+    }
+
+    /// Stop a local attempt and remove its history after the worker has released it.
+    /// A replacement's restored original, or a download that already committed, survives.
+    pub async fn discard_download_task(self: &Arc<Self>, id: &str) -> Result<Option<Task>> {
+        if self.list().iter().find(|task| task.id == id).context("TASK_NOT_FOUND")?.status == Status::Completed {
+            bail!("INVALID_STATE");
+        }
+        self.cancel(id).await?;
+        if let Some(task) = self.list().into_iter().find(|task| task.id == id && task.status == Status::Completed) {
+            return Ok(Some(task));
+        }
+        self.task_action(id, task_actions::Action::Remove).await
     }
 
     pub async fn cancel(self: &Arc<Self>, id: &str) -> Result<()> {
@@ -7006,6 +7025,7 @@ mod tests {
         let target = root.path().join("finished.mp4");
         std::fs::write(&target, b"complete").unwrap();
         let mut task = Task {
+            local_removed_images: Vec::new(),
             source_url: None,
             source_resolver: None,
             output_preset: crate::download_options::OutputPreset::Original,

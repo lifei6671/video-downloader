@@ -537,5 +537,35 @@ if(['task-problems','account-retry','failure-stages'].includes(scenario)) {
   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{control.calls.push({type:'copy-error',text});}}});
 }
 if(scenario==='visual-list-library-controls')tasks=tasks.filter(task=>task.status==='completed').slice(0,8);
+// Local member actions are explicitly mocked; browser tests never delete a real file.
+api.albumMembers=async id=>{const task=tasks.find(task=>task.id===id);return (task?.video?.images??task?.files??[]).map((_,index)=>index);};
+api.backupOperationEvents=async()=>[];
+api.discard=async id=>{control.calls.push({type:'discard',id});await api.cancel(id);await api.remove(id);return null;};
+if(scenario==='visual-list-media-actions') {
+  const album=structuredClone(tasks.find(task=>task.video?.kind==='image_album'));
+  const movie=structuredClone(tasks.find(task=>task.status==='completed'&&task.video?.kind!=='image_album'&&!task.file_missing));
+  album.id='album-local';album.asset_id='asset-album';album.video.title='图集操作回归';
+  album.files=[{filename:'001.jpeg',width:768,height:1376},{filename:'002.jpeg',width:768,height:1376}];
+  movie.id='movie-local';movie.asset_id='asset-video';movie.video.title='视频操作回归';
+  tasks=[movie,album,...['ready','downloading','canceled'].map((status,index)=>({...structuredClone(original),id:'action-'+status,status,download_requested:true,video:{...structuredClone(video),title:'动作 '+status},created_at:40+index}))];
+  const members=[0,1],remoteMembers=[0,1];
+  api.albumMembers=async id=>[...(id==='remote-album'?remoteMembers:members)];
+  api.saveAlbumImage=async(id,index)=>{control.calls.push({type:'save-image',id,index});return true;};
+  api.deleteAlbumImage=async(id,index)=>{control.calls.push({type:'delete-image',id,index});const current=id==='remote-album'?remoteMembers:members;current.splice(current.indexOf(index),1);const task=tasks.find(task=>task.id===id);if(task){task.revision++;task.local_removed_images=[0,1].filter(value=>!members.includes(value));listener(structuredClone(task));}return [...current];};
+  control.albumMembers=()=>[...members];control.remoteAlbumMembers=()=>[...remoteMembers];
+  const space='media-space';
+  const settings={space_id:space,provider_type:'telegram',enabled:true,display_name:'测试备份',telegram_channel_title:'回归频道',profile:'telegram',can_delete_owned_media:true};
+  const asset={asset_id:'asset-album',task_id:album.id,space_id:space,metadata:structuredClone(album.video),original_filename:'图集',content_bytes:1024,content_sha256:'a'.repeat(64),asset_state:'active',path:album.path,local_state:'present',remote_state:'backed_up',remote_revision:1,remote_deleted:false,has_pending_local_changes:false,conflict_count:0,has_cover:false,has_transcript:false,backup_locations:[{space_id:space,profile:'telegram',display_name:'回归频道',channel_title:'回归频道'}]};
+  const events=[
+    {id:1,phase:'queued',state:'pending'}, {id:2,phase:'queued',state:'running'},
+    {id:3,phase:'captured',state:'running'}, {id:4,phase:'transferring',state:'running'},
+    {id:5,phase:'transferring',state:'blocked',error:'NETWORK_ERROR'},
+    {id:6,phase:'transferring',state:'pending'}, {id:7,phase:'media_uploaded',state:'running'},
+    {id:8,phase:'publishing',state:'running'}, {id:9,phase:'completed',state:'completed'},
+  ].map(event=>({operation_id:'media-op',at:1796013000+event.id,kind:'upload',error:null,snapshot:false,...event})).reverse();
+  api.backupSettings=async()=>structuredClone(settings);api.backupSyncEnabled=async()=>true;
+  api.backupAssets=async()=>[structuredClone(asset),{...structuredClone(asset),asset_id:'asset-video',task_id:movie.id,path:movie.path,metadata:structuredClone(movie.video),original_filename:'video.mp4'},{...structuredClone(asset),asset_id:'remote-video',task_id:null,path:'C:\\TestVideos\\remote.mp4',metadata:{...structuredClone(movie.video),title:'远端视频回归'},original_filename:'remote.mp4'},{...structuredClone(asset),asset_id:'remote-album',task_id:null,metadata:{...structuredClone(album.video),title:'远端图集回归',album_files:structuredClone(album.files)}}];api.backupOperations=async()=>[{operation_id:'media-op',space_id:space,asset_id:asset.asset_id,kind:'upload',state:'completed',phase:'completed',payload:{},attempt:1,last_error:null}];
+  api.backupOperationEvents=async()=>structuredClone(events);
+}
 await import('/src/main');
 </script></body></html>

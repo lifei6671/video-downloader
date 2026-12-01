@@ -1,6 +1,108 @@
 use super::*;
 
 #[tokio::test]
+async fn discard_download_removes_ready_parsing_running_and_terminal_attempts() {
+    for status in ["ready", "failed", "canceled"] {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = terminal(&app, status);
+        assert!(app.discard_download_task(&task.id).await.unwrap().is_none());
+        assert!(app.list().is_empty());
+        app.shutdown().await;
+        drop(app);
+        let app = core(root.path());
+        assert!(app.list().is_empty());
+        app.shutdown().await;
+    }
+    for download in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve("slow".into()).unwrap();
+        if download {
+            wait(&app, &task.id, Status::Ready).await;
+            app.download(&task.id, false).unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(5), app.discard_download_task(&task.id)).await.unwrap().unwrap();
+        assert!(app.list().is_empty());
+        assert!(!app.inner.lock().unwrap().active.contains_key(&task.id));
+        assert!(!app.inner.lock().unwrap().downloads.contains(&task.id));
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn album_single_image_delete_preserves_other_members_history_and_cloud_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let task = app.resolve_with_resolver("album".into(), "dtk".into()).unwrap();
+    wait(&app, &task.id, Status::Ready).await;
+    app.download(&task.id, false).unwrap();
+    let task = wait(&app, &task.id, Status::Completed).await;
+    let path = task.path.as_ref().unwrap();
+    let asset = task.asset_id.as_ref().unwrap();
+    let original = serde_json::to_value(app.backup_asset(asset).unwrap()).unwrap();
+    let image = app.image(&task.id, 1).unwrap();
+    assert_eq!(app.export_album_image(&task.id, 1).unwrap().1, image);
+    std::fs::write(path.join("user-note.txt"), b"keep").unwrap();
+    assert!(app.delete_album_image(&task.id, 64).await.is_err());
+    assert_eq!(app.local_album_members(&task.id).unwrap(), vec![0,1]);
+    assert_eq!(app.delete_album_image(&task.id, 0).await.unwrap(), vec![1]);
+    assert!(!path.join(&task.files[0].filename).exists());
+    assert!(!path.join(&task.files[0].video.as_ref().unwrap().filename).exists());
+    assert_eq!(app.image(&task.id, 1).unwrap(), image);
+    assert!(!app.list()[0].file_missing);
+    assert_eq!(serde_json::to_value(app.backup_asset(asset).unwrap()).unwrap(), original);
+    app.shutdown().await;
+    drop(app);
+    let app = core(root.path());
+    assert!(!app.list()[0].file_missing);
+    assert_eq!(app.local_album_members(&task.id).unwrap(), vec![1]);
+    assert!(app.delete_album_image(&task.id, 1).await.unwrap().is_empty());
+    assert_eq!(app.list()[0].status, Status::Completed);
+    assert_eq!(app.list()[0].files.len(), 2);
+    assert_eq!(serde_json::to_value(app.backup_asset(asset).unwrap()).unwrap(), original);
+    assert_eq!(std::fs::read(path.join("user-note.txt")).unwrap(), b"keep");
+    assert!(app.local_album_members(asset).unwrap().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn backup_step_events_preserve_transitions_errors_and_legacy_state_without_progress_spam() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    app.backup_db(|db| {
+        db.execute("INSERT INTO backup_spaces(space_id,library_id,endpoint,bucket,prefix,enabled) VALUES('events','library','https://example.invalid','bucket','',0)",[])?;
+        db.execute("INSERT INTO backup_operations(operation_id,space_id,kind,state,phase,payload_json) VALUES('events-op','events','upload','pending','queued','{}')",[])?;
+        db.execute("UPDATE backup_operations SET state='running' WHERE operation_id='events-op'",[])?;
+        db.execute("UPDATE backup_operations SET phase='captured' WHERE operation_id='events-op'",[])?;
+        for progress in 1..10 {
+            db.execute("UPDATE backup_operation_display SET progress_started=1,progress_bytes=? WHERE operation_id='events-op'",[progress])?;
+        }
+        db.execute("UPDATE backup_operations SET state='blocked',last_error='NETWORK_ERROR' WHERE operation_id='events-op'",[])?;
+        let raw: Vec<(String,String,Option<String>)> = db.prepare("SELECT state,phase,error FROM backup_operation_events WHERE operation_id='events-op' ORDER BY id")?.query_map([],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        assert_eq!(raw.len(),5);
+        assert_eq!(raw[0].1,"queued");
+        assert_eq!(raw[3].1,"transferring");
+        assert_eq!(raw[4].2.as_deref(),Some("NETWORK_ERROR"));
+        db.execute("UPDATE backup_operations SET state='pending',last_error=NULL WHERE operation_id='events-op'",[])?;
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events WHERE error='NETWORK_ERROR'",[],|row|row.get::<_,i64>(0))?,1);
+        db.execute("UPDATE backup_operations SET state='running' WHERE operation_id='events-op'",[])?;
+        for progress in 10..20 {
+            db.execute("UPDATE backup_operation_display SET progress_started=1,progress_bytes=? WHERE operation_id='events-op'",[progress])?;
+        }
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events WHERE phase='transferring' AND state='running'",[],|row|row.get::<_,i64>(0))?,2);
+        db.execute("DELETE FROM backup_operation_events",[])?;
+        db.execute_batch(include_str!("backup/operation-events.sql"))?;
+        db.execute_batch(include_str!("backup/operation-events.sql"))?;
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events WHERE snapshot=1",[],|row|row.get::<_,i64>(0))?,1);
+        db.execute("DELETE FROM backup_operations WHERE operation_id='events-op'",[])?;
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events",[],|row|row.get::<_,i64>(0))?,0);
+        Ok(())
+    }).unwrap();
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn scoped_history_clear_preserves_other_categories_and_unselected_records() {
     let root = tempfile::tempdir().unwrap();
     let app = core(root.path());
