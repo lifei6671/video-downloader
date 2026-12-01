@@ -1,6 +1,92 @@
 use super::*;
 
 #[tokio::test]
+async fn redownload_album_restores_partially_or_fully_deleted_members_in_place() {
+    for removed in [vec![0], vec![1], vec![0, 1]] {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve("album".into()).unwrap();
+        wait(&app, &task.id, Status::Ready).await;
+        app.download(&task.id, false).unwrap();
+        let original = wait(&app, &task.id, Status::Completed).await;
+        let path = original.path.as_ref().unwrap();
+        for &index in &removed {
+            app.delete_album_image(&task.id, index).await.unwrap();
+            assert!(!path.join(&original.files[index].filename).exists());
+            if let Some(video) = &original.files[index].video {
+                assert!(!path.join(&video.filename).exists());
+            }
+        }
+        let preview = app.resolve("album".into()).unwrap();
+        wait(&app, &preview.id, Status::Ready).await;
+        assert_eq!(app.download(&preview.id, false).unwrap_err().to_string(), "ALREADY_DOWNLOADED");
+        assert_eq!(app.submit_download(&preview.id, true, Some(&task.id)).unwrap(), task.id);
+        let restored = wait(&app, &task.id, Status::Completed).await;
+        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert_eq!(restored.path.as_ref(), Some(path));
+        assert_eq!(restored.insertion_id, original.insertion_id);
+        assert!(restored.local_removed_images.is_empty());
+        assert_eq!(validate_album(path, &restored.files).unwrap(), restored.bytes);
+        assert_eq!(std::fs::read_dir(path).unwrap().count(), 3);
+        assert_eq!(app.list().len(), 1);
+        app.shutdown().await;
+        drop(app);
+        let app = core(root.path());
+        let persisted = &app.list()[0];
+        assert!(persisted.local_removed_images.is_empty());
+        assert!(!persisted.file_missing);
+        assert_eq!(persisted.path.as_ref(), Some(path));
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn redownload_partial_album_preserves_changed_members_and_extra_files() {
+    for (changed, removed) in [("image", vec![1]), ("live", vec![1]), ("extra", vec![1]), ("removed-recreated", vec![1]), ("extra", vec![0, 1])] {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve("album".into()).unwrap();
+        wait(&app, &task.id, Status::Ready).await;
+        app.download(&task.id, false).unwrap();
+        let original = wait(&app, &task.id, Status::Completed).await;
+        let path = original.path.as_ref().unwrap();
+        let removed_body = std::fs::read(path.join("002.webp")).unwrap();
+        for &index in &removed {
+            app.delete_album_image(&task.id, index).await.unwrap();
+        }
+        let changed_path = path.join(match changed {
+            "image" => "001.jpeg",
+            "live" => "001.mp4",
+            "extra" => "keep.txt",
+            _ => "002.webp",
+        });
+        let body = match changed {
+            "image" | "live" => {
+                let mut body = std::fs::read(&changed_path).unwrap();
+                *body.last_mut().unwrap() ^= 1;
+                body
+            }
+            "extra" => b"user file".to_vec(),
+            _ => removed_body,
+        };
+        std::fs::write(&changed_path, &body).unwrap();
+        let preview = app.resolve("album".into()).unwrap();
+        wait(&app, &preview.id, Status::Ready).await;
+        app.submit_download(&preview.id, true, Some(&task.id)).unwrap();
+        let preserved = wait(&app, &task.id, Status::Completed).await;
+        let expected = if matches!(changed, "image" | "live") { "REDOWNLOAD_SOURCE_CHANGED" } else { "REDOWNLOAD_EXTRA_FILES" };
+        assert_eq!(preserved.error.as_deref(), Some(expected));
+        assert_eq!(preserved.local_removed_images, removed);
+        assert_eq!(preserved.path.as_ref(), Some(path));
+        assert_eq!(std::fs::read(&changed_path).unwrap(), body);
+        assert_eq!(path.join("002.webp").exists(), changed == "removed-recreated");
+        assert_eq!(app.list().len(), 1);
+        app.shutdown().await;
+        assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn redownload_album_upgrades_in_place_and_preserves_extra_files_on_failure() {
     let root = tempfile::tempdir().unwrap();
     let static_fixture = root.path().join("album-static");
@@ -84,6 +170,68 @@ async fn redownload_cancel_restores_existing_task_and_file() {
     assert_eq!(restored.path.as_ref(), Some(path));
     assert_eq!(std::fs::read(path).unwrap(), old);
     app.shutdown().await;
+}
+
+#[tokio::test]
+async fn redownload_partial_album_recovery_restores_deleted_member_state() {
+    for removed in [vec![0], vec![0, 1]] {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve("album".into()).unwrap();
+        wait(&app, &task.id, Status::Ready).await;
+        app.download(&task.id, false).unwrap();
+        let original = wait(&app, &task.id, Status::Completed).await;
+        let target = original.path.clone().unwrap();
+        let bodies: Vec<_> = original.files.iter().flat_map(|file| {
+            std::iter::once(file.filename.clone()).chain(file.video.iter().map(|video| video.filename.clone()))
+        }).map(|name| {
+            let body = std::fs::read(target.join(&name)).unwrap();
+            (name, body)
+        }).collect();
+        for &index in &removed {
+            app.delete_album_image(&task.id, index).await.unwrap();
+        }
+        let original = app.list().into_iter().find(|task| task.id == original.id).unwrap();
+        assert_eq!(original.local_removed_images, removed);
+        app.shutdown().await;
+        drop(app);
+        let stage = target.parent().unwrap().join(format!("yingqu-{}-interrupted", task.id));
+        let source = stage.join("media/album");
+        std::fs::create_dir_all(&source).unwrap();
+        for (name, body) in &bodies {
+            std::fs::write(source.join(name), body).unwrap();
+        }
+        let db = Connection::open(root.path().join("tasks.sqlite")).unwrap();
+        redownload::remember(&db, &original, Some("preview")).unwrap();
+        let mut attempt = original.clone();
+        attempt.status = Status::Downloading;
+        attempt.canceling = true;
+        attempt.path = None;
+        attempt.local_removed_images.clear();
+        persist_new_attempt(&db, &mut attempt).unwrap();
+        db.execute("INSERT INTO task_staging VALUES(?1,?2)", params![task.id,stage.to_string_lossy()]).unwrap();
+        db.execute("INSERT INTO commit_intents(task_id,source,target,size,manifest) VALUES(?1,?2,?3,?4,?5)",
+            params![task.id,source.to_string_lossy(),target.to_string_lossy(),i64::try_from(original.bytes).unwrap(),serde_json::to_string(&original.files).unwrap()]).unwrap();
+        redownload::replace(&source, &target, &original).unwrap();
+        assert_eq!(validate_album(&target, &original.files).unwrap(), original.bytes);
+        drop(db);
+
+        let app = core(root.path());
+        assert!(!stage.exists());
+        app.start_backup_service();
+        let recovered = wait(&app, &task.id, Status::Completed).await;
+        assert_eq!(recovered.local_removed_images, removed);
+        assert_eq!(recovered.path.as_ref(), Some(&target));
+        assert!(!recovered.file_missing);
+        for (index, file) in recovered.files.iter().enumerate() {
+            assert_eq!(target.join(&file.filename).exists(), !removed.contains(&index));
+            if let Some(video) = &file.video {
+                assert_eq!(target.join(&video.filename).exists(), !removed.contains(&index));
+            }
+        }
+        assert_eq!(app.list().len(), 1);
+        app.shutdown().await;
+    }
 }
 
 #[tokio::test]
@@ -193,34 +341,34 @@ async fn redownload_rollback_failure_is_retained_even_when_canceling() {
 }
 
 #[tokio::test]
-async fn redownload_unknown_legacy_format_requires_a_separate_file() {
+async fn redownload_legacy_and_different_formats_require_explicit_overwrite_target() {
     let root = tempfile::tempdir().unwrap();
     let app = core(root.path());
     let task = app.resolve("valid".into()).unwrap();
     wait(&app, &task.id, Status::Ready).await;
     app.download(&task.id, false).unwrap();
     let mut original = wait(&app, &task.id, Status::Completed).await;
+    original.video.as_mut().unwrap().as_object_mut().unwrap().remove("output_preset");
     original.video.as_mut().unwrap()["selected_format_id"] = Value::Null;
     publish(&mut app.inner.lock().unwrap(), original.clone(), &*app.emit).unwrap();
     let preview = app.resolve("valid".into()).unwrap();
     wait(&app, &preview.id, Status::Ready).await;
     app.choose_format(&preview.id, &"2".repeat(24)).unwrap();
-    assert_eq!(
-        app.submit_download(&preview.id, true, Some(&original.id))
-            .unwrap_err()
-            .to_string(),
-        "ALREADY_DOWNLOADED"
-    );
-    app.download(&preview.id, true).unwrap();
-    let copied = wait(&app, &preview.id, Status::Completed).await;
-    assert_ne!(copied.path, original.path);
+    for confirmed in [false, true] {
+        assert_eq!(app.download(&preview.id, confirmed).unwrap_err().to_string(), "ALREADY_DOWNLOADED");
+    }
+    app.submit_download(&preview.id, true, Some(&original.id)).unwrap();
+    let replaced = wait(&app, &original.id, Status::Completed).await;
+    assert_eq!(replaced.path, original.path);
+    assert_eq!(replaced.insertion_id, original.insertion_id);
+    assert_eq!(replaced.video.as_ref().unwrap()["selected_format_id"], "2".repeat(24));
+    assert_eq!(app.list().len(), 1);
     assert!(original.path.unwrap().is_file());
-    assert_eq!(app.list().len(), 2);
     app.shutdown().await;
 }
 
 #[test]
-fn duplicate_in_progress_only_matches_submitted_same_identity_and_variant() {
+fn duplicate_in_progress_matches_identity_regardless_of_variant() {
     let candidate: Task = serde_json::from_value(json!({
         "id":"candidate","revision":1,"status":"ready",
         "video":{"platform":"douyin","video_id":"42","kind":"video","selected_format_id":"a"},
@@ -235,7 +383,7 @@ fn duplicate_in_progress_only_matches_submitted_same_identity_and_variant() {
         existing.download_requested = true;
         assert!(previously_downloaded(&[existing.clone()], &candidate));
         existing.video.as_mut().unwrap()["selected_format_id"] = "b".into();
-        assert!(!previously_downloaded(&[existing.clone()], &candidate));
+        assert!(previously_downloaded(&[existing.clone()], &candidate));
         existing.video.as_mut().unwrap()["selected_format_id"] = "a".into();
         existing.video.as_mut().unwrap()["video_id"] = "43".into();
         assert!(!previously_downloaded(&[existing], &candidate));
@@ -286,28 +434,12 @@ async fn duplicate_in_progress_queued_and_downloading_require_explicit_confirmat
         let rejected = app.list().into_iter().find(|t| t.id == second.id).unwrap();
         assert_eq!(rejected.status, Status::Ready);
         assert!(!rejected.download_requested);
-        app.download(&second.id, true).unwrap();
-        assert_eq!(
-            app.list()
-                .iter()
-                .filter(|t| {
-                    matches!(t.status, Status::Queued | Status::Downloading)
-                        && t.video.as_ref().is_some_and(|v| v["video_id"] == "8920")
-                })
-                .count(),
-            2
-        );
-        if queued {
-            release(root.path(), "8910");
-        }
+        assert_eq!(app.download(&second.id, true).unwrap_err().to_string(), "ALREADY_DOWNLOADED");
+        assert_eq!(app.list().iter().filter(|t| t.download_requested && t.video.as_ref().is_some_and(|v| v["video_id"] == "8920")).count(), 1);
+        if queued { release(root.path(), "8910"); }
         release(root.path(), "8920");
-        let first = wait(&app, &first.id, Status::Completed).await;
-        let second = wait(&app, &second.id, Status::Completed).await;
-        assert_ne!(first.path, second.path);
-        assert_eq!(
-            std::fs::read(first.path.unwrap()).unwrap(),
-            std::fs::read(second.path.unwrap()).unwrap()
-        );
+        wait(&app, &first.id, Status::Completed).await;
+        assert_eq!(app.list().iter().find(|task|task.id==second.id).unwrap().status, Status::Ready);
         app.shutdown().await;
     }
 }

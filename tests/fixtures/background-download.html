@@ -134,11 +134,11 @@ api.clipboardLink=async()=>{control.clipboardReads=(control.clipboardReads??0)+1
 api.resolve = async input => {control.calls.push({type:'resolve',input});if(scenario==='parse-controls')await new Promise(resolve=>control.releaseResolve=resolve);const task={...structuredClone(original),id:'next-'+(++next),created_at:10+next,video:{...structuredClone(video),video_id:['duplicate','race'].includes(scenario)||scenario.startsWith('variant')?video.video_id:'100_'+(9+next),canonical_url:input,title:'新作品 '+next}};if(['cancel-preview-parsing','parse-controls'].includes(scenario))Object.assign(task,{status:'parsing',video:null});tasks.unshift(task);return structuredClone(task)};
 api.cancel = async id => {control.calls.push({type:'cancel',id});if(scenario==='cancel-preview-pending')await new Promise(resolve=>control.release=resolve);if(scenario==='cancel-preview-error')throw 'NETWORK_ERROR';const task=tasks.find(t=>t.id===id);Object.assign(task,{status:'canceled',revision:task.revision+1});if(scenario!=='cancel-preview-no-event')listener(structuredClone(task))};
 api.retry = async id => {control.calls.push({type:'retry',id});const task=tasks.find(t=>t.id===id);Object.assign(task,{status:scenario==='parse-controls'?'parsing':'downloading',download_requested:scenario==='parse-controls'?true:task.download_requested,error:null,bytes:0,revision:task.revision+1});listener(structuredClone(task));return structuredClone(task)};
-api.clearHistory = async (platform=null) => {
-  control.calls.push({type:'clear-history',platform});
+api.clearHistory = async (taskIds,status,platform=null) => {
+  control.calls.push({type:'clear-history',platform,status,ids:[...taskIds]});
   if(scenario==='clear-pending')await new Promise(resolve=>control.release=resolve);
   if(scenario==='clear-failure')throw 'DATABASE_ERROR';
-  const ids=tasks.filter(task=>task.download_requested && (!platform || (task.video?.platform ?? (task.telegram_link?'telegram':undefined))===platform) && ['completed','failed','canceled'].includes(task.status)).map(task=>task.id);
+  const ids=tasks.filter(task=>taskIds.includes(task.id) && task.status===status && task.download_requested && (!platform || (task.video?.platform ?? (task.telegram_link?'telegram':undefined))===platform) && ['completed','failed','canceled'].includes(task.status)).map(task=>task.id);
   tasks=tasks.filter(task=>!ids.includes(task.id));
   if(scenario!=='clear-no-event')ids.forEach(id=>removedListener(id));
   return ids;
@@ -537,5 +537,85 @@ if(['task-problems','account-retry','failure-stages'].includes(scenario)) {
   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{control.calls.push({type:'copy-error',text});}}});
 }
 if(scenario==='visual-list-library-controls')tasks=tasks.filter(task=>task.status==='completed').slice(0,8);
+// Local member actions are explicitly mocked; browser tests never delete a real file.
+api.albumMembers=async id=>{const task=tasks.find(task=>task.id===id);return (task?.video?.images??task?.files??[]).map((_,index)=>index);};
+api.backupOperationEvents=async()=>[];
+api.discard=async id=>{control.calls.push({type:'discard',id});await api.cancel(id);await api.remove(id);return null;};
+if(scenario==='visual-list-media-actions') {
+  const album=structuredClone(tasks.find(task=>task.video?.kind==='image_album'));
+  const movie=structuredClone(tasks.find(task=>task.status==='completed'&&task.video?.kind!=='image_album'&&!task.file_missing));
+  album.id='album-local';album.asset_id='asset-album';album.video.title='图集操作回归';
+  album.files=[{filename:'001.jpeg',width:768,height:1376},{filename:'002.jpeg',width:768,height:1376}];
+  movie.id='movie-local';movie.asset_id='asset-video';movie.video.title='视频操作回归';
+  tasks=[movie,album,...['ready','downloading','canceled'].map((status,index)=>({...structuredClone(original),id:'action-'+status,status,download_requested:true,video:{...structuredClone(video),title:'动作 '+status},created_at:40+index}))];
+  const members=[0,1],remoteMembers=[0,1];
+  api.albumMembers=async id=>[...(id==='remote-album'?remoteMembers:members)];
+  api.saveAlbumImage=async(id,index)=>{control.calls.push({type:'save-image',id,index});return true;};
+  api.deleteAlbumImage=async(id,index)=>{control.calls.push({type:'delete-image',id,index});const current=id==='remote-album'?remoteMembers:members;current.splice(current.indexOf(index),1);const task=tasks.find(task=>task.id===id);if(task){task.revision++;task.local_removed_images=[0,1].filter(value=>!members.includes(value));listener(structuredClone(task));}return [...current];};
+  control.albumMembers=()=>[...members];control.remoteAlbumMembers=()=>[...remoteMembers];
+  const space='media-space';
+  const settings={space_id:space,provider_type:'telegram',enabled:true,display_name:'测试备份',telegram_channel_title:'回归频道',profile:'telegram',can_delete_owned_media:true};
+  const asset={asset_id:'asset-album',task_id:album.id,space_id:space,metadata:structuredClone(album.video),original_filename:'图集',content_bytes:1024,content_sha256:'a'.repeat(64),asset_state:'active',path:album.path,local_state:'present',remote_state:'backed_up',remote_revision:1,remote_deleted:false,has_pending_local_changes:false,conflict_count:0,has_cover:false,has_transcript:false,backup_locations:[{space_id:space,profile:'telegram',display_name:'回归频道',channel_title:'回归频道'}]};
+  const events=[
+    {id:1,phase:'queued',state:'pending'}, {id:2,phase:'queued',state:'running'},
+    {id:3,phase:'captured',state:'running'}, {id:4,phase:'transferring',state:'running'},
+    {id:5,phase:'transferring',state:'blocked',error:'NETWORK_ERROR'},
+    {id:6,phase:'transferring',state:'pending'}, {id:7,phase:'media_uploaded',state:'running'},
+    {id:8,phase:'publishing',state:'running'}, {id:9,phase:'completed',state:'completed'},
+  ].map(event=>({operation_id:'media-op',at:1796013000+event.id,kind:'upload',error:null,snapshot:false,...event})).reverse();
+  api.backupSettings=async()=>structuredClone(settings);api.backupSyncEnabled=async()=>true;
+  api.backupAssets=async()=>[structuredClone(asset),{...structuredClone(asset),asset_id:'asset-video',task_id:movie.id,path:movie.path,metadata:structuredClone(movie.video),original_filename:'video.mp4'},{...structuredClone(asset),asset_id:'remote-video',task_id:null,path:'C:\\TestVideos\\remote.mp4',metadata:{...structuredClone(movie.video),title:'远端视频回归'},original_filename:'remote.mp4'},{...structuredClone(asset),asset_id:'remote-album',task_id:null,metadata:{...structuredClone(album.video),title:'远端图集回归',album_files:structuredClone(album.files)}}];api.backupOperations=async()=>[{operation_id:'media-op',space_id:space,asset_id:asset.asset_id,kind:'upload',state:'completed',phase:'completed',payload:{},attempt:1,last_error:null}];
+  api.backupOperationEvents=async()=>structuredClone(events);
+}
+// Local-copy deletion regression: all file and remote actions stay in this fixture.
+const localCopyCase = new URLSearchParams(location.search).get('localCopyCase');
+if (localCopyCase && scenario === 'visual-list-media-actions') {
+  const settings = await api.backupSettings(), assets = await api.backupAssets(settings.space_id);
+  if (localCopyCase === 'disabled') settings.enabled = false;
+  if (localCopyCase === 'no-delete-permission') settings.can_delete_owned_media = false;
+  for (const asset of assets) {
+    if (localCopyCase === 'pending') asset.remote_state = 'pending';
+    if (localCopyCase === 'unsynced') asset.has_pending_local_changes = true;
+    if (localCopyCase === 'foreign') asset.in_current_space = false;
+  }
+  if (localCopyCase === 'ordinary') { assets.length = 0; for (const task of tasks) task.asset_id = null; }
+  api.backupSettings = async () => structuredClone(settings);
+  api.backupAssets = async () => structuredClone(assets);
+  api.releaseAsset = async id => {
+    control.calls.push({type:'release-local',id});
+    if (localCopyCase === 'verify-error') throw 'BACKUP_CHECKSUM_MISMATCH';
+    const asset = assets.find(asset => asset.asset_id === id); asset.path = null;
+    const task = tasks.find(task => task.asset_id === id);
+    if (task) { task.path = null; task.file_missing = true; task.revision++; listener(structuredClone(task)); }
+  };
+  api.deleteFile = async id => {
+    control.calls.push({type:'delete-file',id});
+    tasks = tasks.filter(task => task.id !== id); removedListener(id);
+  };
+  api.deleteAsset = async (spaceId,id) => { control.calls.push({type:'delete-remote',spaceId,id}); return 'explicit-remote-delete'; };
+  if (localCopyCase === 'verify-error') api.deleteAlbumImage = async (id,index) => {
+    control.calls.push({type:'delete-image',id,index}); throw 'BACKUP_CHECKSUM_MISMATCH';
+  };
+}
+const duplicateIdentityCase = new URLSearchParams(location.search).get('duplicateIdentityCase');
+if (duplicateIdentityCase) {
+  const requested = {...structuredClone(original), output_preset:'mp4_best', video:{...structuredClone(video),
+    platform:'douyin',video_id:'7635533187275496099',title:'本次作品',selected_format_id:'new-format',
+    output_preset:'mp4_best',width:1080,height:1920,
+    formats:[{format_id:'new-format',container:'mp4',codec:'h264',audio_codec:'aac',width:1080,height:1920}]}};
+  Object.assign(completed,{output_preset:'original',video:{...structuredClone(requested.video),title:'已存在的作品',
+    selected_format_id:'old-format',width:2160,height:3840,
+    formats:[{format_id:'old-format',container:'mp4',codec:'h265',width:2160,height:3840}]}});
+  delete completed.video.output_preset;
+  if (duplicateIdentityCase === 'other-platform') completed.video.platform = 'tiktok';
+  if (duplicateIdentityCase === 'other-id') completed.video.video_id = 'different-id';
+  if (duplicateIdentityCase === 'missing') completed.file_missing = true;
+  if (['queued','downloading','parsing'].includes(duplicateIdentityCase)) {
+    completed.status = duplicateIdentityCase; completed.path = null;
+  }
+  if (duplicateIdentityCase === 'webm') { completed.output_preset='webm_best';completed.video.output_preset='webm_best';completed.path='C:\\TestVideos\\previous.webm'; }
+  tasks=[requested,...(duplicateIdentityCase === 'race' ? [] : [structuredClone(completed)])];
+  if (duplicateIdentityCase === 'race') control.race=true;
+}
 await import('/src/main');
 </script></body></html>

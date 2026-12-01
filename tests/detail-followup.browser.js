@@ -11,7 +11,7 @@ async page=>{
     await load('duplicate');
     await page.locator('#video-input').fill('https://t.me/c/100/9');
     await page.getByRole('button',{name:'开始下载',exact:true}).click();
-    await page.getByRole('alertdialog').getByRole('button',{name:'暂不下载',exact:true}).click();
+    await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).click();
     await page.getByRole('alertdialog').waitFor({state:'hidden'});
     const state=await page.evaluate(()=>({tasks:window.backgroundTest.snapshot(),calls:window.backgroundTest.calls}));
     check(!state.tasks.some(t=>t.id==='next-1'),'declined duplicate stayed in progress');
@@ -56,13 +56,13 @@ async page=>{
   await page.getByRole('button',{name:'开始下载',exact:true}).click();
   await page.getByRole('alertdialog').waitFor();
   await page.evaluate(()=>{const q=window.backgroundTest;q.savedCancel=q.api.cancel;q.api.cancel=async()=>{throw 'NETWORK_ERROR';};});
-  await page.getByRole('alertdialog').getByRole('button',{name:'暂不下载',exact:true}).click();
-  await page.getByRole('alertdialog').getByRole('button',{name:'暂不下载',exact:true}).waitFor({state:'visible'});
+  await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).waitFor({state:'visible'});
   await page.waitForFunction(()=>!document.querySelector('[role=alertdialog] button:disabled'));
   check(await page.evaluate(()=>window.backgroundTest.snapshot().some(t=>t.id==='next-1'&&t.status==='ready')),'failed cancellation silently removed preview');
   check(!await page.evaluate(()=>window.backgroundTest.calls.some(c=>c.type==='remove'&&c.id==='next-1')),'failed cancellation still removed history');
   await page.evaluate(()=>window.backgroundTest.api.cancel=window.backgroundTest.savedCancel);
-  await page.getByRole('alertdialog').getByRole('button',{name:'暂不下载',exact:true}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).click();
   await page.getByRole('alertdialog').waitFor({state:'hidden'});
   results.push({duplicateFailure:'retained with retry, no history deletion'});
   await load('duplicate');
@@ -70,7 +70,7 @@ async page=>{
   await page.getByRole('button',{name:'开始下载',exact:true}).click();
   await page.getByRole('alertdialog').waitFor();
   await page.evaluate(()=>{const q=window.backgroundTest,download=q.api.download;q.api.download=async(...args)=>{q.calls.push({type:'confirm-start'});await new Promise(resolve=>q.confirmGate=resolve);return download(...args);};});
-  await page.getByRole('alertdialog').getByRole('button',{name:'重新下载',exact:true}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'覆盖',exact:true}).click();
   await page.waitForFunction(()=>!!window.backgroundTest.confirmGate);
   await page.waitForTimeout(100);
   check(await page.evaluate(()=>{const q=window.backgroundTest;return q.snapshot().some(t=>t.id==='next-1'&&t.status==='ready')&&!q.calls.some(c=>['cancel','remove'].includes(c.type)&&c.id==='next-1');}),'confirm download triggered decline cleanup');
@@ -84,10 +84,10 @@ async page=>{
   await page.getByRole('button',{name:'开始下载',exact:true}).click();
   await page.getByRole('alertdialog').waitFor();
   await page.evaluate(()=>{const q=window.backgroundTest,cancel=q.api.cancel;q.api.cancel=async id=>{q.calls.push({type:'cancel-start',id});await new Promise(resolve=>q.cancelGate=resolve);return cancel(id);};});
-  await page.getByRole('alertdialog').getByRole('button',{name:'暂不下载',exact:true}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).click();
   await page.waitForFunction(()=>!!window.backgroundTest.cancelGate);
   await page.keyboard.press('Escape');await page.waitForTimeout(100);
-  check(await page.getByRole('alertdialog').getByRole('button',{name:'暂不下载',exact:true}).isDisabled(),'Escape released cancellation busy protection');
+  check(await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).isDisabled(),'Escape released cancellation busy protection');
   check(await page.evaluate(()=>window.backgroundTest.calls.filter(c=>c.type==='cancel-start').length===1),'cancel submitted twice while pending');
   await page.evaluate(()=>window.backgroundTest.cancelGate());
   await page.getByRole('alertdialog').waitFor({state:'hidden'});

@@ -21,7 +21,8 @@ export function TaskCardMessage({ message }: { message: string }) {
 export const labels = { parsing: '解析中', ready: '已解析，可下载', queued: '等待中', downloading: '下载中', completed: '已完成', failed: '失败', canceled: '已取消' };
 export const statusVariant = { parsing: 'info', ready: 'info', queued: 'warning', downloading: 'info', completed: 'success', failed: 'destructive', canceled: 'muted' } as const;
 
-export function TaskRow({ task, selected, onSelect, onPlay, cover, coverBadge, coverActions, coverProgress, feedback, errorNotice, statusOverride, feed = false, download = false, preparing = false, formats, stateMetadata, stateAction, waitingForResources = false, hidePreviousError = false, title, metadata, progress, actions, queuePosition }: {
+export function TaskRow({ task, selected, onSelect, onPlay, onCoverOpen, cover, coverBadge, coverActions, coverProgress, feedback, errorNotice, statusOverride, feed = false, download = false, preparing = false, formats, stateMetadata, stateAction, waitingForResources = false, hidePreviousError = false, title, metadata, progress, actions, queuePosition }: {
+  onCoverOpen?: (target: HTMLElement) => void;
   preparing?: boolean;
   download?: boolean;
   formats?: ReactNode;
@@ -60,7 +61,7 @@ export function TaskRow({ task, selected, onSelect, onPlay, cover, coverBadge, c
     if (event.target instanceof Element && !event.target.closest('button, a, input, select, textarea, [role="button"], [role="dialog"], [role="menuitem"], [role="alert"]')) onPlay?.();
   }} className={`task-row${task.status === 'downloading' ? ' is-active' : ''}${download ? ' download-task-card' : ''}`}>
     <CardContent className="task-row-content">
-      <div className="task-row-cover">
+      <div className="task-row-cover" onDoubleClick={event => { if (onCoverOpen) { event.stopPropagation(); onCoverOpen(event.currentTarget); } }}>
         {cover}
         {download?coverBadge:feed&&(!statusOverride&&!waitingForResources&&coverBadge?coverBadge:<Badge variant={badgeVariant} className={`task-feed-status${!statusOverride&&task.status==='completed'?' task-feed-completed':''}`}>{statusLabel}</Badge>)}
         {coverActions}

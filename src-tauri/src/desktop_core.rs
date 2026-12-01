@@ -29,6 +29,8 @@ pub mod douyin_author;
 mod redownload;
 #[path = "task_actions.rs"]
 pub mod task_actions;
+#[path = "album_actions.rs"]
+mod album_actions;
 #[path = "transcription.rs"]
 pub mod transcription;
 
@@ -46,6 +48,8 @@ pub enum Status {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_removed_images: Vec<usize>,
     // Validated public share URL for display and unresolved-task recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
@@ -177,7 +181,7 @@ fn file_missing(task: &Task) -> bool {
         } else {
             !std::fs::symlink_metadata(path)
                 .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
-                || task.files.iter().any(|file| {
+                || task.files.iter().enumerate().filter(|(index,_)|!task.local_removed_images.contains(index)).any(|(_,file)| {
                     !std::fs::symlink_metadata(path.join(&file.filename)).is_ok_and(|m| {
                         m.is_file() && !m.file_type().is_symlink() && m.len() == file.bytes
                     }) || file.video.as_ref().is_some_and(|video| {
@@ -190,33 +194,8 @@ fn file_missing(task: &Task) -> bool {
     })
 }
 
-fn same_download_variant(old: &Value, video: &Value) -> bool {
-    if video["kind"] != "image_album"
-        && old["output_preset"].as_str().filter(|v| *v != "original")
-            != video["output_preset"].as_str().filter(|v| *v != "original")
-    {
-        return false;
-    }
-    let old_kind = old["kind"].as_str().unwrap_or("video");
-    let kind = video["kind"].as_str().unwrap_or("video");
-    old["platform"] == video["platform"]
-        && old["video_id"] == video["video_id"]
-        && old_kind == kind
-        && (kind == "image_album" || video["platform"] == "telegram"
-            // Legacy records without a format represent an unspecified variant.
-            || old["selected_format_id"].as_str().is_none()
-            || video["selected_format_id"].as_str().is_none()
-            || old["selected_format_id"] == video["selected_format_id"])
-}
-
-fn same_replacement_variant(old: &Value, video: &Value) -> bool {
-    same_download_variant(old, video)
-        && (video["kind"] == "image_album"
-            || video["platform"] == "telegram"
-            || old["selected_format_id"]
-                .as_str()
-                .zip(video["selected_format_id"].as_str())
-                .is_some_and(|(old, new)| old == new))
+fn same_download_identity(old: &Value, video: &Value) -> bool {
+    old["platform"] == video["platform"] && old["video_id"] == video["video_id"]
 }
 
 fn previously_downloaded(tasks: &[Task], task: &Task) -> bool {
@@ -228,7 +207,7 @@ fn previously_downloaded(tasks: &[Task], task: &Task) -> bool {
                 && old
                     .video
                     .as_ref()
-                    .is_some_and(|v| same_download_variant(v, video))
+                    .is_some_and(|v| same_download_identity(v, video))
         })
     })
 }
@@ -291,6 +270,7 @@ impl From<String> for ResolveInput {
 
 struct Inner {
     author_scan: Option<douyin_author::ActiveScan>,
+    author_detail: Option<String>,
     author_draft: Option<douyin_author::ScanDraft>,
     author_paused: HashSet<String>,
     backup_cancel: watch::Sender<bool>,
@@ -310,7 +290,7 @@ struct Inner {
     transcription_unsaved: HashMap<String, transcription::Snapshot>,
 }
 pub struct Core {
-    author_download_finished: Mutex<Option<Instant>>,
+    author_detail_finished: Mutex<Option<Instant>>,
     backup_display_db: Mutex<Connection>,
     pub(crate) backup_file_presence: Mutex<crate::backup::reconcile::FilePresence>,
     task_actions: Mutex<HashMap<String, task_actions::PendingAction>>,
@@ -842,7 +822,7 @@ impl Core {
             db_path.parent().context("IO_ERROR")?.join("runtime"),
         )?;
         Ok(Arc::new(Self {
-            author_download_finished: Default::default(),
+            author_detail_finished: Default::default(),
             telegram_accounts,
             task_actions: Mutex::default(),
             delete_activity: Default::default(),
@@ -863,6 +843,7 @@ impl Core {
             telegram_map_refresh: tokio::sync::Mutex::new(()),
             _instance_lock: instance_lock,
             inner: Mutex::new(Inner {
+                author_detail: None,
                 author_scan: None,
                 author_draft: None,
                 author_paused,
@@ -1630,6 +1611,7 @@ impl Core {
         tx.execute("UPDATE asset_local_files SET path=?2,bytes=?3,sha256=?4,source_json=?5,local_state='present',verified_at=unixepoch() WHERE asset_id=?1",params![id,path.to_string_lossy(),source["size"].as_i64().context("BACKUP_INVALID_SIZE")?,hash,source.to_string()])?;
         for task in &mut tasks {
             task.path = Some(path.to_owned());
+            task.local_removed_images.clear();
             task.file_missing = false;
             task.revision += 1;
             persist(&tx, task)?;
@@ -2169,6 +2151,26 @@ impl Core {
     }
 
     pub fn clear_history(&self, platform: Option<&str>) -> Result<Vec<String>> {
+        self.clear_history_matching(platform, None)
+    }
+
+    pub fn clear_history_selected(
+        &self,
+        platform: Option<&str>,
+        status: Status,
+        task_ids: &[String],
+    ) -> Result<Vec<String>> {
+        if !matches!(status, Status::Completed | Status::Failed | Status::Canceled) {
+            bail!("CONFIG_INVALID");
+        }
+        self.clear_history_matching(platform, Some((status, task_ids)))
+    }
+
+    fn clear_history_matching(
+        &self,
+        platform: Option<&str>,
+        selection: Option<(Status, &[String])>,
+    ) -> Result<Vec<String>> {
         if platform.is_some_and(|p| {
             !matches!(
                 p,
@@ -2183,12 +2185,19 @@ impl Core {
         }) {
             bail!("CONFIG_INVALID");
         }
+        let selected_ids = selection
+            .as_ref()
+            .map(|(_, ids)| ids.iter().collect::<HashSet<_>>());
         let mut inner = self.inner.lock().unwrap();
         let ids = inner
             .tasks
             .iter()
             .filter(|task| {
                 task.download_requested
+                    && selection
+                        .as_ref()
+                        .is_none_or(|(status, _)| task.status == *status)
+                    && selected_ids.as_ref().is_none_or(|ids| ids.contains(&task.id))
                     && platform.is_none_or(|p| {
                         task.video
                             .as_ref()
@@ -2588,6 +2597,7 @@ impl Core {
             settings::snapshot(&inner.settings)?
         };
         let mut task = Task {
+            local_removed_images: Vec::new(),
             source_url: crate::clipboard_links::candidate(&input).map(|link| link.url),
             source_resolver: Some(resolver.clone()),
             output_preset: crate::download_options::OutputPreset::Original,
@@ -3097,15 +3107,18 @@ impl Core {
                     .video
                     .as_ref()
                     .zip(task.video.as_ref())
-                    .is_some_and(|(old, video)| same_download_variant(old, video))
+                    .is_some_and(|(old, video)| same_download_identity(old, video))
         };
         let in_progress = inner.tasks.iter().filter(matches).any(download_in_progress);
+        if in_progress {
+            bail!("ALREADY_DOWNLOADED");
+        }
         let completed = |old: &&Task| old.status == Status::Completed && !file_missing(old);
         let replaceable = |old: &&Task| {
             old.video
                 .as_ref()
                 .zip(task.video.as_ref())
-                .is_some_and(|(old, video)| same_replacement_variant(old, video))
+                .is_some_and(|(old, video)| same_download_identity(old, video))
         };
         let original = if let Some(replace_id) = replace_task_id {
             if !confirm_duplicate {
@@ -3129,8 +3142,7 @@ impl Core {
             Some(original.clone())
         } else {
             let mut completed = inner.tasks.iter().filter(matches).filter(completed);
-            if completed.clone().any(|old| replaceable(&old))
-                || (!confirm_duplicate && (in_progress || completed.next().is_some()))
+            if completed.next().is_some()
             {
                 bail!("ALREADY_DOWNLOADED");
             }
@@ -3305,10 +3317,7 @@ impl Core {
     fn dispatch(self: &Arc<Self>, inner: &mut Inner) {
         while !inner.closing && running_downloads(inner) < usize::from(inner.settings.max_downloads)
         {
-            let author_busy = inner.author_scan.is_some()
-                || inner.tasks.iter().any(|task| {
-                    douyin_author::batch_id(task).is_some() && inner.downloads.contains(&task.id)
-                });
+            let author_busy = inner.author_scan.is_some() || inner.author_detail.is_some();
             let Some(id) = inner
                 .tasks
                 .iter()
@@ -3544,7 +3553,6 @@ impl Core {
         let naming_time = crate::naming::current_time();
         let video = task.video.clone().context("INVALID_STATE")?;
         let author_batch = douyin_author::batch_id(&task).map(str::to_owned);
-        let fetch_author_avatar = author_batch.is_some() && !authors::has_avatar(&inner.db, &video);
         let telegram_input = if telegram {
             Some(parse_cache::telegram_source(&inner.db, &video)?)
         } else {
@@ -3557,6 +3565,9 @@ impl Core {
         task.revision += 1;
         publish(inner, task, &*self.emit)?;
         inner.downloads.insert(id.to_owned());
+        if author_batch.is_some() {
+            inner.author_detail = Some(id.to_owned());
+        }
         let active = inner.active.get_mut(id).unwrap();
         active.cancel = cancel;
         active.done = done_rx;
@@ -3571,6 +3582,9 @@ impl Core {
                         _ = cancellation.wait_for(|v| *v) => bail!("CANCELED"),
                     }
                 }
+                // Queued/waiting tasks may share an avatar committed by an earlier transfer.
+                let fetch_author_avatar = author_batch.is_some()
+                    && !authors::has_avatar(&core.inner.lock().unwrap().db, &video);
                 let runtime = core.runtime_directories();
                 let mut engine_params = runtime.params(json!({"input":video["canonical_url"],"profiles":profiles.as_ref(),
                     "resolver":video["resolver"].as_str().unwrap_or("yt-dlp"),
@@ -3590,6 +3604,9 @@ impl Core {
                 let mut transfer_rate = YoutubeTransferRate::default();
                 let youtube = matches!(video["platform"].as_str(), Some("youtube" | "bilibili"));
                 let progress = |mut event: Value| {
+                        // Validated download progress starts only after detail/identity validation.
+                        // Release API admission while this task keeps its global media slot.
+                        if author_batch.is_some() { core.finish_author_detail(&id); }
                         if event["reconnecting"].is_boolean() { core.telegram_connection_progress(&id, &event); return; }
                         if youtube { transfer_rate.update(&mut event, Instant::now()); }
                         if !cadence.should_emit(&event, Instant::now()) { return; }
@@ -3862,10 +3879,10 @@ impl Core {
                 committed
             }.await;
             if let Some(batch) = author_batch.as_deref() {
-                *core.author_download_finished.lock().unwrap() = Some(Instant::now());
                 if let Err(error) = &result {
                     core.pause_author_on_error(batch, error);
                 }
+                core.finish_author_detail(&id);
             }
             // Preserve an already committed success, including when staging cleanup fails.
             let completed = core
@@ -3888,6 +3905,30 @@ impl Core {
         });
         inner.workers.push(worker);
         Ok(())
+    }
+
+    /// Stop a local attempt and remove its history after the worker has released it.
+    /// A replacement's restored original, or a download that already committed, survives.
+    pub async fn discard_download_task(self: &Arc<Self>, id: &str) -> Result<Option<Task>> {
+        {
+            let inner = self.inner.lock().unwrap();
+            let task = inner.tasks.iter().find(|task| task.id == id).context("TASK_NOT_FOUND")?;
+            if task.status == Status::Completed {
+                bail!("INVALID_STATE");
+            }
+        }
+        self.cancel(id).await?;
+        let retained = {
+            let inner = self.inner.lock().unwrap();
+            inner.tasks.iter().find(|task| task.id == id && task.status == Status::Completed).cloned().map(|mut task| {
+                task.file_missing = file_missing(&task);
+                authors::display_task(&inner.db, task)
+            })
+        };
+        if let Some(task) = retained {
+            return Ok(Some(task));
+        }
+        self.task_action(id, task_actions::Action::Remove).await
     }
 
     pub async fn cancel(self: &Arc<Self>, id: &str) -> Result<()> {
@@ -6051,7 +6092,7 @@ mod tests {
         };
         assert_eq!(ready.status, Status::Ready);
         assert_eq!(ready.output_preset, OutputPreset::Original);
-        assert!(same_download_variant(
+        assert!(same_download_identity(
             done.video.as_ref().unwrap(),
             ready.video.as_ref().unwrap()
         ));
@@ -6979,6 +7020,7 @@ mod tests {
         let target = root.path().join("finished.mp4");
         std::fs::write(&target, b"complete").unwrap();
         let mut task = Task {
+            local_removed_images: Vec::new(),
             source_url: None,
             source_resolver: None,
             output_preset: crate::download_options::OutputPreset::Original,
@@ -8266,7 +8308,7 @@ mod tests {
         let ready = wait(&app, &second.id, Status::Ready).await;
         assert!(previously_downloaded(&app.list(), &ready));
         let different = app.choose_format(&second.id, &"2".repeat(24)).unwrap();
-        assert!(!previously_downloaded(&app.list(), &different));
+        assert!(previously_downloaded(&app.list(), &different));
         let mut legacy = original.clone();
         legacy.video.as_mut().unwrap()["selected_format_id"] = Value::Null;
         assert!(previously_downloaded(&[legacy], &different));
@@ -8279,7 +8321,9 @@ mod tests {
         drop(app);
         let app = core(root.path());
         let restored = app.list().into_iter().find(|t| t.id == second.id).unwrap();
-        assert!(!previously_downloaded(&app.list(), &restored));
+        assert!(previously_downloaded(&app.list(), &restored));
+        // Only a missing local copy permits a fresh, unconfirmed request.
+        std::fs::remove_file(original.path.as_ref().unwrap()).unwrap();
         let one = app.clone();
         let two = app.clone();
         let id_one = second.id.clone();
@@ -8299,8 +8343,9 @@ mod tests {
             app.download(&third.id, false).unwrap_err().to_string(),
             "ALREADY_DOWNLOADED"
         );
-        std::fs::remove_file(original.path.unwrap()).unwrap();
-        // The other completed format must not block this exact, now-missing variant.
+        let completed = app.list().into_iter().find(|task| task.id == second.id).unwrap();
+        std::fs::remove_file(completed.path.unwrap()).unwrap();
+        // No completed local copy remains, regardless of the previously selected source.
         app.download(&third.id, false).unwrap();
         wait(&app, &third.id, Status::Completed).await;
         app.shutdown().await;
@@ -8312,19 +8357,19 @@ mod tests {
             json!({"platform":"douyin","video_id":"123","kind":"video","selected_format_id":"a"});
         let mut other = video.clone();
         other["selected_format_id"] = "b".into();
-        assert!(!same_download_variant(&video, &other));
+        assert!(same_download_identity(&video, &other));
         other["kind"] = "image_album".into();
-        assert!(!same_download_variant(&video, &other));
+        assert!(same_download_identity(&video, &other));
         let mut album = other.clone();
         album["selected_format_id"] = Value::Null;
-        assert!(same_download_variant(&album, &other));
+        assert!(same_download_identity(&album, &other));
         other["platform"] = "telegram".into();
         other["kind"] = "video".into();
         let mut original = other.clone();
         original["selected_format_id"] = Value::Null;
-        assert!(same_download_variant(&original, &other));
+        assert!(same_download_identity(&original, &other));
         original["video_id"] = "124".into();
-        assert!(!same_download_variant(&original, &other));
+        assert!(!same_download_identity(&original, &other));
     }
 
     #[tokio::test]

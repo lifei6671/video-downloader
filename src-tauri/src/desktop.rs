@@ -508,6 +508,10 @@ fn retry_backup_operation(core: State<AppCore>, operation_id: String) -> Result<
     yingqu_core::backup::scheduler::retry(&core, &operation_id).map_err(error)
 }
 #[tauri::command]
+fn backup_operation_events(core: State<AppCore>, space_id: String, asset_id: String) -> Result<Vec<yingqu_core::backup::scheduler::OperationEvent>, String> {
+    yingqu_core::backup::scheduler::operation_events(&core, &space_id, &asset_id).map_err(error)
+}
+#[tauri::command]
 fn start_asset_backup(
     core: State<AppCore>,
     space_id: String,
@@ -844,6 +848,25 @@ fn get_task_image(core: State<AppCore>, task_id: String, index: usize) -> Result
     core.image(&task_id, index).map_err(error)
 }
 #[tauri::command]
+fn local_album_members(core: State<AppCore>, task_id: String) -> Result<Vec<usize>, String> {
+    core.local_album_members(&task_id).map_err(error)
+}
+#[tauri::command]
+async fn delete_album_image(core: State<'_, AppCore>, task_id: String, index: usize) -> Result<Vec<usize>, String> {
+    core.delete_album_image(&task_id, index).await.map_err(error)
+}
+#[tauri::command]
+async fn save_album_image(app: tauri::AppHandle, core: State<'_, AppCore>, task_id: String, index: usize) -> Result<bool, String> {
+    let (filename, body) = core.export_album_image(&task_id, index).map_err(error)?;
+    let extension = filename.rsplit('.').next().ok_or("INVALID_MEDIA_CONTENT")?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("图片另存为").set_file_name(&filename)
+        .add_filter("图片", &[extension]).save_file(move |file| { let _ = tx.send(file); });
+    let Some(file) = rx.await.map_err(|_| "IO_ERROR")? else { return Ok(false); };
+    tokio::fs::write(file.into_path().map_err(|_| "IO_ERROR")?, body).await.map_err(|_| "IO_ERROR")?;
+    Ok(true)
+}
+#[tauri::command]
 async fn save_profile(core: State<'_, AppCore>, update: ProfileUpdate) -> Result<Settings, String> {
     core.save_profile_with_network(update).await.map_err(error)
 }
@@ -1029,8 +1052,10 @@ async fn remove_history(core: State<'_, AppCore>, task_id: String) -> Result<(),
 fn clear_download_history(
     core: State<AppCore>,
     platform: Option<String>,
+    status: yingqu_core::desktop_core::Status,
+    task_ids: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    core.clear_history(platform.as_deref()).map_err(error)
+    core.clear_history_selected(platform.as_deref(), status, &task_ids).map_err(error)
 }
 #[tauri::command]
 async fn delete_local_file(core: State<'_, AppCore>, task_id: String) -> Result<(), String> {
@@ -1046,6 +1071,10 @@ async fn delete_local_file(core: State<'_, AppCore>, task_id: String) -> Result<
 #[tauri::command]
 async fn cancel_task(core: State<'_, AppCore>, task_id: String) -> Result<(), String> {
     core.cancel(&task_id).await.map_err(error)
+}
+#[tauri::command]
+async fn discard_download_task(core: State<'_, AppCore>, task_id: String) -> Result<Option<Task>, String> {
+    core.discard_download_task(&task_id).await.map_err(error)
 }
 #[tauri::command]
 async fn select_download_directory(
@@ -1516,6 +1545,7 @@ fn main() {
             list_backup_operations,
             start_asset_backup,
             retry_backup_operation,
+            backup_operation_events,
             cancel_backup_operation,
             list_backup_spaces,
             get_backup_sync_enabled,
@@ -1548,6 +1578,9 @@ fn main() {
             get_author_avatar,
             save_task_cover,
             get_task_image,
+            local_album_members,
+            delete_album_image,
+            save_album_image,
             save_profile,
             set_max_downloads,
             set_filename_template,
@@ -1563,6 +1596,7 @@ fn main() {
             start_download,
             choose_video_format,
             cancel_task,
+            discard_download_task,
             retry_task,
             remove_history,
             clear_download_history,

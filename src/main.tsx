@@ -19,7 +19,7 @@ import { PlatformIcon } from '@/components/platform-icon';
 import { bytes } from '@/lib/format-bytes';
 import { PlatformAuthSettings, type AccountAuthActions } from '@/components/platform-auth';
 import { BackupSettingsForm } from '@/components/backup-settings';
-import { backupAssetStatus, backupDeletion, BackupDeleteProgress, BackupRestoreProgress, BackupAssetCoverBadge, UnifiedTaskBadge, BackupCardAction, backupCardStatus, BackupTaskStatus, BackupTaskFeedback, BackupTransferMenuItems, BackupAssetRow, BackupAssetDetails, BackupDetailSection, canPlayBackupAsset, useBackupTasks } from '@/components/backup-tasks';
+import { backupAssetStatus, backupDeletion, BackupDeleteProgress, BackupRestoreProgress, BackupAssetCoverBadge, UnifiedTaskBadge, BackupCardAction, backupCardStatus, BackupTaskStatus, BackupTaskFeedback, BackupTransferMenuItems, BackupAssetRow, BackupAssetDetails, BackupDetailSection, InspectorBackupBadge, canPlayBackupAsset, canReleaseLocalCopy, useBackupTasks } from '@/components/backup-tasks';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, Download, Play, ListVideo, ListX, CircleCheck, CircleX, Settings as SettingsIcon, Link, Link2, Folder, FolderOpen, Film, Eye, EyeOff, Copy, ClipboardPaste, AlertCircle, HardDrive, Search, RotateCcw, Trash2, Info, KeyRound, PackageCheck, Monitor, CalendarClock, Images, Maximize2, Minimize2, MoreHorizontal, FileText, X } from 'lucide-react';
@@ -56,9 +56,9 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuGroup, 
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { RetainedTaskPage, TaskList, taskListRows, type TaskView } from '@/components/task-list';
 import { TaskRow, labels, statusVariant } from '@/components/task-row';
-import { TaskStatusFilters, type TaskStatusFilter } from '@/components/task-filters';
+import { TaskStatusFilters, taskStatuses, type TaskStatusFilter } from '@/components/task-filters';
 import { VideoTranscriptDialog, useVideoTranscripts } from '@/components/video-transcript';
-import { previousDownload, duplicatePromptKey, sameDownloadVariant, sameReplacementVariant, taskSourceUrl, isPreparingDownload } from '@/lib/download-identity';
+import { previousDownload, duplicatePromptKey, sameDownloadIdentity, downloadSpec, taskSourceUrl, isPreparingDownload } from '@/lib/download-identity';
 import { FilenameSettings, type FilenamePreviewCache } from '@/components/filename-settings';
 import { DownloadConcurrency } from '@/components/download-concurrency';
 import { ResolveProgressCard, ResolveStage, PendingDownloadProgress } from '@/components/resolve-progress';
@@ -71,7 +71,7 @@ import { PlaybackSession, type MediaSize, type PlaybackSubject } from '@/compone
 import { forgetPlaybackPositions } from '@/lib/playback-position';
 import { authorSearch, matchingAuthorRecords, type AuthorSearch } from '@/lib/author-search';
 import './style.css';
-import { useTaskImage, forgetTaskImages, readTaskImageSize } from '@/lib/task-image-cache';
+import { useTaskImage, forgetTaskImages, readTaskImageSize, albumImagesChanged, useAlbumRevision } from '@/lib/task-image-cache';
 
 const taskViewStorageKey = 'yingqu.task-view';
 const brandIcon = new URL('../src-tauri/icons/64x64.png', import.meta.url).href;
@@ -113,7 +113,8 @@ function downloadTime(timestamp: number | null, compact = false) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
 function albumImageCount(task: Task) {
-  return task.files.length || task.video?.images?.length || 0;
+  const total=task.files.length || task.video?.images?.length || 0;
+  return total-new Set((task.local_removed_images??[]).filter(index=>index>=0&&index<total)).size;
 }
 function TaskMetadataItem({ label, children, ...props }: React.ComponentProps<'span'> & { label: string }) {
   return <Tooltip><TooltipTrigger asChild><span tabIndex={0} {...props}>{children}</span></TooltipTrigger><TooltipContent collisionPadding={8}>{label}</TooltipContent></Tooltip>;
@@ -218,13 +219,43 @@ function albumMedia(task: Task) {
   if (task.video?.kind !== 'image_album' || task.file_missing && !task.asset_id) return;
   return task.video.images?.length ? task.video.images : task.files;
 }
-function AlbumGallery({ task, expanded = false, open = true, slideshow = false, startAtLast, navigation, onMediaReady }: {
-  task: Task; expanded?: boolean; open?: boolean; slideshow?: boolean; startAtLast?: boolean; navigation?: React.Ref<AlbumNavigation>; onMediaReady?: (ready: boolean) => void;
+function AlbumImageMenu({task,index,onDeleted,children,canDelete}: {task:Task;index:number;onDeleted:(indices:number[])=>void;children:React.ReactNode;canDelete:boolean}) {
+  const [pending,setPending]=useState(false);
+  const allowed=canDelete&&task.status==='completed'&&!!task.path&&!task.file_missing;
+  async function action(remove:boolean) {
+    if(pending||remove&&!allowed)return;
+    setPending(true);
+    try {
+      if(remove){const indices=await api.deleteAlbumImage(task.id,index);albumImagesChanged(task);onDeleted(indices);toast.success('本地图片已删除');}
+      else if(await api.saveAlbumImage(task.id,index))toast.success('图片已保存');
+    }catch(error){toast.error(errorText(error));}finally{setPending(false);}
+  }
+  return <ContextMenu><ContextMenuTrigger asChild data-album-image-menu="" onKeyDown={event=>{
+    if(event.key!=='ContextMenu'&&!(event.key==='F10'&&event.shiftKey))return;
+    event.preventDefault();const rect=event.currentTarget.getBoundingClientRect();event.currentTarget.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:rect.x+rect.width/2,clientY:rect.y+rect.height/2}));
+  }}>{children}</ContextMenuTrigger><ContextMenuContent className="task-action-menu" aria-label="图集图片操作" collisionPadding={12}>
+    <ContextMenuItem disabled={pending} onSelect={()=>void action(false)}><Download/>另存为</ContextMenuItem>
+    <ContextMenuItem disabled={pending||!allowed} variant="destructive" onSelect={()=>void action(true)}><Trash2/>删除</ContextMenuItem>
+  </ContextMenuContent></ContextMenu>;
+}
+function AlbumGallery({ task, canDelete = false, expanded = false, open = true, slideshow = false, startAtLast, navigation, onMediaReady, onExpand }: {
+  task: Task; canDelete?: boolean; expanded?: boolean; open?: boolean; slideshow?: boolean; startAtLast?: boolean; navigation?: React.Ref<AlbumNavigation>; onMediaReady?: (ready: boolean) => void; onExpand?:(target:HTMLElement)=>void;
 }) {
   const images = task.video?.images?.length ? task.video.images : task.files;
   const [{ index, image, previous, frame, nextIndex, settled, fadeIn }, setSelection] = useState<AlbumSelection>(() => ({
     index: startAtLast ? images.length - 1 : 0,
   }));
+  const albumRevision=useAlbumRevision(task);
+  const [members,setMembers]=useState<number[]|null>(null);
+  const visible=members??images.map((_,index)=>index);
+  useEffect(()=>{
+    if(task.status!=='completed'||!task.path||task.file_missing)return;
+    let active=true;
+    void api.albumMembers(task.id).then(indices=>{if(active)setMembers(indices);}).catch(error=>{if(active)toast.error(errorText(error));});
+    return ()=>{active=false;};
+  },[task.id,task.revision,task.path,task.file_missing,task.status,albumRevision]);
+  useEffect(()=>{if(!visible.includes(index)&&visible.length)setSelection({index:visible[0]});},[members,index]);
+  const deleted=(indices:number[])=>{setMembers(indices);const next=indices.find(value=>value>=index)??indices.at(-1);if(next!==undefined)setSelection({index:next});};
   const activeDot = useRef<HTMLButtonElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const selected = images[index];
@@ -263,10 +294,10 @@ function AlbumGallery({ task, expanded = false, open = true, slideshow = false, 
     setSelection(current => transitionTo(current, next, animate));
   }, [expanded, slideshow, nextIndex, index, frame, live, isLive, transitionTo]);
   useEffect(() => {
-    if (!slideshow || !open || images.length < 2 || !settled || previous || frame) return;
-    const timer = window.setTimeout(() => selectImage((index + 1) % images.length), 3000);
+    if (!slideshow || !open || visible.length < 2 || !settled || previous || frame) return;
+    const timer = window.setTimeout(() => selectImage(visible[(visible.indexOf(index)+1)%visible.length]), 3000);
     return () => window.clearTimeout(timer);
-  }, [slideshow, open, images.length, settled, previous, frame, index, selectImage]);
+  }, [slideshow, open, members, images.length, settled, previous, frame, index, selectImage]);
   const finishFade = () => {
     setSelection(current => {
       if (current.index !== index || current.previous !== previous) return current;
@@ -292,18 +323,19 @@ function AlbumGallery({ task, expanded = false, open = true, slideshow = false, 
   }, [index]);
   useImperativeHandle(navigation, () => ({
     step(direction) {
-      const next = (nextIndex ?? index) + direction;
-      if (next >= 0 && next < images.length) {
-        selectImage(next);
+      const position = visible.indexOf(nextIndex ?? index) + direction;
+      if (position >= 0 && position < visible.length) {
+        selectImage(visible[position]);
         return true;
       }
       // Let a queued boundary slide become active before leaving the album.
       return nextIndex !== undefined;
     },
   }));
+  if(!visible.length)return <div className="album-empty" role="status"><Images aria-hidden="true"/><span>本地图集图片已删除</span></div>;
   const stills = previous ? [previous, { index, image }] : [{ index, image }];
   return <div className={cn('album-gallery', expanded && 'is-expanded')}>
-    <div ref={stage} className="album-stage flex items-center justify-center">
+    <AlbumImageMenu canDelete={canDelete} task={task} index={index} onDeleted={deleted}><div ref={stage} className="album-stage flex items-center justify-center" tabIndex={0} aria-label="图集当前图片" onDoubleClick={onExpand?event=>{event.stopPropagation();onExpand(event.currentTarget);}:undefined}>
       {expanded && live ? <GalleryVideo key={index} task={task} index={index} open={open} fadeIn={slideshow && fadeIn && settled} onMediaReady={liveReady} /> : stills.map(still => {
         const outgoing = still.index !== index;
         return <div key={still.index} aria-hidden={outgoing || undefined}
@@ -318,16 +350,16 @@ function AlbumGallery({ task, expanded = false, open = true, slideshow = false, 
         onAnimationEnd={event => {
           if (event.target === event.currentTarget) setSelection(current => current.frame === frame ? { ...current, frame: undefined } : current);
         }} />}
-      {expanded && images.length > 1 && <div className={cn('album-dot-overlay', live && 'is-live')}>
+      {expanded && visible.length > 1 && <div className={cn('album-dot-overlay', live && 'is-live')}>
         <div className="album-dots" role="group" aria-label="切换图集媒体">
-          {images.map((_, i) => <Button key={i} ref={i === index ? activeDot : undefined} size="icon-sm" variant="ghost" className="album-dot" aria-label={`查看第 ${i + 1} 张图片`} aria-pressed={i === index} onClick={() => selectImage(i)}><span aria-hidden="true" /></Button>)}
+          {visible.map(i => <Button key={i} ref={i === index ? activeDot : undefined} size="icon-sm" variant="ghost" className="album-dot" aria-label={`查看第 ${i + 1} 张图片`} aria-pressed={i === index} onClick={() => selectImage(i)}><span aria-hidden="true" /></Button>)}
         </div>
       </div>}
-    </div>
+    </div></AlbumImageMenu>
     {!expanded && <div className="flex gap-1 overflow-x-auto pb-1" aria-label="图集图片列表">
-      {images.map((_, i) => <Button key={i} size="icon-sm" variant="outline" className="album-thumbnail shrink-0 overflow-hidden p-0" aria-label={`查看第 ${i + 1} 张图片`} aria-pressed={i === index} onClick={() => selectImage(i)}><GalleryImage task={task} index={i} />{i === index && <CircleCheck className="album-selection" aria-hidden="true" />}</Button>)}
+      {visible.map(i => <AlbumImageMenu canDelete={canDelete} key={i} task={task} index={i} onDeleted={deleted}><Button size="icon-sm" variant="outline" className="album-thumbnail shrink-0 overflow-hidden p-0" aria-label={`查看第 ${i + 1} 张图片`} aria-pressed={i === index} onClick={() => selectImage(i)}><GalleryImage task={task} index={i} />{i === index && <CircleCheck className="album-selection" aria-hidden="true" />}</Button></AlbumImageMenu>)}
     </div>}
-    <p className={expanded ? 'sr-only' : 'text-xs text-muted-foreground'} role="status">{index + 1} / {images.length}，{live && '实况，'}{selected?.quality_source === 'original' ? '原图' : '高清'}{selected?.width && selected.height ? `，${selected.width} × ${selected.height}` : ''}</p>
+    <p className={expanded ? 'sr-only' : 'text-xs text-muted-foreground'} role="status">{visible.indexOf(index) + 1} / {visible.length}，{live && '实况，'}{selected?.quality_source === 'original' ? '原图' : '高清'}{selected?.width && selected.height ? `，${selected.width} × ${selected.height}` : ''}</p>
   </div>;
 }
 type CoverOperation = 'save' | 'copy';
@@ -366,7 +398,10 @@ function VideoCover({ task, mode = 'preview', feed = false, operations, onOpen, 
   const inDetails = mode === 'details';
   const album = task.video?.kind === 'image_album';
   const [failed, setFailed] = useState(false);
-  const { source: local, failed: readFailed } = useTaskImage(task, album ? 0 : undefined);
+  const albumRevision=useAlbumRevision(task);
+  const [firstImage,setFirstImage]=useState(0);
+  useEffect(()=>{if(!album||task.status!=='completed'||!task.path)return;let active=true;void api.albumMembers(task.id).then(indices=>{if(active)setFirstImage(indices[0]??0);}).catch(()=>{});return()=>{active=false;};},[album,task.id,task.revision,task.status,task.path,albumRevision]);
+  const { source: local, failed: readFailed } = useTaskImage(task, album ? firstImage : undefined);
   const pending = operations.pending.get(task.id);
   const saving = pending === 'save';
   const copying = pending === 'copy';
@@ -527,9 +562,10 @@ function captureStreamWork(dialog: Element, frame?: HTMLCanvasElement): WorkSwit
   return { element, detailsScrollTop: sidebar.querySelector('.task-details-content')?.scrollTop ?? 0 };
 }
 
-function TaskMediaDialog({ task, entry, playable, preload, coverOperations, removedIds, adjacent, navigate, close, fallbackFocus }: {
+function TaskMediaDialog({ task, entry, canDeleteAlbumImage, playable, preload, coverOperations, removedIds, adjacent, navigate, close, fallbackFocus }: {
   task?: Task;
   entry: TaskMediaEntry | null;
+  canDeleteAlbumImage: (task:Task)=>boolean;
   playable: boolean;
   preload?: { entry: TaskMediaEntry; subject: PlaybackSubject };
   coverOperations: CoverOperations;
@@ -554,7 +590,7 @@ function TaskMediaDialog({ task, entry, playable, preload, coverOperations, remo
   const current = last.current;
   const [restoredAlbum, setRestoredAlbum] = useState<{ id: string; path?: string; error?: string }>();
   const remoteAlbum = entry?.kind === 'asset' && entry.asset.video?.kind === 'image_album' ? entry.asset : undefined;
-  const albumRestoreId = remoteAlbum?.id ?? (task?.video?.kind === 'image_album' && task.asset_id && (!task.path || task.file_missing) ? task.asset_id : undefined);
+  const albumRestoreId = (remoteAlbum&&!remoteAlbum.path?remoteAlbum.id:undefined) ?? (task?.video?.kind === 'image_album' && task.asset_id && (!task.path || task.file_missing) ? task.asset_id : undefined);
   useEffect(() => {
     if (!albumRestoreId) return;
     let live = true;
@@ -567,7 +603,7 @@ function TaskMediaDialog({ task, entry, playable, preload, coverOperations, remo
   const albumTask = useMemo<Task | undefined>(() => {
     if (!remoteAlbum?.video) return;
     return { id: remoteAlbum.id, asset_id: remoteAlbum.id, revision: 0, status: 'completed', video: remoteAlbum.video as Task['video'],
-      path: restored?.path ?? null, file_missing: !restored?.path, files: remoteAlbum.video.album_files ?? [],
+      path: remoteAlbum.path ?? restored?.path ?? null, file_missing: !(remoteAlbum.path??restored?.path), files: remoteAlbum.video.album_files ?? [],
       bytes: 0, total_bytes: null, speed_bps: null, error: null, created_at: 0, completed_at: null,
       canceling: false, queue_order: null, download_requested: true, cover_path: null, cover_error: null,
       completed_items: null, total_items: null, cache_hit: false, cached_at: null, cover_cached: false };
@@ -723,7 +759,7 @@ function TaskMediaDialog({ task, entry, playable, preload, coverOperations, remo
     ? restored?.error ? <Alert variant="destructive"><AlertDescription>{restored.error}</AlertDescription></Alert> : <Spinner className="m-auto" aria-label="正在恢复图集" />
     : waitingForAlbumSize
     ? <Spinner className="m-auto" aria-label="正在加载图集" />
-    : <AlbumGallery key={currentTask.id} task={currentTask} expanded open={open} slideshow startAtLast={current?.entry.kind === 'task' && current.entry.startAtLast} navigation={albumNavigation} onMediaReady={streaming ? onMediaReady : undefined} />);
+    : <AlbumGallery canDelete={canDeleteAlbumImage(currentTask)} key={currentTask.id} task={currentTask} expanded open={open} slideshow startAtLast={current?.entry.kind === 'task' && current.entry.startAtLast} navigation={albumNavigation} onMediaReady={streaming ? onMediaReady : undefined} />);
   const videoTitle = currentTask?.video?.title?.trim() || video?.video?.title?.trim() || (album ? '图集' : '视频播放');
   const detailsSubject = standalone ? current.entry.asset : video;
   const taskDetails = currentTask && !standalone ? <TaskDetails key={currentTask.id} task={currentTask} regionRef={details}
@@ -902,7 +938,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const {sidebarCollapsed,toggleSidebar}=useDesktopLayout();
   useEffect(() => {
     const preventContextMenu = (event: MouseEvent) => {
-      if (!(event.target instanceof Element && event.target.closest('#video-input, [data-cover-context-menu], .task-context-target'))) event.preventDefault();
+      if (!(event.target instanceof Element && event.target.closest('#video-input, [data-cover-context-menu], [data-album-image-menu], .task-context-target'))) event.preventDefault();
     };
     document.addEventListener('contextmenu', preventContextMenu, true);
     return () => document.removeEventListener('contextmenu', preventContextMenu, true);
@@ -975,9 +1011,14 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const [dismissedTaskErrorRevisions, setDismissedTaskErrorRevisions] = useState(() => new Map<string, number>());
   const [confirm, setConfirm] = useState<{task: Task; resetPreview: boolean; input: string} | null>(null);
   const [duplicate, setDuplicate] = useState<{task: Task; previous: Task; background?: boolean} | null>(null);
-  const duplicateCompleted = duplicate?.previous.status === 'completed';
-  const duplicateCanReplace = duplicateCompleted && !!duplicate?.task.video && !!duplicate.previous.video
-    && sameReplacementVariant(duplicate.previous.video, duplicate.task.video);
+  const duplicateTarget = duplicate && previousDownload(tasks, duplicate.task);
+  useEffect(() => {
+    if (duplicate && !duplicateTarget) setDuplicate(null);
+  }, [duplicate, duplicateTarget]);
+  const duplicateCompleted = duplicateTarget?.status === 'completed';
+  const duplicateCanReplace = duplicateCompleted && !!duplicateTarget?.path && !duplicateTarget.file_missing
+    && !!duplicate?.task.video && !!duplicateTarget.video
+    && sameDownloadIdentity(duplicateTarget.video, duplicate.task.video);
   const duplicateTrigger = useRef<{id: string; background: boolean} | null>(null);
   useEffect(() => { if (duplicate) duplicateTrigger.current = {id: duplicate.task.id, background: !!duplicate.background}; }, [duplicate]);
   const promptedDuplicates = useRef(new Set<string>());
@@ -1031,8 +1072,21 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const [downloadPlatform, setDownloadPlatform] = useState('all');
   const [downloadPeriod, setDownloadPeriod] = useState<MaterialPeriod>('all');
   const [downloadSearch, setDownloadSearch] = useState('');
-  const [downloadDetailId, setDownloadDetailId] = useState<string | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const removedIds = useRef(new Set<string>());
+  const [downloadDetails, setDownloadDetails] = useState<Partial<Record<DownloadCategory, { id: string; open: boolean }>>>({});
+  const downloadDetail = downloadDetails[downloadStatus];
+  const downloadDetailTask = tasks.find(task => task.id === downloadDetail?.id && !removedIds.current.has(task.id));
+  const detailOpen = !!(downloadDetail?.open && downloadDetailTask && matchesDownloadCategory(downloadDetailTask, downloadStatus,
+    downloadDetailTask.asset_id ? backup.syncStatuses.get(downloadDetailTask.asset_id)?.category : undefined));
+  const downloadDetailId = detailOpen ? downloadDetail!.id : null;
+  function setDownloadDetailId(id: string | null, category: DownloadCategory = downloadStatus) {
+    setDownloadDetails(previous => {
+      if (id) return { ...previous, [category]: { id, open: true } };
+      const selection = previous[category];
+      // Retain only the closing content so Radix can finish its exit animation.
+      return selection?.open ? { ...previous, [category]: { ...selection, open: false } } : previous;
+    });
+  }
   const inspectorOpen = page === 'tasks' || detailOpen;
   const [inlinePlayback,setInlinePlayback]=useState<string|null>(null);
   const detailTrigger = useRef<HTMLElement | null>(null);
@@ -1043,14 +1097,13 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     const awaitingReplacement = submitted?.taskId === selected && submitted.replacedRequestAt !== undefined && !!task
       && (task.revision <= submitted.afterRevision || (submitted.replacedRequestAt !== undefined
         && submitted.replacedRequestAt === (task.download_requested_at ?? null)));
-    setDownloadDetailId(selected);
-    setDetailOpen(awaitingReplacement || task?.status !== 'completed' || !!task.error);
+    if (awaitingReplacement || task?.status !== 'completed' || !!task.error) setDownloadDetailId(selected, 'run');
   }, [selected]);
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
   useEffect(()=>setInlinePlayback(null),[page,downloadDetailId,selectedRow,inspectorOpen,mediaEntry]);
   const [revealMaterialId, setRevealMaterialId] = useState<string | null>(null);
   const [revealMaterialRequest, setRevealMaterialRequest] = useState(0);
-  const [clearHistoryPlatform, setClearHistoryPlatform] = useState<string | null>(null);
+  const [clearHistorySelection, setClearHistorySelection] = useState<{ids:string[];status:'completed'|'failed'|'canceled';platform:string|null;label:string} | null>(null);
   const clearHistoryTrigger = useRef<HTMLButtonElement>(null);
   const taskSearchRef = useRef<HTMLInputElement>(null);
   useEffect(()=>{
@@ -1067,7 +1120,6 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   },[page]);
   const lastStatuses = useRef<Map<string, Pick<Task, 'status' | 'error' | 'download_requested_at'>> | null>(null);
   const submittedInput = useRef<{taskId: string; value: string; afterRevision: number; replacedRequestAt?: number | null} | null>(null);
-  const removedIds = useRef(new Set<string>());
   const removedAssetIds = useRef(new Set<string>());
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const cancelTrigger = useRef<HTMLElement | null>(null);
@@ -1091,7 +1143,8 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         const previous = lastStatuses.current.get(task.id);
         if (task.status === 'completed') {
           if (!task.error && (previous?.status !== 'completed' || previous.download_requested_at !== task.download_requested_at)) {
-            if (downloadDetailId === task.id) setDetailOpen(false);
+            setDownloadDetails(previous => Object.fromEntries(Object.entries(previous).map(([category, selection]) =>
+              [category, selection.id === task.id ? { ...selection, open: false } : selection])));
             toast.success('下载完成', { id: task.id, description: `${task.video?.title||'视频'}，已放入素材库`, duration: 5000, action:{label:'查看',onClick:()=>showMaterial(task)} });
           } else if (previous && task.error && task.error !== 'CANCELED'
             && (previous.status !== 'completed' || previous.error !== task.error)) {
@@ -1122,20 +1175,20 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   }, [current, author, tasks]);
   async function download(task: Task, background = true, consent?: Task) {
     const latest = tasksRef.current.find(t => t.id === task.id) ?? task;
-    const confirmDuplicate = !!consent && !!task.video && !!latest.video && sameDownloadVariant(task.video, latest.video);
+    const confirmDuplicate = !!consent && !!task.video && !!latest.video && duplicatePromptKey(task) === duplicatePromptKey(latest);
     task = latest;
     const previous = task.video && !confirmDuplicate && previousDownload(tasksRef.current, task);
     if (previous) { promptedDuplicates.current.add(duplicatePromptKey(task)); setDuplicate({task, previous, background}); return; }
     try {
       const replaceTaskId = confirmDuplicate && consent?.status === 'completed' && consent.video && task.video
-        && sameReplacementVariant(consent.video, task.video) ? consent.id : undefined;
+        && sameDownloadIdentity(consent.video, task.video) ? consent.id : undefined;
       const replaced = replaceTaskId ? tasksRef.current.find(t => t.id === replaceTaskId) ?? consent : undefined;
       const submitted = submittedInput.current;
       const source = submitted?.taskId === task.id ? submitted.value : task.video?.canonical_url ?? task.telegram_link ?? '';
       const field = inputRef.current;
       const queuedId = await api.download(task.id, confirmDuplicate, replaceTaskId);
       if (background) {
-        setDownloadDetailId(queuedId || task.id);
+        setDownloadDetails(previous => previous.run?.open ? { ...previous, run: { id: queuedId || task.id, open: true } } : previous);
         setDownloadStatus('run');
         setDismissedPreviewIds(old => new Set(old).add(task.id));
         setSelected(null); setPreviewReset(true);
@@ -1206,11 +1259,6 @@ function App({ initialSettings }: { initialSettings: Settings }) {
           // a different preview is handed to the background queue.
           for (const restored of snapshot) {
             if (restored.status === 'ready' && restored.video) promptedDuplicates.current.add(duplicatePromptKey(restored));
-          }
-          const restored = [...snapshot].sort(compareTaskInsertion)[0];
-          if (restored?.status === 'ready' && !restored.download_requested && restored.video) {
-            const source = restored.video.canonical_url;
-            setInput(value => value || source);
           }
           loaded = true;
           setConnected(true);
@@ -1301,6 +1349,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       setExitingTasks(old => [...old, ...departing]);
     }
     setTasks(old => old.filter(task => !fresh.has(task.id)));
+    setDownloadDetails(previous => Object.fromEntries(Object.entries(previous).filter(([, selection]) => !fresh.has(selection.id))));
     setSelected(old => old && fresh.has(old) ? null : old);
     setMediaEntry(old => old?.kind === 'task' && fresh.has(old.id) ? null : old);
     if (focusedRow) requestAnimationFrame(() => {
@@ -1330,6 +1379,13 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         (nextFocus?.isConnected ? nextFocus : list).focus({preventScroll: true});
       }
     });
+  }
+  async function releaseTaskCopy(task: Task) {
+    await api.releaseAsset(task.asset_id!);
+    const snapshot = await api.tasks();
+    setTasks(old => mergeTasks(old, snapshot, removedIds.current));
+    await backup.reload();
+    toast.success('本机副本已释放');
   }
   async function parse(event?: React.FormEvent, sourceOverride?: string) {
     const source=sourceOverride??input;
@@ -1390,6 +1446,21 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     .sort((a, b) => a.published === b.published ? 0 : b.published - a.published)
     .map(({ task }) => task);
   const syncing = taskStatus === 'syncing';
+  const downloadSyncView = downloadStatus === 'syncing' || downloadStatus === 'sync_failed';
+  const inDownloadCategory = (task: Task, category: DownloadCategory) => matchesDownloadCategory(task, category, task.asset_id ? backup.syncStatuses.get(task.asset_id)?.category : undefined);
+  useEffect(() => {
+    setDownloadDetails(previous => {
+      let next = previous;
+      for (const [category, selection] of Object.entries(previous)) {
+        if (selection.open && !tasks.some(task => task.id === selection.id && !removedIds.current.has(task.id)
+          && matchesDownloadCategory(task, category as DownloadCategory,
+            task.asset_id ? backup.syncStatuses.get(task.asset_id)?.category : undefined))) {
+          next = { ...next, [category]: { ...selection, open: false } };
+        }
+      }
+      return next;
+    });
+  }, [tasks, backup.syncStatuses]);
   const isSyncingTask = (task: Task) => !!task.asset_id && backup.syncStatuses.has(task.asset_id);
   const remoteAssets = [...backup.assets, ...backup.exitingAssets].filter(asset =>
     !removedAssetIds.current.has(`*:${asset.asset_id}`) && !removedAssetIds.current.has(`${asset.space_id}:${asset.asset_id}`));
@@ -1412,17 +1483,17 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const resetDownloadFilters=()=>{setDownloadSearch('');setDownloadPlatform('all');setDownloadPeriod('all');requestAnimationFrame(()=>taskSearchRef.current?.focus());};
   const matchingDownloads = allTaskRows.filter(task => matchesMedia(task, 'all', downloadSearch) && matchesMaterialPeriod(downloadTimestamp(task),downloadPeriod,timeReference));
   const downloadPlatformCounts:Record<string,number>={all:0};
-  for (const task of matchingDownloads.filter(task=>!removedIds.current.has(task.id)&&matchesDownloadCategory(task,downloadStatus))) {
+  for (const task of matchingDownloads.filter(task=>!removedIds.current.has(task.id)&&inDownloadCategory(task,downloadStatus))) {
     downloadPlatformCounts.all++;
     const source=task.video?.platform??(task.telegram_link?'telegram':'unknown');
     downloadPlatformCounts[source]=(downloadPlatformCounts[source]??0)+1;
   }
   const filteredDownloads = matchingDownloads.filter(task => matchesMedia(task, downloadPlatform, ''));
-  const downloadCounts: Record<TaskStatusFilter, number> = { run: 0, completed: 0, failed: 0, canceled: 0 };
+  const downloadCounts: Record<TaskStatusFilter, number> = { run: 0, completed: 0, failed: 0, canceled: 0, syncing: 0, sync_failed: 0 };
   for (const task of filteredDownloads) if (!removedIds.current.has(task.id)) {
-    for (const category of ['run','completed','failed','canceled'] as const) if (matchesDownloadCategory(task,category)) downloadCounts[category]++;
+    for (const [category] of taskStatuses) if (inDownloadCategory(task,category)) downloadCounts[category]++;
   }
-  const downloadRows = filteredDownloads.filter(task => matchesDownloadCategory(task,downloadStatus)).sort(orderedTasks);
+  const downloadRows = filteredDownloads.filter(task => inDownloadCategory(task,downloadStatus)).sort(orderedTasks);
   const libraryTask = materials.tasks.find(task => task.id === selectedRow && !removedIds.current.has(task.id));
   const libraryAsset = materials.assets.find(asset => `asset:${asset.asset_id}` === selectedRow);
   const latestMaterial = latestMaterialKey(materials.tasks,materials.assets);
@@ -1431,7 +1502,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     if(!libraryTask&&!libraryAsset)setSelectedRow(latestMaterial);
   },[page,!!activeAuthor,libraryTask?.id,libraryAsset?.asset_id,latestMaterial]);
   const inspectedTask = page === 'download'
-    ? allTaskRows.find(task => task.id === downloadDetailId && !removedIds.current.has(task.id))
+    ? downloadDetailTask
     : libraryTask;
   const inspectedAsset = page === 'tasks' ? libraryAsset : undefined;
   async function setLibraryVisibility(key: string, hidden: boolean) {
@@ -1457,7 +1528,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   }
   function inspect(id: string) {
     detailTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (page === 'download') { setDownloadDetailId(id); setDetailOpen(true); } else setSelectedRow(id);
+    if (page === 'download') setDownloadDetailId(id); else setSelectedRow(id);
   }
   function adjacentMedia(direction: MediaDirection): TaskMediaEntry | undefined {
     if (!taskListPage || mediaEntry?.streamStep === undefined || busy) return;
@@ -1516,12 +1587,16 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     } catch (error) { reportActionError(error); }
   }
   const historyPlatform = page === 'download' ? downloadPlatform : taskPlatform;
-  const historyCount = tasks.filter(t => t.download_requested && (historyPlatform === 'all' || (t.video?.platform ?? (t.telegram_link ? 'telegram' : undefined)) === historyPlatform) && ['completed', 'failed', 'canceled'].includes(t.status)).length;
+  const historyStatus: 'completed'|'failed'|'canceled' = page === 'download' && downloadStatus === 'canceled' ? 'canceled' : page === 'download' && (downloadStatus === 'run' || downloadStatus === 'failed') ? 'failed' : 'completed';
+  const historyIds = (page === 'download' ? downloadRows : visible).filter(task => !removedIds.current.has(task.id) && task.download_requested && !task.canceling && task.status === historyStatus && task.error !== 'REDOWNLOAD_RESTORE_FAILED').map(task => task.id);
+  const historyCount = historyIds.length;
+  const historyLabel = page === 'download' ? taskStatuses.find(([value]) => value === downloadStatus)![1] : '当前素材';
   function requestCancel(task: Task, returnFocus: HTMLElement | null) {
     cancelTrigger.current = returnFocus;
     setConfirm({task, resetPreview: page === 'download' && !task.download_requested, input});
   }
   function taskMenu(task: Task, children?: React.ReactNode, coverActions?: CoverMenuActions, inline = false) {
+    if (page === 'download' && children === undefined && task.status !== 'completed') return !inline ? discardAction(task) : null;
     const asset = backup.assetsById.get(task.asset_id ?? '');
     const member = asset?.in_current_space !== false ? asset : undefined;
     const deleting = task.asset_id ? backupDeletion(backup, task.asset_id) : null;
@@ -1533,15 +1608,21 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         ? playTaskEntry(task, returnFocus, 0)
         : { kind: 'task', id: task.id, returnFocus, streamStep: 0 })
       : undefined;
-    const releaseLocalCopy = member?.remote_state === 'backed_up' && !member.remote_deleted ? () => {
-      void run(async () => {
-        await api.releaseAsset(task.asset_id!);
-        const snapshot = await api.tasks();
-        setTasks(old => mergeTasks(old, snapshot, removedIds.current));
-        toast.success('本机副本已释放');
-      });
-    } : undefined;
+    const releaseLocalCopy = task.asset_id && canReleaseLocalCopy(backup,task.asset_id)
+      ? () => { void runTaskAction(task.id,()=>releaseTaskCopy(task)); } : undefined;
     return <TaskMoreMenu removeLabel={page==='tasks'&&!activeAuthor?'从素材库移除':undefined} removeAction={page==='download'&&children===undefined?(inline?'hidden':task.status==='failed'?'button':'menu'):'menu'} locateMaterial={task.status==='completed'&&page==='download'?()=>showMaterial(task):undefined} openSource={task.video?.canonical_url||task.telegram_link?()=>{void run(()=>api.openSourceLink(task.video?.canonical_url??task.telegram_link!));}:undefined} stream={stream} children={children} backupActions={task.asset_id ? <BackupTransferMenuItems backup={backup} assetId={task.asset_id} context={children !== undefined} /> : undefined} coverActions={coverActions} task={task} play={canPlayTask(task) ? () => {if(inline)setInlinePlayback(task.id);else playTask(task);} : undefined} deleteBackup={deleteFromBackup} release={releaseLocalCopy} busy={busy || !!deleting || waitingTaskActions.has(task.id)} waitingCancel={waitingTaskActions.has(task.id) ? () => { void api.cancel(task.id).catch(reportActionError); } : undefined} cancel={taskListPage && ['parsing','ready','queued','downloading'].includes(task.status) ? returnFocus => requestCancel(task, returnFocus) : undefined} transcript={task.status === 'completed' && task.video?.kind !== 'image_album' && (!task.file_missing || videoTranscripts.values[task.id]?.has_result || !!asset && (asset.has_transcript || asset.in_current_space !== false && !asset.remote_deleted)) ? { label: videoTranscripts.values[task.id]?.state === 'running' ? '正在提取文案' : videoTranscripts.values[task.id]?.has_result || asset?.has_transcript ? '查看文案' : '提取文案', open: returnFocus => videoTranscripts.open(task.id, returnFocus) } : undefined} reveal={() => { void run(() => api.reveal(task.id)); }} copy={() => { void run(async() => {await navigator.clipboard.writeText(task.video?.canonical_url ?? task.telegram_link!);toast.success('原链接已复制');}); }} copyPath={() => { void run(async () => { await navigator.clipboard.writeText(displayPath(task.path)); toast.success('本地地址已复制'); }); }} remove={() => { if(page==='tasks'&&!activeAuthor)removeLibraryRecord(`task:${task.id}`);else void runTaskAction(task.id, () => removeTask(task.id)); }} deleteFile={deleteUnavailable ? undefined : deleteFromBackup ? () => { void backup.deleteAsset(task.asset_id!); } : () => { void runTaskAction(task.id, () => removeTask(task.id, true)); }} />;
+  }
+  function discardAction(task: Task) {
+    return <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="task-icon-action" aria-label="删除下载任务" disabled={busy || task.canceling || waitingTaskActions.has(task.id)} onClick={()=>void runTaskAction(task.id, async()=>{
+      const retained=await api.discard(task.id);
+      if(retained) {setTasks(old=>mergeTasks(old,[retained],removedIds.current));toast.success('已保留完成的下载');}
+      else {removeTasks([task.id]);toast.success('下载任务已删除');}
+    })}><Trash2 aria-hidden="true"/></Button></TooltipTrigger><TooltipContent>删除本地下载任务</TooltipContent></Tooltip>;
+  }
+  function openTaskMedia(task: Task, target: HTMLElement | null) {
+    if (busy) return;
+    if (task.video?.kind === 'image_album' && albumMedia(task)?.length) setMediaEntry({kind:'task', id:task.id, returnFocus:target});
+    else if (canPlayTask(task)) void playTask(task,target??undefined);
   }
   function canPlayTask(task: Task) {
     if (task.status !== 'completed' || !task.video || task.video.kind === 'image_album') return false;
@@ -1554,7 +1635,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     return <Tooltip><TooltipTrigger asChild><Button size={taskListPage ? 'icon' : 'sm'} variant={taskListPage ? 'ghost' : 'outline'} className={cn('task-play', overlay && 'task-feed-play cursor-pointer')} aria-label="播放视频" disabled={busy || mediaEntry?.kind === 'task' && mediaEntry.id === task.id} onClick={event => playTask(task, event.currentTarget)}><Play aria-hidden="true" />{!taskListPage && '播放'}</Button></TooltipTrigger><TooltipContent>在应用内播放</TooltipContent></Tooltip>;
   }
   function cancelAction(task: Task, overlay = false) {
-    return <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className={overlay ? 'task-feed-play' : undefined} aria-label={task.canceling ? '正在取消…' : task.status === 'parsing' ? '取消解析' : '取消'} disabled={busy || task.canceling} onClick={event => requestCancel(task, event.currentTarget)}>{task.canceling ? <Spinner aria-hidden="true" /> : <X aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{task.canceling ? '正在取消…' : task.status === 'parsing' ? '取消解析' : '取消下载'}</TooltipContent></Tooltip>;
+    return <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className={cn('task-icon-action',overlay&&'task-feed-play')} aria-label={task.canceling ? '正在取消…' : task.status === 'parsing' ? '取消解析' : '取消'} disabled={busy || task.canceling} onClick={event => requestCancel(task, event.currentTarget)}>{task.canceling ? <Spinner aria-hidden="true" /> : <X aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{task.canceling ? '正在取消…' : task.status === 'parsing' ? '取消解析' : '取消下载'}</TooltipContent></Tooltip>;
   }
   function feedAction(task: Task) {
     if (waitingTaskActions.has(task.id)) return waitingTaskAction(task);
@@ -1604,19 +1685,19 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   }
   function retryAction(task: Task) {
     const label = task.video || (task.telegram_link && task.download_requested) ? '重试下载' : '重新解析';
-    return <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="task-feed-play" aria-label={label} disabled={busy} onClick={() => void retryTask(task)}>{task.status === 'canceled' ? <CircleX aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent collisionPadding={8}>{task.status === 'canceled' ? '已取消' : task.error === 'INTERRUPTED' ? '任务已中断' : '下载失败'}，点击{label}</TooltipContent></Tooltip>;
+    return <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="task-feed-play" aria-label={label} disabled={busy} onClick={() => void retryTask(task)}>{<RotateCcw aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent collisionPadding={8}>{task.status === 'canceled' ? '已取消' : task.error === 'INTERRUPTED' ? '任务已中断' : '下载失败'}，点击{label}</TooltipContent></Tooltip>;
   }
   function taskActions(task: Task, inline = false) {
     if (waitingTaskActions.has(task.id)) return <div className="task-actions flex justify-end">{waitingTaskAction(task)}</div>;
     return <div className="task-actions flex flex-wrap items-center justify-end gap-2">
-      {task.status === 'ready' && <Button size="sm" data-download-task={task.id} disabled={busy} onClick={() => run(() => download(task, true))}><Download data-icon="inline-start" />下载</Button>}
+      {task.status === 'ready' && <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="task-icon-action" aria-label="下载" data-download-task={task.id} disabled={busy} onClick={() => run(() => download(task, true))}><Download aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{task.video?.kind === 'image_album' ? '下载图集' : '下载视频'}</TooltipContent></Tooltip>}
       {['parsing','ready','queued','downloading'].includes(task.status) && (taskListPage && (task.status === 'downloading' || page === 'download')
         ? cancelAction(task)
         : <Button size="sm" variant="outline" disabled={busy || task.canceling} onClick={event => requestCancel(task, event.currentTarget)}>{task.canceling ? '正在取消…' : '取消'}</Button>)}
       {task.status === 'completed' && task.video?.kind === 'image_album' && !task.file_missing && albumAction(task)}
       {canPlayTask(task) && !inline && playAction(task)}
 
-      {['failed', 'canceled'].includes(task.status) && <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" className="task-icon-action" aria-label={task.video || (task.telegram_link && task.download_requested) ? '重试' : '重新解析'} disabled={busy} onClick={() => void retryTask(task)}><RotateCcw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{task.video || (task.telegram_link && task.download_requested) ? '重试下载' : '重新解析'}</TooltipContent></Tooltip>}
+      {['failed', 'canceled'].includes(task.status) && <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="task-icon-action" aria-label={task.video || (task.telegram_link && task.download_requested) ? '重试' : '重新解析'} disabled={busy} onClick={() => void retryTask(task)}><RotateCcw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{task.video || (task.telegram_link && task.download_requested) ? '重试下载' : '重新解析'}</TooltipContent></Tooltip>}
 
     </div>;
   }
@@ -1678,10 +1759,11 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     const pendingPlatform = problemPlatform(task);
     const rowTitle = preparing && source ? source.replace(/^https?:\/\/(www\.)?/, '') : taskTitle(task);
     const feed = page !== 'download' && taskView === 'feed';
-    const syncStatus = syncing && !authorWork && task.asset_id ? backup.syncStatuses.get(task.asset_id) : undefined;
+    const syncStatus = (syncing || page === 'download' && downloadSyncView) && !authorWork && task.asset_id ? backup.syncStatuses.get(task.asset_id) : undefined;
     return <VideoCover task={task} mode="thumbnail" operations={coverOperations} feed={feed} thumbnailLabel={feed&&!authorWork?'查看素材详情':undefined} onOpen={returnFocus => feed&&!authorWork?inspect(task.id):openTaskCover(task, returnFocus)} renderTask={(cover, coverActions) => taskMenu(task, <TaskRow
       task={task} hidePreviousError={task.revision <= (dismissedTaskErrorRevisions.get(task.id) ?? -1)} waitingForResources={waitingTaskActions.has(task.id)} feed={feed} selected={(page==='download'&&!activeAuthor?downloadDetailId:selectedRow) === task.id} download={page === 'download'} preparing={preparing} onSelect={() => inspect(task.id)}
-      onPlay={!busy && canPlayTask(task) ? () => { void playTask(task); } : undefined}
+      onCoverOpen={feed&&!authorWork?target=>openTaskMedia(task,target):undefined}
+      onPlay={!busy ? () => openTaskMedia(task,null) : undefined}
       cover={(preparing||unresolved) && !task.cover_path && !task.cover_cached && !task.video?.cover_url ? <div className="download-pending-cover" role="img" aria-label={`${platformName(pendingPlatform)}封面占位`}><PlatformIcon platform={pendingPlatform}/></div> : cover} title={<>{task.asset_id && <span className="task-title-backup"><BackupTaskStatus backup={backup} assetId={task.asset_id} /></span>}<Tooltip><TooltipTrigger asChild><span className="task-row-title" tabIndex={0}>{rowTitle}</span></TooltipTrigger><TooltipContent collisionPadding={8} className="max-h-[var(--radix-tooltip-content-available-height)] max-w-[min(20rem,var(--radix-tooltip-content-available-width))] overflow-y-auto break-all">{preparing && source ? source : taskTitle(task)}</TooltipContent></Tooltip></>}
       metadata={preparing||unresolved ? <div className="task-row-byline download-pending-platform"><PlatformIcon platform={pendingPlatform}/><span>{pendingPlatform ? platformName(pendingPlatform) : '识别来源'}</span></div> : <div className="task-row-byline">{!authorWork&&<><AuthorInfo task={task} compact showId={false} onAuthorClick={authorSearch(task.video)?trigger=>showAuthorPage(task,trigger):undefined}/><span className="task-row-platform">{feed&&<PlatformIcon platform={task.video?.platform??(task.telegram_link?'telegram':'')}/>} {platformName(task.video?.platform??(task.telegram_link?'telegram':undefined))}</span></>}{page==='download'&&task.video?.kind!=='image_album'&&<span>{(task.video?.output_container||(task.output_preset&&task.output_preset!=='original'?task.output_preset.split('_')[0]:task.video?.formats?.find(format=>format.format_id===task.video?.selected_format_id)?.container))?.toUpperCase()}</span>}{!(feed&&task.status==='downloading')&&<TaskMetadata task={task} compact hideMissing download={page==='download'}/>}</div>}
 
@@ -1697,6 +1779,12 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       queuePosition={queued.findIndex(t => t.id === task.id) + 1} actions={!feed ? <>{!(page==='download'&&(task.status==='completed'||problem))&&taskActions(task)}{taskMenu(task)}</> : null}
     />, coverActions)} />;
   }
+  function canDeleteAlbumImage(task: Task) {
+    if (!backup.settingsLoaded) return false;
+    const asset = backup.assetsById.get(task.asset_id ?? task.id);
+    return !backupSettings?.enabled || !asset || asset.in_current_space === false
+      || !backupDeletion(backup,asset.asset_id) && canReleaseLocalCopy(backup,asset.asset_id);
+  }
   function renderTaskDetails(task: Task) {
     const copy = detailCopy(task.video, taskTitle(task));
     const problem = taskProblem(task,settings.profiles,errorText(task.error));
@@ -1704,6 +1792,8 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     const weixinTask = task.video?.platform === 'weixin' || task.id === selected && isWeixinShare(resolveSource);
     const actionBlocked = busy || waitingTaskActions.has(task.id) || !!(task.asset_id && backupDeletion(backup, task.asset_id));
     const linkedAsset = backup.assetsById.get(task.asset_id ?? '');
+    const releaseLocal = !!backupSettings?.enabled && !!linkedAsset && linkedAsset.in_current_space !== false;
+    const localDeleteBlocked = !backup.settingsLoaded || releaseLocal && !canReleaseLocalCopy(backup,task.asset_id!);
     const transcriptAvailable = !task.file_missing || videoTranscripts.values[task.id]?.has_result || !!linkedAsset && (linkedAsset.has_transcript || linkedAsset.in_current_space !== false && !linkedAsset.remote_deleted);
     const source = taskSourceUrl(task);
     const isAlbum = task.video?.kind === 'image_album';
@@ -1714,9 +1804,9 @@ function App({ initialSettings }: { initialSettings: Settings }) {
 
     const previewSubject=canPlayTask(task)?task.file_missing?assetPlayback(linkedAsset!):task:null;
     return <div className="task-inspector" key={`${page}:${task.id}`}>
-      {!task.video?<div className="inspector-preview inspector-platform-cover" role="img" aria-label={`${platformName(problemPlatform(task))}封面占位`}><PlatformIcon platform={problemPlatform(task)}/></div>:isAlbum?<div className="inspector-preview is-album">{albumImageCount(task)?<AlbumGallery key={task.id} task={task}/>:<VideoCover task={task} operations={coverOperations}/>}</div>
-        :<InspectorVideoPreview subject={previewSubject} playing={inlinePlayback===task.id} open={inspectorOpen&&!mediaEntry} onPlay={()=>setInlinePlayback(task.id)} onStop={()=>setInlinePlayback(null)} removedIds={removedIds.current}
-          caption={task.video?.duration_ms!=null&&<span className="inspector-caption">{duration(task.video.duration_ms)}</span>}><VideoCover task={task} operations={coverOperations}/></InspectorVideoPreview>}
+      {!task.video?<div className="inspector-preview inspector-platform-cover" role="img" aria-label={`${platformName(problemPlatform(task))}封面占位`}><PlatformIcon platform={problemPlatform(task)}/></div>:isAlbum?<div className="inspector-preview is-album">{page==='tasks'&&task.asset_id&&<InspectorBackupBadge backup={backup} assetId={task.asset_id}/>}{(task.files.length||task.video?.images?.length)?<AlbumGallery canDelete={canDeleteAlbumImage(task)} key={task.id} task={task} onExpand={target=>openTaskMedia(task,target)}/>:<VideoCover task={task} operations={coverOperations}/>}</div>
+        :<InspectorVideoPreview overlay={page==='tasks'&&task.asset_id&&<InspectorBackupBadge backup={backup} assetId={task.asset_id}/>} subject={previewSubject} playing={inlinePlayback===task.id} open={inspectorOpen&&!mediaEntry} onPlay={()=>setInlinePlayback(task.id)} onStop={()=>setInlinePlayback(null)} onExpand={target=>openTaskMedia(task,target)} removedIds={removedIds.current}
+          caption={task.video?.duration_ms!=null&&<span className="inspector-caption">{duration(task.video.duration_ms)}</span>}><VideoCover task={task} mode="details" operations={coverOperations}/></InspectorVideoPreview>}
       <div className="inspector-heading"><h2><DetailText className="detail-title">{copy.title}</DetailText></h2>
         {copy.description&&<p className="inspector-description">{copy.description}</p>}
         <AuthorInfo task={task} compact showId={false} triggerRef={previewAuthorRef} onAuthorClick={authorSearch(task.video) ? trigger=>showAuthorPage(task,trigger) : undefined}/>
@@ -1736,9 +1826,11 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={actionBlocked} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(source);toast.success('原链接已复制');})}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
         {task.status==='completed'&&task.path&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="打开文件夹" disabled={actionBlocked||task.file_missing} onClick={()=>void run(()=>api.reveal(task.id))}><Folder/></Button></TooltipTrigger><TooltipContent>打开文件夹</TooltipContent></Tooltip>}
         {task.status==='completed'&&!isAlbum&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label={videoTranscripts.values[task.id]?.has_result?'查看文案':'提取文案'} disabled={actionBlocked||!transcriptAvailable} onClick={event=>videoTranscripts.open(task.id,event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>视频文案</TooltipContent></Tooltip>}
-        {task.asset_id&&<BackupTaskStatus backup={backup} assetId={task.asset_id}/>}{taskMenu(task,undefined,undefined,true)}
+        {page!=='tasks'&&task.asset_id&&<BackupTaskStatus backup={backup} assetId={task.asset_id}/>}
+        {page==='tasks'&&!activeAuthor?<><Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="从素材库移除" disabled={actionBlocked} onClick={()=>removeLibraryRecord(`task:${task.id}`)}><ListX/></Button></TooltipTrigger><TooltipContent>从素材库移除</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label={isAlbum?'删除本地图集':'删除本地视频'} disabled={actionBlocked||task.file_missing||localDeleteBlocked} onClick={()=>void runTaskAction(task.id,()=>releaseLocal?releaseTaskCopy(task):removeTask(task.id,true))}><Trash2/></Button></TooltipTrigger><TooltipContent>{isAlbum?'删除本地图集':'删除本地视频'}</TooltipContent></Tooltip></>:taskMenu(task,undefined,undefined,true)}
         </>}
-        {page==='download'&&['completed','failed','canceled'].includes(task.status)&&<Tooltip><TooltipTrigger asChild><Button className="inspector-remove" size="icon" variant="ghost" aria-label="移除下载记录" disabled={actionBlocked} onClick={()=>void run(()=>removeTask(task.id))}><Trash2/></Button></TooltipTrigger><TooltipContent>从下载列表移除</TooltipContent></Tooltip>}
+        {page==='download'&&<Tooltip><TooltipTrigger asChild><Button className="inspector-remove" size="icon" variant="ghost" aria-label="移除下载记录" disabled={actionBlocked} onClick={()=>void runTaskAction(task.id,async()=>{const retained=task.status==='completed'?(await removeTask(task.id),null):await api.discard(task.id);if(retained)setTasks(old=>mergeTasks(old,[retained],removedIds.current));else if(task.status!=='completed')removeTasks([task.id]);})}><Trash2/></Button></TooltipTrigger><TooltipContent>从下载列表移除</TooltipContent></Tooltip>}
       </div>
       {!problem&&task.error&&<div className={cn('inspector-notice',task.error==='TELEGRAM_RECONNECTING'&&'is-info')} role={task.error==='TELEGRAM_RECONNECTING'?'status':'alert'}><AlertCircle/><span>{task.error==='TELEGRAM_RECONNECTING'?'正在重连 Telegram，连接恢复后自动继续':errorText(task.error)}</span></div>}
       {task.file_missing&&<div className="inspector-notice" role="alert"><AlertCircle/><span>文件已移动或删除</span></div>}
@@ -1756,7 +1848,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         {task.video?.music?.title&&<><dt>原声</dt><dd>{task.video.music.title}{task.video.music.author?`，${task.video.music.author}`:''}</dd></>}
         <dt>来源</dt><dd>{source?<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={actionBlocked} onClick={()=>void run(()=>api.openSourceLink(source))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>{source}</TooltipContent></Tooltip>:platformName(task.video?.platform??(task.telegram_link?'telegram':undefined))}</dd>
         <dt>格式</dt><dd>{fileType}</dd>{!task.video?.output_audio&&<><dt>分辨率</dt><dd>{task.video?.width&&task.video.height?`${task.video.width} × ${task.video.height}`:'未知'}</dd></>}
-        <dt>{isAlbum?'图片':'时长'}</dt><dd>{isAlbum?`${albumImageCount(task)||'未知'} 张`:duration(task.video?.duration_ms)}</dd>
+        <dt>{isAlbum?'图片':'时长'}</dt><dd>{isAlbum?`${albumImageCount(task)} 张`:duration(task.video?.duration_ms)}</dd>
         <dt>大小</dt><dd>{size!=null?bytes(size):'未知'}</dd>
         {task.completed_at&&<><dt>下载于</dt><dd>{downloadTime(task.completed_at)}</dd></>}
         <PublicationTime timestamp={task.video?.published_at} date={task.video?.published_date} asFact/>
@@ -1767,10 +1859,14 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     </div>;
   }
   function renderWorkspaceDetails() {
+    const localAlbum:Task|undefined=inspectedAsset?.path&&inspectedAsset.metadata.kind==='image_album'?{
+      id:inspectedAsset.asset_id,asset_id:inspectedAsset.asset_id,revision:inspectedAsset.remote_revision,status:'completed',video:inspectedAsset.metadata as Task['video'],path:inspectedAsset.path,files:inspectedAsset.metadata.album_files??[],file_missing:false,
+      bytes:inspectedAsset.content_bytes,total_bytes:null,speed_bps:null,error:null,created_at:0,completed_at:null,canceling:false,queue_order:null,download_requested:true,cover_path:null,cover_error:null,completed_items:null,total_items:null,cache_hit:false,cached_at:null,cover_cached:false,
+    }:undefined;
     if (page!=='tasks'&&!inspectedTask&&!inspectedAsset) return null;
-    return <WorkspaceDetail download={page==='download'} docked={page==='tasks'} open={inspectorOpen && !!(inspectedTask || inspectedAsset)} onOpenChange={setDetailOpen}
+    return <WorkspaceDetail key={page==='download'?downloadStatus:'library'} download={page==='download'} docked={page==='tasks'} open={inspectorOpen && !!(inspectedTask || inspectedAsset)} onOpenChange={open=>{if(!open)setDownloadDetailId(null);}}
       label={page === 'download' ? '任务详情' : '素材详情'} returnFocus={() => detailTrigger.current?.isConnected ? detailTrigger.current : currentTaskList()}>
-      {inspectedTask ? renderTaskDetails(inspectedTask) : inspectedAsset ? <BackupAssetDetails busy={busy} removeLibrary={()=>removeLibraryRecord(`asset:${inspectedAsset!.asset_id}`)} key={inspectedAsset.asset_id} asset={inspectedAsset} backup={backup} open={inspectorOpen&&!mediaEntry} removedIds={removedIds.current}
+      {inspectedTask ? renderTaskDetails(inspectedTask) : inspectedAsset ? <BackupAssetDetails albumPreview={localAlbum&&<div className="inspector-preview is-album"><InspectorBackupBadge backup={backup} assetId={localAlbum.id}/><AlbumGallery canDelete={canDeleteAlbumImage(localAlbum)} task={localAlbum} onExpand={target=>setMediaEntry({kind:'asset',id:inspectedAsset!.asset_id,returnFocus:target,asset:assetPlayback(inspectedAsset!)})}/></div>} busy={busy} removeLibrary={()=>removeLibraryRecord(`asset:${inspectedAsset!.asset_id}`)} key={inspectedAsset.asset_id} asset={inspectedAsset} backup={backup} open={inspectorOpen&&!mediaEntry} removedIds={removedIds.current}
         play={(target, streaming) => setMediaEntry({kind: 'asset', id: inspectedAsset.asset_id, returnFocus: target, streamStep: streaming ? 0 : undefined, asset: assetPlayback(inspectedAsset)})}
         openTranscript={target => videoTranscripts.open(inspectedAsset.asset_id, target)} />
         : <div className="workspace-detail-empty"><Info aria-hidden="true" /><p>暂无素材详情</p></div>}
@@ -1784,7 +1880,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       collapsed={sidebarCollapsed} toggleSidebar={toggleSidebar}
       navigate={id=>{if(id==='settings'){openSettings();}else if(activeAuthor?.origin===id)returnFromAuthorPage();else{setPage(id);setAuthorPage(null);}}}
       search={()=>{setPage('tasks');setAuthorPage(null);requestAnimationFrame(()=>taskSearchRef.current?.focus());}}
-      inspect={task=>{setPage('download');setAuthorPage(null);setDownloadPlatform('all');setDownloadSearch('');setDownloadStatus(downloadCategory(task));setDownloadDetailId(task.id);setDetailOpen(true);}}/>
+      inspect={task=>{setPage('download');setAuthorPage(null);setDownloadPlatform('all');setDownloadSearch('');setDownloadStatus(downloadCategory(task));setDownloadDetailId(task.id,downloadCategory(task));}}/>
     <main aria-hidden={settingsActive||undefined} data-download-empty={page==='download'&&tasks.length===0&&!author||undefined} className={cn('workspace-main',taskListPage&&'task-workspace',hasInspector&&'has-inspector',page==='settings'&&'settings-workspace')}>
       <header className={cn('app-page-header',taskListPage&&'task-page-header')}>
         {activeAuthor?<Button type="button" size="sm" variant="ghost" onClick={returnFromAuthorPage}><ArrowLeft/>{activeAuthor.origin==='tasks'?'返回素材库':'返回下载'}</Button>:<h1>{nav.find(n=>n.id===page)?.label}</h1>}
@@ -1795,7 +1891,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
           {page==='download'?<WorkspaceFilters label="下载" platform={downloadPlatform} platforms={platforms} counts={downloadPlatformCounts} period={downloadPeriod} onPeriodChange={setDownloadPeriod} onPlatformChange={setDownloadPlatform}/>:<WorkspaceFilters platform={taskPlatform} platforms={platforms} counts={platformCounts} period={materialPeriod} onPeriodChange={setMaterialPeriod} onPlatformChange={setTaskPlatform} syncing={syncing} onSyncingChange={value=>setTaskStatus(value?'syncing':'all')}/>}
           {page==='tasks'&&<><Tooltip><TooltipTrigger asChild><Button className="shell-icon" variant="ghost" size="icon" aria-label={taskView==='list'?'切换为卡片':'切换为列表'} aria-pressed={taskView==='feed'} onClick={()=>changeTaskView(taskView==='list'?'feed':'list')}>{taskView==='list'?<LayoutGrid/>:<List/>}</Button></TooltipTrigger><TooltipContent>{taskView==='list'?'切换为卡片':'切换为列表'}</TooltipContent></Tooltip>
           </>}
-          <Tooltip><TooltipTrigger asChild><span><Button ref={clearHistoryTrigger} size="icon" variant="ghost" className="shell-icon" aria-label="清理历史" disabled={busy||historyCount===0} onClick={()=>setClearHistoryPlatform(page==='download'?downloadPlatform:taskPlatform)}><ListX viewBox="-1 0 24 24" aria-hidden="true"/></Button></span></TooltipTrigger><TooltipContent>{historyCount?`清理${historyPlatform==='all'?'全部平台':platformName(historyPlatform)}下载历史`:'当前平台暂无可清理的下载历史'}</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger asChild><span><Button ref={clearHistoryTrigger} size="icon" variant="ghost" className="shell-icon" aria-label="清理历史" disabled={busy||historyCount===0} onClick={()=>setClearHistorySelection({ids:[...historyIds],status:historyStatus,platform:historyPlatform==='all'?null:historyPlatform,label:historyLabel})}><ListX viewBox="-1 0 24 24" aria-hidden="true"/></Button></span></TooltipTrigger><TooltipContent>{historyCount?`清理当前视图中的 ${historyCount} 条下载记录`:'当前视图暂无可清理的下载记录'}</TooltipContent></Tooltip>
           {page==='tasks'&&backupSettings?.enabled&&<Tooltip><TooltipTrigger asChild><Button className="shell-icon" variant="ghost" size="icon" aria-label="刷新备份" disabled={backup.refreshing} onClick={()=>void backup.refresh()}><RefreshCw/></Button></TooltipTrigger><TooltipContent>刷新备份</TooltipContent></Tooltip>}
         </div>}
       </header>
@@ -1807,7 +1903,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         <div className="download-queue">
           <TaskList tasks={downloadRows} paginationKey={JSON.stringify([downloadPlatform, downloadStatus, downloadSearch, downloadPeriod])} platform={downloadPlatform} onPlatformChange={setDownloadPlatform}
             showToolbar={false} showViewToggle={false} view="list" onViewChange={() => {}} listRef={downloadListRef} removingIds={removedIds.current} onExited={finishRemoval}
-            empty={tasks.length===0&&!author?<div className="download-empty"><img src={brandIcon} alt=""/><h2>粘贴链接，开始下载</h2></div>:<Empty><EmptyHeader><EmptyMedia variant="icon"><Download/></EmptyMedia><EmptyTitle>{downloadFiltered?'没有匹配的下载任务':`暂无${downloadStatus==='run'?'进行中':downloadStatus==='completed'?'已完成':downloadStatus==='failed'?'失败':'已取消'}任务`}</EmptyTitle></EmptyHeader>{downloadFiltered&&<Button variant="outline" onClick={resetDownloadFilters}>清除筛选和搜索</Button>}</Empty>}
+            empty={tasks.length===0&&!author?<div className="download-empty"><img src={brandIcon} alt=""/><h2>粘贴链接，开始下载</h2></div>:<Empty><EmptyHeader><EmptyMedia variant="icon"><Download/></EmptyMedia><EmptyTitle>{downloadFiltered?'没有匹配的下载任务':`暂无${taskStatuses.find(([value])=>value===downloadStatus)![1]}任务`}</EmptyTitle></EmptyHeader>{downloadFiltered&&<Button variant="outline" onClick={resetDownloadFilters}>清除筛选和搜索</Button>}</Empty>}
             renderRow={renderTaskRow} />
         </div>
         {author && <div className="download-author-result"><AuthorDownload key={author.author_id} outputPreset={settings.output_preset??'mp4_best'} author={author} updateScan={updateAuthorScan} onDismiss={clearAuthorResult} onSubmitted={authorBatchSubmitted} onSubmitError={authorActionError} /></div>}
@@ -1877,12 +1973,13 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     {page === 'about' && <About busy={busy} openPage={(page, releaseTag) => { void run(() => api.openProjectPage(page, releaseTag)); }} copyVersion={() => { void run(async () => { await navigator.clipboard.writeText(aboutVersionInfo); toast.success('版本信息已复制'); }); }} />}
     </div></div></main>
     <VideoTranscriptDialog client={videoTranscripts} tasks={tasks} assets={backup.assets} runtime={runtimeDependencies} />
-    <TaskMediaDialog task={viewedTask} entry={mediaEntry} playable={viewPlaysVideo} preload={preload} coverOperations={coverOperations} removedIds={removedIds.current} adjacent={adjacentMedia} navigate={(previous, next) => setMediaEntry(current => current === previous ? next : current)} close={() => setMediaEntry(null)} fallbackFocus={() => taskListPage ? currentTaskList() : inputRef.current} />
-    <AlertDialog open={!!duplicate} onOpenChange={open => { if (!open && !busy) void run(declineDuplicate); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const candidates = document.querySelectorAll<HTMLButtonElement>('[data-download-task="' + duplicateTrigger.current?.id + '"]'); const button = Array.from(candidates).find(candidate => !candidate.disabled && !candidate.closest('[hidden]')); (button ?? (taskListPage ? currentTaskList() : inputRef.current) ?? document.querySelector<HTMLButtonElement>('[aria-current="page"]'))?.focus(); }); }}><AlertDialogHeader><AlertDialogTitle>{duplicateCompleted ? '该规格已下载过' : '该规格已有下载任务'}</AlertDialogTitle><AlertDialogDescription>{duplicateCanReplace ? '新文件校验通过后会替换原下载，沿用原任务。' : duplicateCompleted ? '历史记录的规格未知，继续下载会另存一份。' : '已有同规格的下载任务，再次下载会创建另一条任务。'}{duplicate?.previous.path && <span className="mt-2 block break-all">{displayPath(duplicate.previous.path)}</span>}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy} onClick={event=>{event.preventDefault();void run(declineDuplicate);}}>暂不下载</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy} onClick={event => { event.preventDefault(); const pending = duplicate; setDuplicate(null); if (pending) void run(() => download(pending.task, pending.background, pending.previous)); }}>{duplicateCompleted && !duplicateCanReplace ? '另存一份' : '重新下载'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    <AlertDialog open={clearHistoryPlatform !== null} onOpenChange={open => { if (!open && !busy) setClearHistoryPlatform(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { (clearHistoryTrigger.current && !clearHistoryTrigger.current.disabled ? clearHistoryTrigger.current : currentTaskList())?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>清理下载历史？</AlertDialogTitle><AlertDialogDescription>移除{(clearHistoryPlatform ?? taskPlatform) === 'all' ? '全部平台' : platformName(clearHistoryPlatform ?? taskPlatform)}中已完成、失败和已取消的下载记录，不受当前搜索条件影响。进行中、排队任务和未提交的预览会保留；对应记录将同时从下载与素材库移除，本地媒体文件保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy}>返回</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy || clearHistoryPlatform === null} onClick={event => { event.preventDefault(); void run(async () => {
-      const ids = await api.clearHistory(clearHistoryPlatform === 'all' ? null : clearHistoryPlatform);
+    <TaskMediaDialog canDeleteAlbumImage={canDeleteAlbumImage} task={viewedTask} entry={mediaEntry} playable={viewPlaysVideo} preload={preload} coverOperations={coverOperations} removedIds={removedIds.current} adjacent={adjacentMedia} navigate={(previous, next) => setMediaEntry(current => current === previous ? next : current)} close={() => setMediaEntry(null)} fallbackFocus={() => taskListPage ? currentTaskList() : inputRef.current} />
+    <AlertDialog open={!!duplicate} onOpenChange={open => { if (!open && !busy) void run(declineDuplicate); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const candidates = document.querySelectorAll<HTMLButtonElement>('[data-download-task="' + duplicateTrigger.current?.id + '"]'); const button = Array.from(candidates).find(candidate => !candidate.disabled && !candidate.closest('[hidden]')); (button ?? (taskListPage ? currentTaskList() : inputRef.current) ?? document.querySelector<HTMLButtonElement>('[aria-current="page"]'))?.focus(); }); }}><AlertDialogHeader><AlertDialogTitle>{duplicateCompleted ? '该作品已下载' : '该作品正在下载'}</AlertDialogTitle><AlertDialogDescription>{duplicateCompleted ? '新文件校验通过后替换原下载，保留原记录。' : '已有下载任务正在进行，完成后可覆盖。'}{duplicate&&duplicateTarget&&<span className="mt-2 grid gap-1"><span>已存在的规格：{downloadSpec(duplicateTarget)}</span><span>本次下载规格：{downloadSpec(duplicate.task)}</span></span>}{duplicateTarget?.path && <span className="mt-2 block break-all">{displayPath(duplicateTarget.path)}</span>}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy} onClick={event=>{event.preventDefault();void run(declineDuplicate);}}>取消</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy||!duplicateCanReplace} onClick={event => { event.preventDefault(); const pending = duplicate&&duplicateTarget?{...duplicate,previous:duplicateTarget}:null; setDuplicate(null); if (pending) void run(() => download(pending.task, pending.background, pending.previous)); }}>覆盖</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={clearHistorySelection !== null} onOpenChange={open => { if (!open && !busy) setClearHistorySelection(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { (clearHistoryTrigger.current && !clearHistoryTrigger.current.disabled ? clearHistoryTrigger.current : currentTaskList())?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>清理{clearHistorySelection?.label}下载记录？</AlertDialogTitle><AlertDialogDescription>仅清理当前分类及筛选范围内的 {clearHistorySelection?.ids.length ?? 0} 条记录。其他记录、本地文件和备份保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy}>返回</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy || clearHistorySelection === null} onClick={event => { event.preventDefault(); void run(async () => {
+      if (!clearHistorySelection) return;
+      const ids = await api.clearHistory(clearHistorySelection.ids, clearHistorySelection.status, clearHistorySelection.platform);
       removeTasks(ids);
-      setClearHistoryPlatform(null);
+      setClearHistorySelection(null);
       if (ids.length) toast.success(`已清理 ${ids.length} 条下载历史`); else toast.info('暂无可清理的下载历史');
     }); }}>{busy ? '清理中…' : '清理历史'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!confirm} onOpenChange={open => { if (!open) setConfirm(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const trigger = cancelTrigger.current; (trigger?.isConnected && !trigger.matches(':disabled') ? trigger : currentTaskList() ?? inputRef.current)?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>取消当前任务？</AlertDialogTitle><AlertDialogDescription>将取消等待，或停止当前解析 / 下载并清理暂存文件。取消完成后保留在已取消分类，其他任务不受影响。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm">返回</AlertDialogCancel><AlertDialogAction size="sm" onClick={() => { const pending = confirm; setConfirm(null); if (pending) void run(() => cancelTask(pending)); }}>确认取消</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>

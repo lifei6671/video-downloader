@@ -29,6 +29,20 @@ test('failed tasks belong to both ongoing and failed views without changing actu
   assert.equal(matchesDownloadCategory({status:'canceled',canceling:true},'canceled'),false);
 });
 
+test('sync tabs are additional views of completed downloads with current-space sync state', () => {
+  const done={id:'local',status:'completed',asset_id:'asset',download_requested:true};
+  const before=structuredClone(done);
+  for(const state of ['syncing','sync_failed']) {
+    assert.equal(matchesDownloadCategory(done,state,state),true);
+    assert.equal(matchesDownloadCategory(done,'completed',state),true);
+    assert.equal(matchesDownloadCategory(done,state),false);
+    assert.equal(matchesDownloadCategory(done,state,state==='syncing'?'sync_failed':'syncing'),false);
+    for(const status of ['ready','queued','downloading','failed','canceled'])assert.equal(matchesDownloadCategory({...done,status},state,state),false);
+    assert.equal(matchesDownloadCategory({...done,canceling:true},state,state),false);
+  }
+  assert.deepEqual(done,before);
+});
+
 test('materials exclude unsuccessful downloads, deduplicate exact asset IDs, and retain replacement originals', () => {
   const tasks = [
     { id: 'a', status: 'completed', download_requested: true, asset_id: 'same' },

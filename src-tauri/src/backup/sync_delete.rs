@@ -461,16 +461,32 @@ pub async fn release_with(
     provider: &dyn BackupProvider,
     local: &str,
 ) -> Result<()> {
-    let current = spaces::get(core)?
+    verify_local_release(core, provider, local).await?;
+    core.cancel_asset_restore(local)?;
+    core.cancel_asset_transcription(local).await?;
+    let _writer = core.backup_write_lock.write().await;
+    let _restore = core.backup_restore_lock.lock().await;
+    lifecycle::remove_local_checked(core, local, |db| {
+        check_local_release(db, provider.scope(), local)
+    }).await
+}
+
+/// Shared by whole-copy release and single album-member deletion.
+pub(crate) async fn verify_local_release(
+    core: &Core,
+    provider: &dyn BackupProvider,
+    local: &str,
+) -> Result<()> {
+    spaces::get(core)?
         .filter(|s| s.enabled && s.space_id == provider.scope().space_id && s.protocol == 2)
         .context("BACKUP_SPACE_INACTIVE")?;
+    let asset = core
+        .backup_asset(local)?
+        .context("BACKUP_ASSET_NOT_FOUND")?;
     let remote = sync_read::latest(core, provider, local).await?;
     if remote.snapshot.deleted {
         bail!("BACKUP_ASSET_DELETED");
     }
-    let asset = core
-        .backup_asset(local)?
-        .context("BACKUP_ASSET_NOT_FOUND")?;
     let media = remote.snapshot.media.context("BACKUP_NOT_BACKED_UP")?;
     let mut shutdown = core.backup_cancellation();
     if *shutdown.borrow() {
@@ -481,30 +497,18 @@ pub async fn release_with(
     {
         bail!("BACKUP_NOT_BACKED_UP");
     }
-    core.cancel_asset_restore(local)?;
-    core.cancel_asset_transcription(local).await?;
-    let _writer = core.backup_write_lock.write().await;
-    let _restore = core.backup_restore_lock.lock().await;
-    let pending: String = core.backup_db(|db| {
-        Ok(db.query_row(
-            "SELECT pending_json FROM backup_space_assets WHERE space_id=?1 AND local_asset_id=?2",
-            params![current.space_id, local],
-            |r| r.get(0),
-        )?)
-    })?;
-    if !serde_json::from_str::<PendingChanges>(&pending)?.is_empty() {
-        bail!("BACKUP_UNSYNCED_LOCAL_CHANGES");
-    }
-    lifecycle::remove_local_checked(core,local,|db|{
-        let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM backup_spaces s JOIN backup_current_space c USING(space_id) WHERE s.space_id=?1 AND s.library_id=?2 AND s.enabled=1)",params![current.space_id,provider.scope().library_id],|r|r.get(0))?;
-        if !valid {bail!("BACKUP_SPACE_INACTIVE");}
-        let (deleted,pending):(bool,String)=db.query_row("SELECT remote_deleted,pending_json FROM backup_space_assets WHERE space_id=?1 AND local_asset_id=?2",params![current.space_id,local],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        if deleted {bail!("BACKUP_ASSET_DELETED");}
-        let deleting:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM backup_operations WHERE space_id=?1 AND asset_id=?2 AND kind='delete' AND state NOT IN ('completed','canceled'))",params![current.space_id,local],|r|r.get(0))?;
-        if deleting {bail!("BACKUP_DELETE_PENDING");}
-        if !serde_json::from_str::<PendingChanges>(&pending)?.is_empty() {bail!("BACKUP_UNSYNCED_LOCAL_CHANGES");}
-        Ok(())
-    }).await
+    core.backup_db(|db| check_local_release(db, provider.scope(), local))
+}
+
+pub(crate) fn check_local_release(db: &rusqlite::Connection, scope: &Scope, local: &str) -> Result<()> {
+    let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM backup_spaces s JOIN backup_current_space c USING(space_id) WHERE s.space_id=?1 AND s.library_id=?2 AND s.enabled=1)",params![scope.space_id,scope.library_id],|r|r.get(0))?;
+    if !valid {bail!("BACKUP_SPACE_INACTIVE");}
+    let (deleted,pending):(bool,String)=db.query_row("SELECT remote_deleted,pending_json FROM backup_space_assets WHERE space_id=?1 AND local_asset_id=?2",params![scope.space_id,local],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    if deleted {bail!("BACKUP_ASSET_DELETED");}
+    let deleting:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM backup_operations WHERE space_id=?1 AND asset_id=?2 AND kind='delete' AND state NOT IN ('completed','canceled'))",params![scope.space_id,local],|r|r.get(0))?;
+    if deleting {bail!("BACKUP_DELETE_PENDING");}
+    if !serde_json::from_str::<PendingChanges>(&pending)?.is_empty() {bail!("BACKUP_UNSYNCED_LOCAL_CHANGES");}
+    Ok(())
 }
 
 #[cfg(test)]

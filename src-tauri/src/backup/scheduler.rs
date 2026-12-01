@@ -146,6 +146,31 @@ pub fn operations(core: &Core) -> Result<Vec<Operation>> {
     select_operations(core, "ORDER BY created_at DESC,rowid DESC", [])
 }
 
+#[derive(Serialize)]
+pub struct OperationEvent {
+    id: i64,
+    operation_id: String,
+    at: i64,
+    kind: String,
+    state: String,
+    phase: String,
+    error: Option<String>,
+    snapshot: bool,
+}
+
+pub fn operation_events(core: &Core, space: &str, asset: &str) -> Result<Vec<OperationEvent>> {
+    core.backup_display_db(|db| {
+        let mut query = db.prepare("SELECT e.id,e.operation_id,e.at,o.kind,e.state,e.phase,e.error,e.snapshot
+            FROM backup_operation_events e JOIN backup_operation_display o USING(operation_id)
+            WHERE o.space_id=?1 AND o.asset_id=?2 ORDER BY e.id DESC LIMIT 200")?;
+        let rows = query.query_map([space, asset], |row| Ok(OperationEvent {
+            id:row.get(0)?, operation_id:row.get(1)?, at:row.get(2)?, kind:row.get(3)?,
+            state:row.get(4)?, phase:row.get(5)?, error:row.get(6)?, snapshot:row.get(7)?,
+        }))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
 /// UI state only. Keep captured media and recovery evidence in the worker payload.
 pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Operation>> {
     core.backup_display_db(|db| {

@@ -52,9 +52,30 @@ async fn history_fixture() -> History {
 }
 
 #[tokio::test]
+async fn local_file_action_never_submits_remote_deletion_for_a_current_member() {
+    let f = history_fixture().await;
+    f.core.backup_db(|db| {
+        db.execute(
+            "UPDATE backup_space_assets SET pending_json=? WHERE local_asset_id=?",
+            params![r#"{"media":1}"#, f.asset],
+        )?;
+        Ok(())
+    }).unwrap();
+    let writes = f.store.0.lock().unwrap().writes;
+    let error = f.core.task_action(&f.task, crate::desktop_core::task_actions::Action::Delete)
+        .await.err().unwrap();
+    assert_eq!(error.to_string(), "BACKUP_UNSYNCED_LOCAL_CHANGES");
+    assert!(f.root.path().join("video.mp4").is_file());
+    assert_eq!(f.core.list().len(), 1);
+    assert!(!scheduler::operations(&f.core).unwrap().iter().any(|op| op.kind == "delete"));
+    assert_eq!(f.store.0.lock().unwrap().writes, writes);
+    assert!(!f.provider.read_asset(&f.asset).await.unwrap().unwrap().snapshot.deleted);
+}
+
+#[tokio::test]
 async fn delete_keeps_one_history_row_and_local_file_until_remote_cleanup_is_confirmed() {
     let f = history_fixture().await;
-    crate::backup::lifecycle::delete_task(&f.core, &f.task)
+    sync_delete::delete(&f.core, &f.provider.scope().space_id, &f.asset)
         .await
         .unwrap();
     assert_eq!(f.core.list().len(), 1);
@@ -102,7 +123,7 @@ async fn delete_keeps_one_history_row_and_local_file_until_remote_cleanup_is_con
 #[tokio::test]
 async fn delete_retains_a_changed_local_file_after_remote_cleanup() {
     let f = history_fixture().await;
-    crate::backup::lifecycle::delete_task(&f.core, &f.task)
+    sync_delete::delete(&f.core, &f.provider.scope().space_id, &f.asset)
         .await
         .unwrap();
     std::fs::write(f.root.path().join("video.mp4"), b"a newer user-owned video").unwrap();
@@ -139,7 +160,7 @@ async fn delete_resumes_finalizing_without_repeating_remote_deletion() {
         db.execute_batch("CREATE TRIGGER stop_history_delete BEFORE DELETE ON download_tasks BEGIN SELECT RAISE(ABORT,'TEST_FINALIZE_FAILED'); END;")?;
         Ok(())
     }).unwrap();
-    crate::backup::lifecycle::delete_task(&f.core, &f.task)
+    sync_delete::delete(&f.core, &f.provider.scope().space_id, &f.asset)
         .await
         .unwrap();
     let operation = deletion_operation(&f.core);

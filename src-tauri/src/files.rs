@@ -403,6 +403,14 @@ fn read_album_media(path: &Path) -> Result<Vec<u8>> {
 }
 
 pub fn validate_album(directory: &Path, files: &[AlbumFile]) -> Result<u64> {
+    validate_album_remaining(directory, files, &[])
+}
+
+pub(crate) fn validate_album_remaining(
+    directory: &Path,
+    files: &[AlbumFile],
+    removed: &[usize],
+) -> Result<u64> {
     let metadata = fs::symlink_metadata(directory).context("FILE_MISSING")?;
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
@@ -420,6 +428,10 @@ pub fn validate_album(directory: &Path, files: &[AlbumFile]) -> Result<u64> {
     }
     let mut total = 0u64;
     for (index, file) in files.iter().enumerate() {
+        // Retained members keep their original manifest positions and filenames.
+        if removed.contains(&index) {
+            continue;
+        }
         let extension = file
             .filename
             .rsplit_once('.')

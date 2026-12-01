@@ -58,6 +58,114 @@ async fn album_fixture() -> (Fixture, Arc<S3Provider<Memory>>, SyncEngine, Vec<A
 }
 
 #[tokio::test]
+async fn album_member_delete_blocks_unfinished_backup_and_keeps_retry_source_complete() {
+    for state in ["pending", "retry_wait", "blocked"] {
+        let (f, _, engine, files) = album_fixture().await;
+        f.core.backup_db(|db| {
+            db.execute("UPDATE backup_operations SET state=?1,last_error='NETWORK_ERROR' WHERE kind='upload'", [state])?;
+            Ok(())
+        }).unwrap();
+        assert_eq!(f.core.delete_album_image(&f.id, 0).await.unwrap_err().to_string(),
+            "BACKUP_UNSYNCED_LOCAL_CHANGES");
+        let path = f.core.backup_asset(&f.id).unwrap().unwrap().path.unwrap();
+        album::verify(&path, &files, || false).unwrap();
+        f.core.backup_db(|db| {
+            db.execute("UPDATE backup_operations SET state='pending',next_retry_at=NULL WHERE kind='upload'", [])?;
+            Ok(())
+        }).unwrap();
+        engine.execute_upload(&claim(&engine, &f.core)).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn album_member_delete_after_verified_backup_keeps_cloud_manifest_and_history() {
+    let (f, provider, engine, files) = album_fixture().await;
+    engine.execute_upload(&claim(&engine, &f.core)).await.unwrap();
+    let before = provider.read_asset(&f.id).await.unwrap().unwrap();
+    let path = f.core.backup_asset(&f.id).unwrap().unwrap().path.unwrap();
+    for index in [0, 1] {
+        let provider = provider.clone();
+        let remaining = f.core.delete_album_image_with(&f.id, index, move |_, _| {
+            Ok(provider as Arc<dyn BackupProvider>)
+        }).await.unwrap();
+        assert_eq!(remaining, if index == 0 { vec![1] } else { vec![] });
+    }
+    assert!(!path.join(&files[0].filename).exists());
+    assert!(!path.join(&files[0].video.as_ref().unwrap().filename).exists());
+    let after = provider.read_asset(&f.id).await.unwrap().unwrap();
+    assert_eq!(serde_json::to_value(before.snapshot).unwrap(), serde_json::to_value(after.snapshot).unwrap());
+    assert!(!scheduler::operations(&f.core).unwrap().iter().any(|op| op.kind == "delete"));
+    assert_eq!(f.core.backup_db(|db| Ok(db.query_row("SELECT count(*) FROM download_tasks", [], |r| r.get::<_,u32>(0))?)).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn album_member_delete_rejects_missing_remote_media_without_touching_local_members() {
+    let (f, provider, engine, files) = album_fixture().await;
+    engine.execute_upload(&claim(&engine, &f.core)).await.unwrap();
+    let media = provider.read_asset(&f.id).await.unwrap().unwrap().snapshot.media.unwrap();
+    let MediaLocation::S3Object { locator } = media.location else { panic!("s3 required"); };
+    f.store.0.lock().unwrap().objects.remove(&locator);
+    let path = f.core.backup_asset(&f.id).unwrap().unwrap().path.unwrap();
+    let error = f.core.delete_album_image_with(&f.id, 0, move |_, _| {
+        Ok(provider as Arc<dyn BackupProvider>)
+    }).await.unwrap_err();
+    assert_eq!(error.to_string(), "BACKUP_OBJECT_NOT_FOUND");
+    album::verify(&path, &files, || false).unwrap();
+}
+
+#[tokio::test]
+async fn album_member_delete_preserves_local_only_behavior_for_inactive_or_other_spaces() {
+    for inactive in [true, false] {
+        let (f, _, _, _) = album_fixture().await;
+        f.core.backup_db(|db| {
+            if inactive { db.execute("UPDATE backup_spaces SET enabled=0", [])?; }
+            else { db.execute("DELETE FROM backup_space_assets", [])?; }
+            Ok(())
+        }).unwrap();
+        assert_eq!(f.core.delete_album_image_with(&f.id, 0, |_, _| {
+            panic!("ordinary local deletion must not open a provider")
+        }).await.unwrap(), vec![1]);
+    }
+}
+
+#[tokio::test]
+async fn album_member_delete_preserves_locally_modified_photos_and_live_clips() {
+    for live in [false, true] {
+        let (f, provider, engine, files) = album_fixture().await;
+        engine.execute_upload(&claim(&engine, &f.core)).await.unwrap();
+        let path = f.core.backup_asset(&f.id).unwrap().unwrap().path.unwrap();
+        let name = if live { &files[0].video.as_ref().unwrap().filename } else { &files[0].filename };
+        let changed_path = path.join(name);
+        let mut changed = std::fs::read(&changed_path).unwrap();
+        *changed.last_mut().unwrap() ^= 1;
+        std::fs::write(&changed_path, &changed).unwrap();
+        let error = f.core.delete_album_image_with(&f.id, 0, move |_, _| {
+            Ok(provider as Arc<dyn BackupProvider>)
+        }).await.unwrap_err();
+        assert_eq!(error.to_string(), "INCOMPLETE_MEDIA");
+        assert_eq!(std::fs::read(&changed_path).unwrap(), changed);
+        assert!(path.join(&files[0].filename).is_file());
+        assert!(path.join(&files[0].video.as_ref().unwrap().filename).is_file());
+    }
+}
+
+#[tokio::test]
+async fn album_member_delete_remote_import_cannot_replace_the_identity_being_verified() {
+    let (f, provider, engine, files) = album_fixture().await;
+    engine.execute_upload(&claim(&engine, &f.core)).await.unwrap();
+    let path = f.core.backup_asset(&f.id).unwrap().unwrap().path.unwrap();
+    f.core.backup_db(|db| {
+        db.execute("UPDATE media_assets SET content_sha256=? WHERE asset_id=?", params!["f".repeat(64), f.id])?;
+        Ok(())
+    }).unwrap();
+    let error = f.core.delete_album_image_with(&f.id, 0, move |_, _| {
+        Ok(provider as Arc<dyn BackupProvider>)
+    }).await.unwrap_err();
+    assert_eq!(error.to_string(), "BACKUP_NOT_BACKED_UP");
+    album::verify(&path, &files, || false).unwrap();
+}
+
+#[tokio::test]
 async fn album_backup_s3_second_device_restores_every_original_and_live_clip() {
     let (f, provider, engine, files) = album_fixture().await;
     engine

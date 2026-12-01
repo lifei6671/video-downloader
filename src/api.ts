@@ -59,7 +59,7 @@ export interface ResolveProgress { phase: ResolvePhase; steps: ResolvePhase[] }
 export type OutputPreset = 'mp4_best'|'mp4_1080'|'mp4_720'|'webm_best'|'mkv_best'|'original'|'mp3'|'aac'|'flac';
 export interface DownloadLog { at:number; kind:string; detail?:string }
 export interface ClipboardLink { url:string; platform:string }
-export interface Task { source_url?:string|null; source_resolver?:Resolver|null; output_preset?:OutputPreset; history?:DownloadLog[]; processing?:boolean; resolve_progress?: ResolveProgress | null; insertion_id?: number; asset_id?: string | null; total_bytes_estimate?: number | null; telegram_link?: string | null; eta_seconds?: number | null; merging?: boolean; id: string; revision: number; status: Status; video: Video | null; bytes: number; total_bytes: number | null; speed_bps: number | null; error: string | null; path: string | null; created_at: number; download_requested_at?: number | null; completed_at: number | null; canceling: boolean; file_missing: boolean; queue_order: number | null; download_requested: boolean; duplicate_confirmed?: boolean; cover_path: string | null; cover_error: string | null; files: ImageMeta[]; completed_items: number | null; total_items: number | null; cache_hit: boolean; cached_at: number | null; cover_cached: boolean }
+export interface Task { local_removed_images?:number[]; source_url?:string|null; source_resolver?:Resolver|null; output_preset?:OutputPreset; history?:DownloadLog[]; processing?:boolean; resolve_progress?: ResolveProgress | null; insertion_id?: number; asset_id?: string | null; total_bytes_estimate?: number | null; telegram_link?: string | null; eta_seconds?: number | null; merging?: boolean; id: string; revision: number; status: Status; video: Video | null; bytes: number; total_bytes: number | null; speed_bps: number | null; error: string | null; path: string | null; created_at: number; download_requested_at?: number | null; completed_at: number | null; canceling: boolean; file_missing: boolean; queue_order: number | null; download_requested: boolean; duplicate_confirmed?: boolean; cover_path: string | null; cover_error: string | null; files: ImageMeta[]; completed_items: number | null; total_items: number | null; cache_hit: boolean; cached_at: number | null; cover_cached: boolean }
 export type AccountAuth = 'login' | 'manual';
 export interface BrowserIdentity { user_agent: string; client_hints: Record<string, string>; environment?: { platform: string; language: string; timezone: string; screen_width: number; screen_height: number; hardware_concurrency: number | null; device_memory: number | null } }
 export interface Profile { http_chunk_size?: number | null; bypass_proxy?: boolean; platform: string; user_agent: string; proxy: string | null; cookie_configured: boolean; login_configured?: boolean; account_auth?: AccountAuth | null; login_device?: BrowserIdentity }
@@ -95,12 +95,14 @@ export interface BackupConflict { image: number[] | null; id: string; field: str
 export interface BackupLocalData { title: string; transcript: string | null; pending: boolean; remote_deleted: boolean; conflicts: BackupConflict[] }
 export interface DeleteActivity { operation_id: string; companion: string | null; step: string }
 export interface BackupOperation { operation_id: string; space_id: string; asset_id: string | null; kind: string; state: string; phase: string; payload: { completed_bytes?: number; transfer_started?: boolean; local_cleanup_done?: boolean; archive_next?: string; cleanup_dependency?: string; cleanup_error?: string; cleanup_blocked?: boolean }; attempt: number; last_error: string | null; next_retry_at?: number | null; created_at?: number | null }
+export interface BackupOperationEvent { id:number; operation_id:string; at:number; kind:string; state:string; phase:string; error:string|null; snapshot:boolean }
 export interface BackupLocation { space_id: string; profile: 'r2' | 's3' | 'telegram'; display_name: string; channel_title: string | null }
 export interface BackupAsset { in_current_space?: boolean; backup_locations?: BackupLocation[]; asset_id: string; task_id: string | null; metadata: Partial<Video> & { album_files?: ImageMeta[] }; original_filename: string; content_sha256: string | null; content_bytes: number; asset_state: 'active' | 'deleted'; path: string | null; local_state: string; space_id: string; remote_state: string; has_cover: boolean; has_transcript: boolean; remote_revision: number; remote_deleted: boolean; has_pending_local_changes: boolean; conflict_count: number }
 export interface AssetTranscript { asset_id: string; content_sha256: string | null; text: string; model_revision: string; model_name: string | null; pipeline_revision: string; completed_at: number }
 export interface TelegramStorageStatus { configured: boolean; operation_id: string | null; phase: 'disconnected' | 'signed_out' | 'connecting' | 'qr' | 'password' | 'ready'; account: { id: string; name: string } | null; last_error: string | null; qr: boolean[][] | null; qr_expires_at: number | null }
 export interface TelegramStorageChannel { id: string; title: string; can_post: boolean; can_delete: boolean }
 export const api = {
+  backupOperationEvents: (spaceId:string,assetId:string)=>invoke<BackupOperationEvent[]>('backup_operation_events',{spaceId,assetId}),
   libraryHidden: () => invoke<string[]>('library_hidden_records'),
   setLibraryHidden: (key: string, hidden: boolean) => invoke<void>('set_library_record_hidden', { key, hidden }),
   telegramStorageStatus: (purpose: TelegramPurpose = 'backup') => invoke<TelegramStorageStatus>('telegram_storage_status', { purpose }),
@@ -209,9 +211,13 @@ export const api = {
   chooseFormat: (taskId: string, formatId: string) => invoke<Task>('choose_video_format', { taskId, formatId }),
   download: (taskId: string, confirmDuplicate = false, replaceTaskId?: string) => invoke<string>('start_download', { taskId, confirmDuplicate, replaceTaskId }),
   cancel: (taskId: string) => invoke<void>('cancel_task', { taskId }),
+  discard: (taskId: string) => invoke<Task | null>('discard_download_task', { taskId }),
+  albumMembers: (taskId: string) => invoke<number[]>('local_album_members', { taskId }),
+  deleteAlbumImage: (taskId: string, index: number) => invoke<number[]>('delete_album_image', { taskId, index }),
+  saveAlbumImage: (taskId: string, index: number) => invoke<boolean>('save_album_image', { taskId, index }),
   retry: (taskId: string) => invoke<Task>('retry_task', { taskId }),
   remove: (taskId: string) => invoke<void>('remove_history', { taskId }),
-  clearHistory: (platform: string | null = null) => invoke<string[]>('clear_download_history', { platform }),
+  clearHistory: (taskIds: string[], status: 'completed' | 'failed' | 'canceled', platform: string | null = null) => invoke<string[]>('clear_download_history', { taskIds, status, platform }),
   deleteFile: (taskId: string) => invoke<void>('delete_local_file', { taskId }),
   concurrency: (value: number) => invoke<Settings>('set_max_downloads', { value }),
   filenameTemplate: (template: string) => invoke<Settings>('set_filename_template', { template }),

@@ -1,4 +1,209 @@
 use super::*;
+
+#[tokio::test]
+async fn discard_many_history_records_preserves_unrelated_tasks_and_reports_local_cost() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let mut seed = terminal(&app, "completed");
+    let path = root.path().join("retained.mp4");
+    std::fs::write(&path, b"keep local media").unwrap();
+    seed.path = Some(path.clone());
+    let mut retained = Vec::new();
+    {
+        let mut inner = app.inner.lock().unwrap();
+        let tx = inner.db.transaction().unwrap();
+        for index in 0..2000 {
+            let mut task = seed.clone();
+            task.id = format!("retained-{index}");
+            persist(&tx, &task).unwrap();
+            retained.push(task);
+        }
+        tx.commit().unwrap();
+        inner.tasks.extend(retained);
+    }
+    let canceled: Vec<_> = (0..10).map(|_| terminal(&app, "canceled")).collect();
+    let start = Instant::now();
+    // Compare the old pair of presentation scans without using a timing threshold.
+    // Filesystem and CI machine speeds vary; the behavior assertions remain deterministic.
+    for _ in &canceled { let _ = app.list(); let _ = app.list(); }
+    let old_scans = start.elapsed();
+    let start = Instant::now();
+    for task in &canceled {
+        assert!(app.discard_download_task(&task.id).await.unwrap().is_none());
+    }
+    let removal = start.elapsed();
+    eprintln!("isolated 2000-history / 10 canceled tasks: old presentation scans {old_scans:?}; targeted discard including database commits {removal:?}");
+    assert_eq!(app.inner.lock().unwrap().tasks.len(), 2001);
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep local media");
+    app.shutdown().await;
+    drop(app);
+    let app = core(root.path());
+    assert_eq!(app.inner.lock().unwrap().tasks.len(), 2001);
+    assert!(app.inner.lock().unwrap().tasks.iter().all(|task| task.status == Status::Completed));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn discard_replacement_retains_original_file_record_and_display_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    app.set_filename_template("{link_id}".into()).unwrap();
+    let first = enqueue(&app, "8951").await;
+    release(root.path(), "8951");
+    let original = wait(&app, &first.id, Status::Completed).await;
+    let path = original.path.as_ref().unwrap();
+    let body = std::fs::read(path).unwrap();
+    assert_eq!(app.discard_download_task(&first.id).await.err().unwrap().to_string(), "INVALID_STATE");
+    std::fs::remove_file(root.path().join("release-8951")).unwrap();
+    std::fs::remove_file(root.path().join("started-8951")).unwrap();
+    let preview = app.resolve("hold:8951".into()).unwrap();
+    wait(&app, &preview.id, Status::Ready).await;
+    app.submit_download(&preview.id, true, Some(&first.id)).unwrap();
+    started(root.path(), "8951").await;
+    let retained = app.discard_download_task(&first.id).await.unwrap().unwrap();
+    assert_eq!(retained.status, Status::Completed);
+    assert_eq!(retained.path.as_ref(), Some(path));
+    assert_eq!(retained.asset_id, original.asset_id);
+    assert!(!retained.file_missing);
+    assert_eq!(std::fs::read(path).unwrap(), body);
+    let displayed = app.list().into_iter().find(|task| task.id == retained.id).unwrap();
+    assert_eq!(retained.video, displayed.video);
+    assert_eq!(app.inner.lock().unwrap().tasks.len(), 1);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn discard_download_removes_ready_parsing_running_and_terminal_attempts() {
+    for status in ["ready", "failed", "canceled"] {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = terminal(&app, status);
+        assert!(app.discard_download_task(&task.id).await.unwrap().is_none());
+        assert!(app.list().is_empty());
+        app.shutdown().await;
+        drop(app);
+        let app = core(root.path());
+        assert!(app.list().is_empty());
+        app.shutdown().await;
+    }
+    for download in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve("slow".into()).unwrap();
+        if download {
+            wait(&app, &task.id, Status::Ready).await;
+            app.download(&task.id, false).unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(5), app.discard_download_task(&task.id)).await.unwrap().unwrap();
+        assert!(app.list().is_empty());
+        assert!(!app.inner.lock().unwrap().active.contains_key(&task.id));
+        assert!(!app.inner.lock().unwrap().downloads.contains(&task.id));
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn album_single_image_delete_preserves_other_members_history_and_cloud_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let task = app.resolve_with_resolver("album".into(), "dtk".into()).unwrap();
+    wait(&app, &task.id, Status::Ready).await;
+    app.download(&task.id, false).unwrap();
+    let task = wait(&app, &task.id, Status::Completed).await;
+    let path = task.path.as_ref().unwrap();
+    let asset = task.asset_id.as_ref().unwrap();
+    let original = serde_json::to_value(app.backup_asset(asset).unwrap()).unwrap();
+    let image = app.image(&task.id, 1).unwrap();
+    assert_eq!(app.export_album_image(&task.id, 1).unwrap().1, image);
+    std::fs::write(path.join("user-note.txt"), b"keep").unwrap();
+    assert!(app.delete_album_image(&task.id, 64).await.is_err());
+    assert_eq!(app.local_album_members(&task.id).unwrap(), vec![0,1]);
+    assert_eq!(app.delete_album_image(&task.id, 0).await.unwrap(), vec![1]);
+    assert!(!path.join(&task.files[0].filename).exists());
+    assert!(!path.join(&task.files[0].video.as_ref().unwrap().filename).exists());
+    assert_eq!(app.image(&task.id, 1).unwrap(), image);
+    assert!(!app.list()[0].file_missing);
+    assert_eq!(serde_json::to_value(app.backup_asset(asset).unwrap()).unwrap(), original);
+    app.shutdown().await;
+    drop(app);
+    let app = core(root.path());
+    assert!(!app.list()[0].file_missing);
+    assert_eq!(app.local_album_members(&task.id).unwrap(), vec![1]);
+    assert!(app.delete_album_image(&task.id, 1).await.unwrap().is_empty());
+    assert_eq!(app.list()[0].status, Status::Completed);
+    assert_eq!(app.list()[0].files.len(), 2);
+    assert_eq!(serde_json::to_value(app.backup_asset(asset).unwrap()).unwrap(), original);
+    assert_eq!(std::fs::read(path.join("user-note.txt")).unwrap(), b"keep");
+    assert!(app.local_album_members(asset).unwrap().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn backup_step_events_preserve_transitions_errors_and_legacy_state_without_progress_spam() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    app.backup_db(|db| {
+        db.execute("INSERT INTO backup_spaces(space_id,library_id,endpoint,bucket,prefix,enabled) VALUES('events','library','https://example.invalid','bucket','',0)",[])?;
+        db.execute("INSERT INTO backup_operations(operation_id,space_id,kind,state,phase,payload_json) VALUES('events-op','events','upload','pending','queued','{}')",[])?;
+        db.execute("UPDATE backup_operations SET state='running' WHERE operation_id='events-op'",[])?;
+        db.execute("UPDATE backup_operations SET phase='captured' WHERE operation_id='events-op'",[])?;
+        for progress in 1..10 {
+            db.execute("UPDATE backup_operation_display SET progress_started=1,progress_bytes=? WHERE operation_id='events-op'",[progress])?;
+        }
+        db.execute("UPDATE backup_operations SET state='blocked',last_error='NETWORK_ERROR' WHERE operation_id='events-op'",[])?;
+        let raw: Vec<(String,String,Option<String>)> = db.prepare("SELECT state,phase,error FROM backup_operation_events WHERE operation_id='events-op' ORDER BY id")?.query_map([],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        assert_eq!(raw.len(),5);
+        assert_eq!(raw[0].1,"queued");
+        assert_eq!(raw[3].1,"transferring");
+        assert_eq!(raw[4].2.as_deref(),Some("NETWORK_ERROR"));
+        db.execute("UPDATE backup_operations SET state='pending',last_error=NULL WHERE operation_id='events-op'",[])?;
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events WHERE error='NETWORK_ERROR'",[],|row|row.get::<_,i64>(0))?,1);
+        db.execute("UPDATE backup_operations SET state='running' WHERE operation_id='events-op'",[])?;
+        for progress in 10..20 {
+            db.execute("UPDATE backup_operation_display SET progress_started=1,progress_bytes=? WHERE operation_id='events-op'",[progress])?;
+        }
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events WHERE phase='transferring' AND state='running'",[],|row|row.get::<_,i64>(0))?,2);
+        db.execute("DELETE FROM backup_operation_events",[])?;
+        db.execute_batch(include_str!("backup/operation-events.sql"))?;
+        db.execute_batch(include_str!("backup/operation-events.sql"))?;
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events WHERE snapshot=1",[],|row|row.get::<_,i64>(0))?,1);
+        db.execute("DELETE FROM backup_operations WHERE operation_id='events-op'",[])?;
+        assert_eq!(db.query_row("SELECT count(*) FROM backup_operation_events",[],|row|row.get::<_,i64>(0))?,0);
+        Ok(())
+    }).unwrap();
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn scoped_history_clear_preserves_other_categories_and_unselected_records() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let completed = terminal(&app, "completed");
+    let failed = terminal(&app, "failed");
+    let canceled = terminal(&app, "canceled");
+    let another = terminal(&app, "canceled");
+    let active = terminal(&app, "downloading");
+    let file = root.path().join("retained.mp4");
+    std::fs::write(&file, b"keep media").unwrap();
+    let mut saved = canceled.clone();
+    saved.path = Some(file.clone());
+    saved.video = Some(json!({"platform":"douyin","video_id":"123","canonical_url":"https://www.douyin.com/video/123","kind":"video"}));
+    publish(&mut app.inner.lock().unwrap(), saved, &*app.emit).unwrap();
+    let selected = vec![completed.id.clone(), failed.id.clone(), canceled.id.clone(), active.id.clone()];
+    assert!(app.clear_history_selected(None, Status::Canceled, &[]).unwrap().is_empty());
+    assert_eq!(app.clear_history_selected(None, Status::Downloading, &selected).unwrap_err().to_string(), "CONFIG_INVALID");
+    assert!(app.clear_history_selected(Some("youtube"), Status::Canceled, &selected).unwrap().is_empty());
+    assert_eq!(app.clear_history_selected(Some("douyin"), Status::Canceled, &selected).unwrap(), vec![canceled.id]);
+    let expected: HashSet<_> = [completed.id, failed.id, another.id, active.id].into_iter().collect();
+    assert_eq!(app.list().iter().map(|task|task.id.clone()).collect::<HashSet<_>>(), expected);
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep media");
+    app.shutdown().await;
+    drop(app);
+    let reopened = core(root.path());
+    assert_eq!(reopened.list().iter().map(|task|task.id.clone()).collect::<HashSet<_>>(), expected);
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep media");
+    reopened.shutdown().await;
+}
 use crate::desktop_core::task_actions::Action;
 
 #[tokio::test]

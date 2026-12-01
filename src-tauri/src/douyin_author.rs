@@ -905,6 +905,7 @@ impl Core {
                 video["output_preset"] = serde_json::to_value(task_preset)?;
             }
             let task = Task {
+                local_removed_images: Vec::new(),
                 source_url: video["canonical_url"].as_str().map(str::to_owned),
                 source_resolver: None,
                 output_preset: task_preset,
@@ -997,10 +998,20 @@ impl Core {
     }
 
     pub(super) async fn wait_author_detail(&self) {
-        let last = *self.author_download_finished.lock().unwrap();
+        let last = *self.author_detail_finished.lock().unwrap();
         if let Some(finished) = last {
             tokio::time::sleep_until((finished + Duration::from_millis(3500)).into()).await;
         }
+    }
+
+    pub(super) fn finish_author_detail(self: &Arc<Self>, task_id: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.author_detail.as_deref() != Some(task_id) {
+            return;
+        }
+        *self.author_detail_finished.lock().unwrap() = Some(Instant::now());
+        inner.author_detail = None;
+        self.dispatch(&mut inner);
     }
 
     pub(super) fn pause_author_on_error(&self, id: &str, error: &anyhow::Error) {
@@ -1451,6 +1462,96 @@ mod tests {
         })
         .await
         .unwrap()
+    }
+
+    async fn author_marker(root: &Path, name: &str) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !root.join(name).is_file() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap_or_else(|_| panic!("missing author fixture marker: {name}"));
+    }
+
+    async fn author_task_status(core: &Core, id: &str, status: Status) -> Task {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let task = core.list().into_iter().find(|task| task.id == id).unwrap();
+                if task.status == status { return task; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn author_concurrency_uses_media_slots_but_serializes_details() {
+        let root = tempfile::tempdir().unwrap();
+        let app = open(root.path(), "tests/fixtures/desktop_engine.py");
+        app.set_filename_template("{link_id}".into()).unwrap();
+        app.set_max_downloads(2).unwrap();
+        let scan = scan_ready(&app, "concurrent").await;
+        app.confirm_author_scan(&scan.id, false, DownloadMode::Full).unwrap();
+        let mut tasks = app.list();
+        tasks.sort_by_key(|task| task.queue_order);
+        let ids: Vec<String> = tasks.iter().map(|task| task.video.as_ref().unwrap()["video_id"].as_str().unwrap().to_owned()).collect();
+        let marker = |prefix: &str, index: usize| format!("{prefix}-{}", ids[index]);
+        author_marker(root.path(), &marker("detail-started", 0)).await;
+        assert!(!root.path().join(marker("detail-started", 1)).exists());
+        assert_eq!(app.list().iter().filter(|task| task.status == Status::Downloading).count(), 1);
+        assert_eq!(app.start_author_scan("full".into()).unwrap_err().to_string(), "TASK_BUSY");
+        // A detail request must not serialize unrelated media behind this batch.
+        let manual = app.resolve("hold:8251".into()).unwrap();
+        author_task_status(&app, &manual.id, Status::Ready).await;
+        app.download(&manual.id, false).unwrap();
+        author_marker(root.path(), "started-8251").await;
+        assert_eq!(app.list().iter().filter(|task| task.status == Status::Downloading).count(), 2);
+        assert!(!root.path().join(marker("detail-started", 1)).exists());
+        app.cancel(&manual.id).await.unwrap();
+        std::fs::write(root.path().join(marker("release-detail", 0)), "").unwrap();
+        author_marker(root.path(), &marker("started", 0)).await;
+        author_marker(root.path(), &marker("detail-started", 1)).await;
+        let first: f64 = std::fs::read_to_string(root.path().join(marker("detail-finished", 0))).unwrap().parse().unwrap();
+        let second: f64 = std::fs::read_to_string(root.path().join(marker("detail-started", 1))).unwrap().parse().unwrap();
+        assert!(second - first >= 3.5, "author detail frequency increased: {}", second - first);
+        std::fs::write(root.path().join(marker("release-detail", 1)), "").unwrap();
+        author_marker(root.path(), &marker("started", 1)).await;
+        assert!(root.path().join(marker("started", 0)).exists());
+        assert_eq!(app.list().iter().filter(|task| task.status == Status::Downloading).count(), 2);
+        assert!(!root.path().join(marker("detail-started", 2)).exists());
+        app.set_max_downloads(1).unwrap();
+        std::fs::write(root.path().join(marker("release", 0)), "").unwrap();
+        author_task_status(&app, &tasks[0].id, Status::Completed).await;
+        assert_eq!(app.list().iter().find(|task|task.id==tasks[2].id).unwrap().status, Status::Queued);
+        app.cancel(&tasks[1].id).await.unwrap();
+        author_marker(root.path(), &marker("detail-started", 2)).await;
+        // Canceling while detail parsing is in flight also releases its admission.
+        app.cancel(&tasks[2].id).await.unwrap();
+        author_marker(root.path(), &marker("detail-started", 3)).await;
+        assert!(!root.path().join(marker("detail-started", 4)).exists());
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn author_concurrency_keeps_api_limit_pause_before_next_detail() {
+        let root = tempfile::tempdir().unwrap();
+        let app = open(root.path(), "tests/fixtures/desktop_engine.py");
+        app.set_filename_template("{link_id}".into()).unwrap();
+        app.set_max_downloads(3).unwrap();
+        let scan = scan_ready(&app, "concurrent").await;
+        app.confirm_author_scan(&scan.id, false, DownloadMode::Full).unwrap();
+        let first = app.list().into_iter().find(|task|task.status==Status::Downloading).unwrap();
+        let video_id = first.video.as_ref().unwrap()["video_id"].as_str().unwrap();
+        author_marker(root.path(), &format!("detail-started-{video_id}")).await;
+        std::fs::write(root.path().join(format!("fail-detail-{video_id}")), "").unwrap();
+        std::fs::write(root.path().join(format!("release-detail-{video_id}")), "").unwrap();
+        author_task_status(&app, &first.id, Status::Failed).await;
+        assert_eq!(app.author_scan(&scan.id).unwrap().pause_reason.as_deref(), Some("AUTHOR_API_LIMIT"));
+        assert_eq!(app.list().iter().filter(|task|task.status==Status::Queued).count(), 4);
+        assert!(app.inner.lock().unwrap().author_detail.is_none());
+        app.resume_author_batch(&scan.id).unwrap();
+        let next = app.list().into_iter().find(|task|task.status==Status::Downloading).unwrap();
+        assert_ne!(next.id, first.id);
+        author_marker(root.path(), &format!("detail-started-{}", next.video.as_ref().unwrap()["video_id"].as_str().unwrap())).await;
+        app.shutdown().await;
     }
 
     #[tokio::test]
