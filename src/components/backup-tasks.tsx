@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Cloud, Circle, CircleAlert, CircleCheck, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X, MoreHorizontal, Link2 } from 'lucide-react';
+import { AlertCircle, Cloud, Circle, CircleAlert, CircleCheck, CircleX, CircleArrowUp, CircleArrowDown, Play, RotateCcw, FileText, ImageOff, ListVideo, ListX, Trash2, X, MoreHorizontal, Link2 } from 'lucide-react';
 import { detailCopy } from '@/lib/detail-copy';
 import { InspectorVideoPreview } from '@/components/inspector-video-preview';
 import { PlatformIcon } from '@/components/platform-icon';
@@ -20,6 +20,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { BackupDataDialog } from '@/components/backup-conflicts';
 import { toast } from 'sonner';
 import type { DownloadSyncCategory } from '@/lib/workspace-views';
+import { backupEventFailed, backupStepEvents, telegramWaitDetail } from '@/lib/backup-history';
 
 type SyncStatus = Pick<CardStatus, 'label' | 'variant' | 'operation'> & { category: DownloadSyncCategory; error?: string | null };
 
@@ -254,26 +255,31 @@ export function BackupDetailSection({backup,assetId}: {backup:BackupTasks;assetI
   },[enabled,space,assetId,key,backup.operations]);
   if(!enabled)return null;
   const events=records?.key===key?records.events:[];
-  const latest=events[0]?.operation_id;
-  const steps=events.filter(event=>event.operation_id===latest).slice().reverse();
+  const latest=events[0];
+  const steps=backupStepEvents(events);
+  const activeStep=steps.findIndex(event=>event.id===latest?.id);
+  const terminal=!!latest&&['completed','canceled','blocked'].includes(latest.state)&&telegramWaitDetail(latest.error)===null;
   const states:Record<string,string>={pending:'等待中',running:'进行中',retry_wait:'等待重试',blocked:'失败',completed:'已完成',canceled:'已取消'};
   const destination=backup.settings?.telegram_channel_title||backup.settings?.display_name||backup.settings?.profile?.toUpperCase();
   return <DetailSection title="备份与同步">
     {steps.length>0&&<ol className="download-steps backup-steps" aria-label="备份与同步步骤">{steps.map((event,index)=>{
-      const failed=!!event.error&&event.error!=='CANCELED';
-      const current=index===steps.length-1&&!['completed','canceled','blocked'].includes(event.state);
-      return <li key={event.id} data-state={failed?'failed':current?'current':'done'} data-result={failed?'failed':undefined}>
-        {failed?<CircleAlert aria-hidden="true"/>:current?<Circle aria-hidden="true"/>:<CircleCheck aria-hidden="true"/>}
+      const current=index===activeStep;
+      const failed=current&&backupEventFailed(event);
+      const canceled=current&&event.state==='canceled';
+      const pending=index>activeStep&&latest?.state!=='completed';
+      const wait=current?telegramWaitDetail(event.error):null;
+      return <li key={event.id} data-state={failed?'failed':canceled?'canceled':pending?'pending':current&&!terminal?'current':'done'} data-result={failed?'failed':undefined}>
+        {failed?<CircleAlert aria-hidden="true"/>:canceled?<CircleX aria-hidden="true"/>:pending||current&&!terminal?<Circle aria-hidden="true"/>:<CircleCheck aria-hidden="true"/>}
         <div><span>{backupEventLabel(event)}</span>{event.phase==='queued'&&event.state==='pending'&&<small>{destination}</small>}
-          {failed?<small className="download-step-error">{errorText(event.error)}</small>:current&&<small>{states[event.state]??'进行中'}</small>}
+          {failed?<small className="download-step-error">{errorText(event.error)}</small>:current&&<small>{wait??states[event.state]??'进行中'}</small>}
         </div>
       </li>;
     })}</ol>}
     <BackupDeleteProgress backup={backup} assetId={assetId}/><BackupRestoreProgress backup={backup} assetId={assetId}/>
     {records?.key===key&&records.error&&<p role="alert" className="text-xs text-destructive">{records.error}</p>}
-    {events.length?<ol className="download-event-log backup-event-log" aria-label="备份与同步历史">{events.map(event=><li key={event.id} data-level={event.error&&event.error!=='CANCELED'?'error':undefined}>
+    {events.length?<ol className="download-event-log backup-event-log" aria-label="备份与同步历史">{events.map(event=><li key={event.id} data-level={backupEventFailed(event)?'error':undefined}>
       <time dateTime={new Date(event.at*1000).toISOString()}>{new Date(event.at*1000).toLocaleTimeString('zh-CN',{hour12:false})}</time>
-      <span>{backupEventLabel(event)}{event.error?`：${errorText(event.error)}`:''}{event.snapshot?'（历史状态）':''}</span>
+      <span>{backupEventLabel(event)}{event.error?`：${telegramWaitDetail(event.error,true)??errorText(event.error)}`:''}{event.snapshot?'（历史状态）':''}</span>
     </li>)}</ol>:!records?<Spinner aria-label="正在读取同步记录"/>:<p className="inspector-hint">暂无备份与同步记录</p>}
   </DetailSection>;
 }

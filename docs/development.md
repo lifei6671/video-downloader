@@ -302,4 +302,6 @@ CMake 不在 PATH 时使用 `--cmake <绝对路径>`。构建沿用 `.local/sens
 
 作者批量媒体与普通任务共享 `max_downloads` 槽位；扫描保持互斥，详情入口串行，首个有效媒体进度释放详情入口后，下一详情至少等待 3.5 秒。失败和取消也释放入口，身份失效或限流先暂停批次再放行调度。回归为 `author_concurrency_` Rust 测试及既有作者扫描测试。
 
+`tests/backup-history.test.mjs` 与 `tests/backup-history.browser.js` 验证阶段合并、历史等待文案、真实错误标红、重试回退与折叠键盘操作；浏览器采用三个规定视口和模拟 IPC，不操作 Telegram。
+
 `backup_operation_events` 保存状态、阶段与错误变化，按空间和素材查询；传输进度不逐采样写历史，每次实际传输开始仅记录一次。重试保留前次错误并记录新尝试。旧操作仅回填当前状态快照，不补造历史。专项回归：`cargo test --manifest-path src-tauri/Cargo.toml --locked --features desktop,probe --lib task_action_tests -- --test-threads=1`；浏览器使用 `tests/media-actions.browser.js` 与显式模拟 IPC 的 fixture，覆盖三个规定视口，不操作用户媒体。
