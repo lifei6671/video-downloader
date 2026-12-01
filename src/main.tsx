@@ -219,11 +219,11 @@ function albumMedia(task: Task) {
   if (task.video?.kind !== 'image_album' || task.file_missing && !task.asset_id) return;
   return task.video.images?.length ? task.video.images : task.files;
 }
-function AlbumImageMenu({task,index,onDeleted,children}: {task:Task;index:number;onDeleted:(indices:number[])=>void;children:React.ReactNode}) {
+function AlbumImageMenu({task,index,onDeleted,children,canDelete}: {task:Task;index:number;onDeleted:(indices:number[])=>void;children:React.ReactNode;canDelete:boolean}) {
   const [pending,setPending]=useState(false);
-  const allowed=task.status==='completed'&&!!task.path&&!task.file_missing;
+  const allowed=canDelete&&task.status==='completed'&&!!task.path&&!task.file_missing;
   async function action(remove:boolean) {
-    if(pending)return;
+    if(pending||remove&&!allowed)return;
     setPending(true);
     try {
       if(remove){const indices=await api.deleteAlbumImage(task.id,index);albumImagesChanged(task);onDeleted(indices);toast.success('本地图片已删除');}
@@ -238,8 +238,8 @@ function AlbumImageMenu({task,index,onDeleted,children}: {task:Task;index:number
     <ContextMenuItem disabled={pending||!allowed} variant="destructive" onSelect={()=>void action(true)}><Trash2/>删除</ContextMenuItem>
   </ContextMenuContent></ContextMenu>;
 }
-function AlbumGallery({ task, expanded = false, open = true, slideshow = false, startAtLast, navigation, onMediaReady, onExpand }: {
-  task: Task; expanded?: boolean; open?: boolean; slideshow?: boolean; startAtLast?: boolean; navigation?: React.Ref<AlbumNavigation>; onMediaReady?: (ready: boolean) => void; onExpand?:(target:HTMLElement)=>void;
+function AlbumGallery({ task, canDelete = false, expanded = false, open = true, slideshow = false, startAtLast, navigation, onMediaReady, onExpand }: {
+  task: Task; canDelete?: boolean; expanded?: boolean; open?: boolean; slideshow?: boolean; startAtLast?: boolean; navigation?: React.Ref<AlbumNavigation>; onMediaReady?: (ready: boolean) => void; onExpand?:(target:HTMLElement)=>void;
 }) {
   const images = task.video?.images?.length ? task.video.images : task.files;
   const [{ index, image, previous, frame, nextIndex, settled, fadeIn }, setSelection] = useState<AlbumSelection>(() => ({
@@ -335,7 +335,7 @@ function AlbumGallery({ task, expanded = false, open = true, slideshow = false, 
   if(!visible.length)return <div className="album-empty" role="status"><Images aria-hidden="true"/><span>本地图集图片已删除</span></div>;
   const stills = previous ? [previous, { index, image }] : [{ index, image }];
   return <div className={cn('album-gallery', expanded && 'is-expanded')}>
-    <AlbumImageMenu task={task} index={index} onDeleted={deleted}><div ref={stage} className="album-stage flex items-center justify-center" tabIndex={0} aria-label="图集当前图片" onDoubleClick={onExpand?event=>{event.stopPropagation();onExpand(event.currentTarget);}:undefined}>
+    <AlbumImageMenu canDelete={canDelete} task={task} index={index} onDeleted={deleted}><div ref={stage} className="album-stage flex items-center justify-center" tabIndex={0} aria-label="图集当前图片" onDoubleClick={onExpand?event=>{event.stopPropagation();onExpand(event.currentTarget);}:undefined}>
       {expanded && live ? <GalleryVideo key={index} task={task} index={index} open={open} fadeIn={slideshow && fadeIn && settled} onMediaReady={liveReady} /> : stills.map(still => {
         const outgoing = still.index !== index;
         return <div key={still.index} aria-hidden={outgoing || undefined}
@@ -357,7 +357,7 @@ function AlbumGallery({ task, expanded = false, open = true, slideshow = false, 
       </div>}
     </div></AlbumImageMenu>
     {!expanded && <div className="flex gap-1 overflow-x-auto pb-1" aria-label="图集图片列表">
-      {visible.map(i => <AlbumImageMenu key={i} task={task} index={i} onDeleted={deleted}><Button size="icon-sm" variant="outline" className="album-thumbnail shrink-0 overflow-hidden p-0" aria-label={`查看第 ${i + 1} 张图片`} aria-pressed={i === index} onClick={() => selectImage(i)}><GalleryImage task={task} index={i} />{i === index && <CircleCheck className="album-selection" aria-hidden="true" />}</Button></AlbumImageMenu>)}
+      {visible.map(i => <AlbumImageMenu canDelete={canDelete} key={i} task={task} index={i} onDeleted={deleted}><Button size="icon-sm" variant="outline" className="album-thumbnail shrink-0 overflow-hidden p-0" aria-label={`查看第 ${i + 1} 张图片`} aria-pressed={i === index} onClick={() => selectImage(i)}><GalleryImage task={task} index={i} />{i === index && <CircleCheck className="album-selection" aria-hidden="true" />}</Button></AlbumImageMenu>)}
     </div>}
     <p className={expanded ? 'sr-only' : 'text-xs text-muted-foreground'} role="status">{visible.indexOf(index) + 1} / {visible.length}，{live && '实况，'}{selected?.quality_source === 'original' ? '原图' : '高清'}{selected?.width && selected.height ? `，${selected.width} × ${selected.height}` : ''}</p>
   </div>;
@@ -562,9 +562,10 @@ function captureStreamWork(dialog: Element, frame?: HTMLCanvasElement): WorkSwit
   return { element, detailsScrollTop: sidebar.querySelector('.task-details-content')?.scrollTop ?? 0 };
 }
 
-function TaskMediaDialog({ task, entry, playable, preload, coverOperations, removedIds, adjacent, navigate, close, fallbackFocus }: {
+function TaskMediaDialog({ task, entry, canDeleteAlbumImage, playable, preload, coverOperations, removedIds, adjacent, navigate, close, fallbackFocus }: {
   task?: Task;
   entry: TaskMediaEntry | null;
+  canDeleteAlbumImage: (task:Task)=>boolean;
   playable: boolean;
   preload?: { entry: TaskMediaEntry; subject: PlaybackSubject };
   coverOperations: CoverOperations;
@@ -758,7 +759,7 @@ function TaskMediaDialog({ task, entry, playable, preload, coverOperations, remo
     ? restored?.error ? <Alert variant="destructive"><AlertDescription>{restored.error}</AlertDescription></Alert> : <Spinner className="m-auto" aria-label="正在恢复图集" />
     : waitingForAlbumSize
     ? <Spinner className="m-auto" aria-label="正在加载图集" />
-    : <AlbumGallery key={currentTask.id} task={currentTask} expanded open={open} slideshow startAtLast={current?.entry.kind === 'task' && current.entry.startAtLast} navigation={albumNavigation} onMediaReady={streaming ? onMediaReady : undefined} />);
+    : <AlbumGallery canDelete={canDeleteAlbumImage(currentTask)} key={currentTask.id} task={currentTask} expanded open={open} slideshow startAtLast={current?.entry.kind === 'task' && current.entry.startAtLast} navigation={albumNavigation} onMediaReady={streaming ? onMediaReady : undefined} />);
   const videoTitle = currentTask?.video?.title?.trim() || video?.video?.title?.trim() || (album ? '图集' : '视频播放');
   const detailsSubject = standalone ? current.entry.asset : video;
   const taskDetails = currentTask && !standalone ? <TaskDetails key={currentTask.id} task={currentTask} regionRef={details}
@@ -1773,6 +1774,12 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       queuePosition={queued.findIndex(t => t.id === task.id) + 1} actions={!feed ? <>{!(page==='download'&&(task.status==='completed'||problem))&&taskActions(task)}{taskMenu(task)}</> : null}
     />, coverActions)} />;
   }
+  function canDeleteAlbumImage(task: Task) {
+    if (!backup.settingsLoaded) return false;
+    const asset = backup.assetsById.get(task.asset_id ?? task.id);
+    return !backupSettings?.enabled || !asset || asset.in_current_space === false
+      || !backupDeletion(backup,asset.asset_id) && canReleaseLocalCopy(backup,asset.asset_id);
+  }
   function renderTaskDetails(task: Task) {
     const copy = detailCopy(task.video, taskTitle(task));
     const problem = taskProblem(task,settings.profiles,errorText(task.error));
@@ -1792,7 +1799,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
 
     const previewSubject=canPlayTask(task)?task.file_missing?assetPlayback(linkedAsset!):task:null;
     return <div className="task-inspector" key={`${page}:${task.id}`}>
-      {!task.video?<div className="inspector-preview inspector-platform-cover" role="img" aria-label={`${platformName(problemPlatform(task))}封面占位`}><PlatformIcon platform={problemPlatform(task)}/></div>:isAlbum?<div className="inspector-preview is-album">{page==='tasks'&&task.asset_id&&<InspectorBackupBadge backup={backup} assetId={task.asset_id}/>}{(task.files.length||task.video?.images?.length)?<AlbumGallery key={task.id} task={task} onExpand={target=>openTaskMedia(task,target)}/>:<VideoCover task={task} operations={coverOperations}/>}</div>
+      {!task.video?<div className="inspector-preview inspector-platform-cover" role="img" aria-label={`${platformName(problemPlatform(task))}封面占位`}><PlatformIcon platform={problemPlatform(task)}/></div>:isAlbum?<div className="inspector-preview is-album">{page==='tasks'&&task.asset_id&&<InspectorBackupBadge backup={backup} assetId={task.asset_id}/>}{(task.files.length||task.video?.images?.length)?<AlbumGallery canDelete={canDeleteAlbumImage(task)} key={task.id} task={task} onExpand={target=>openTaskMedia(task,target)}/>:<VideoCover task={task} operations={coverOperations}/>}</div>
         :<InspectorVideoPreview overlay={page==='tasks'&&task.asset_id&&<InspectorBackupBadge backup={backup} assetId={task.asset_id}/>} subject={previewSubject} playing={inlinePlayback===task.id} open={inspectorOpen&&!mediaEntry} onPlay={()=>setInlinePlayback(task.id)} onStop={()=>setInlinePlayback(null)} onExpand={target=>openTaskMedia(task,target)} removedIds={removedIds.current}
           caption={task.video?.duration_ms!=null&&<span className="inspector-caption">{duration(task.video.duration_ms)}</span>}><VideoCover task={task} mode="details" operations={coverOperations}/></InspectorVideoPreview>}
       <div className="inspector-heading"><h2><DetailText className="detail-title">{copy.title}</DetailText></h2>
@@ -1854,7 +1861,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     if (page!=='tasks'&&!inspectedTask&&!inspectedAsset) return null;
     return <WorkspaceDetail key={page==='download'?downloadStatus:'library'} download={page==='download'} docked={page==='tasks'} open={inspectorOpen && !!(inspectedTask || inspectedAsset)} onOpenChange={open=>{if(!open)setDownloadDetailId(null);}}
       label={page === 'download' ? '任务详情' : '素材详情'} returnFocus={() => detailTrigger.current?.isConnected ? detailTrigger.current : currentTaskList()}>
-      {inspectedTask ? renderTaskDetails(inspectedTask) : inspectedAsset ? <BackupAssetDetails albumPreview={localAlbum&&<div className="inspector-preview is-album"><InspectorBackupBadge backup={backup} assetId={localAlbum.id}/><AlbumGallery task={localAlbum} onExpand={target=>setMediaEntry({kind:'asset',id:inspectedAsset!.asset_id,returnFocus:target,asset:assetPlayback(inspectedAsset!)})}/></div>} busy={busy} removeLibrary={()=>removeLibraryRecord(`asset:${inspectedAsset!.asset_id}`)} key={inspectedAsset.asset_id} asset={inspectedAsset} backup={backup} open={inspectorOpen&&!mediaEntry} removedIds={removedIds.current}
+      {inspectedTask ? renderTaskDetails(inspectedTask) : inspectedAsset ? <BackupAssetDetails albumPreview={localAlbum&&<div className="inspector-preview is-album"><InspectorBackupBadge backup={backup} assetId={localAlbum.id}/><AlbumGallery canDelete={canDeleteAlbumImage(localAlbum)} task={localAlbum} onExpand={target=>setMediaEntry({kind:'asset',id:inspectedAsset!.asset_id,returnFocus:target,asset:assetPlayback(inspectedAsset!)})}/></div>} busy={busy} removeLibrary={()=>removeLibraryRecord(`asset:${inspectedAsset!.asset_id}`)} key={inspectedAsset.asset_id} asset={inspectedAsset} backup={backup} open={inspectorOpen&&!mediaEntry} removedIds={removedIds.current}
         play={(target, streaming) => setMediaEntry({kind: 'asset', id: inspectedAsset.asset_id, returnFocus: target, streamStep: streaming ? 0 : undefined, asset: assetPlayback(inspectedAsset)})}
         openTranscript={target => videoTranscripts.open(inspectedAsset.asset_id, target)} />
         : <div className="workspace-detail-empty"><Info aria-hidden="true" /><p>暂无素材详情</p></div>}
@@ -1961,7 +1968,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     {page === 'about' && <About busy={busy} openPage={(page, releaseTag) => { void run(() => api.openProjectPage(page, releaseTag)); }} copyVersion={() => { void run(async () => { await navigator.clipboard.writeText(aboutVersionInfo); toast.success('版本信息已复制'); }); }} />}
     </div></div></main>
     <VideoTranscriptDialog client={videoTranscripts} tasks={tasks} assets={backup.assets} runtime={runtimeDependencies} />
-    <TaskMediaDialog task={viewedTask} entry={mediaEntry} playable={viewPlaysVideo} preload={preload} coverOperations={coverOperations} removedIds={removedIds.current} adjacent={adjacentMedia} navigate={(previous, next) => setMediaEntry(current => current === previous ? next : current)} close={() => setMediaEntry(null)} fallbackFocus={() => taskListPage ? currentTaskList() : inputRef.current} />
+    <TaskMediaDialog canDeleteAlbumImage={canDeleteAlbumImage} task={viewedTask} entry={mediaEntry} playable={viewPlaysVideo} preload={preload} coverOperations={coverOperations} removedIds={removedIds.current} adjacent={adjacentMedia} navigate={(previous, next) => setMediaEntry(current => current === previous ? next : current)} close={() => setMediaEntry(null)} fallbackFocus={() => taskListPage ? currentTaskList() : inputRef.current} />
     <AlertDialog open={!!duplicate} onOpenChange={open => { if (!open && !busy) void run(declineDuplicate); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const candidates = document.querySelectorAll<HTMLButtonElement>('[data-download-task="' + duplicateTrigger.current?.id + '"]'); const button = Array.from(candidates).find(candidate => !candidate.disabled && !candidate.closest('[hidden]')); (button ?? (taskListPage ? currentTaskList() : inputRef.current) ?? document.querySelector<HTMLButtonElement>('[aria-current="page"]'))?.focus(); }); }}><AlertDialogHeader><AlertDialogTitle>{duplicateCompleted ? '该规格已下载过' : '该规格已有下载任务'}</AlertDialogTitle><AlertDialogDescription>{duplicateCanReplace ? '新文件校验通过后会替换原下载，沿用原任务。' : duplicateCompleted ? '历史记录的规格未知，继续下载会另存一份。' : '已有同规格的下载任务，再次下载会创建另一条任务。'}{duplicate?.previous.path && <span className="mt-2 block break-all">{displayPath(duplicate.previous.path)}</span>}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy} onClick={event=>{event.preventDefault();void run(declineDuplicate);}}>暂不下载</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy} onClick={event => { event.preventDefault(); const pending = duplicate; setDuplicate(null); if (pending) void run(() => download(pending.task, pending.background, pending.previous)); }}>{duplicateCompleted && !duplicateCanReplace ? '另存一份' : '重新下载'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={clearHistorySelection !== null} onOpenChange={open => { if (!open && !busy) setClearHistorySelection(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { (clearHistoryTrigger.current && !clearHistoryTrigger.current.disabled ? clearHistoryTrigger.current : currentTaskList())?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>清理{clearHistorySelection?.label}下载记录？</AlertDialogTitle><AlertDialogDescription>仅清理当前分类及筛选范围内的 {clearHistorySelection?.ids.length ?? 0} 条记录。其他记录、本地文件和备份保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy}>返回</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy || clearHistorySelection === null} onClick={event => { event.preventDefault(); void run(async () => {
       if (!clearHistorySelection) return;

@@ -593,6 +593,9 @@ if (localCopyCase && scenario === 'visual-list-media-actions') {
     tasks = tasks.filter(task => task.id !== id); removedListener(id);
   };
   api.deleteAsset = async (spaceId,id) => { control.calls.push({type:'delete-remote',spaceId,id}); return 'explicit-remote-delete'; };
+  if (localCopyCase === 'verify-error') api.deleteAlbumImage = async (id,index) => {
+    control.calls.push({type:'delete-image',id,index}); throw 'BACKUP_CHECKSUM_MISMATCH';
+  };
 }
 await import('/src/main');
 </script></body></html>

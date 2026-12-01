@@ -141,7 +141,7 @@ pub(crate) fn directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_member(
+pub(crate) fn read_member(
     path: &Path,
     bytes: u64,
     hash: &str,
