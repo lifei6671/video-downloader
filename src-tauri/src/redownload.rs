@@ -1,5 +1,7 @@
 use super::Task;
-use crate::files::{move_noclobber, validate_album, video_recovery_valid, AlbumFile};
+use crate::files::{
+    move_noclobber, validate_album, validate_album_remaining, video_recovery_valid, AlbumFile,
+};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -53,8 +55,13 @@ fn parked_original(source: &Path) -> Result<PathBuf> {
         .join("replaced-original"))
 }
 
-fn only_album_files(directory: &Path, files: &[AlbumFile]) -> Result<bool> {
-    let expected = files.len() + files.iter().filter(|file| file.video.is_some()).count();
+fn only_album_files(directory: &Path, files: &[AlbumFile], removed: &[usize]) -> Result<bool> {
+    let expected: usize = files
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !removed.contains(index))
+        .map(|(_, file)| 1 + usize::from(file.video.is_some()))
+        .sum();
     let entries = std::fs::read_dir(directory)
         .context("IO_ERROR")?
         .try_fold(0, |count, entry| entry.map(|_| count + 1))
@@ -66,7 +73,9 @@ pub(super) fn replace(source: &Path, target: &Path, original: &Task) -> Result<(
     let previous = original.path.as_deref().context("FILE_MISSING")?;
     let album = !original.files.is_empty();
     if album {
-        if validate_album(previous, &original.files).is_err() {
+        if validate_album_remaining(previous, &original.files, &original.local_removed_images)
+            .is_err()
+        {
             bail!("REDOWNLOAD_SOURCE_CHANGED");
         }
     } else if !video_recovery_valid(previous, original.bytes) {
@@ -74,7 +83,7 @@ pub(super) fn replace(source: &Path, target: &Path, original: &Task) -> Result<(
     }
     let parked = parked_original(source)?;
     move_noclobber(previous, &parked)?;
-    if album && !only_album_files(&parked, &original.files)? {
+    if album && !only_album_files(&parked, &original.files, &original.local_removed_images)? {
         bail!("REDOWNLOAD_EXTRA_FILES");
     }
     move_noclobber(source, target)
@@ -110,7 +119,7 @@ pub(super) fn rollback(db: &Connection, original: &Task) -> Result<()> {
                     let files: Vec<AlbumFile> =
                         serde_json::from_str(&manifest).context("DATABASE_ERROR")?;
                     validate_album(&target, &files).is_ok_and(|bytes| bytes == size)
-                        && only_album_files(&target, &files)?
+                        && only_album_files(&target, &files, &[])?
                 }
                 None => video_recovery_valid(&target, size),
             };
