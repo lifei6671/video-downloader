@@ -1242,11 +1242,6 @@ function App({ initialSettings }: { initialSettings: Settings }) {
           for (const restored of snapshot) {
             if (restored.status === 'ready' && restored.video) promptedDuplicates.current.add(duplicatePromptKey(restored));
           }
-          const restored = [...snapshot].sort(compareTaskInsertion)[0];
-          if (restored?.status === 'ready' && !restored.download_requested && restored.video) {
-            const source = restored.video.canonical_url;
-            setInput(value => value || source);
-          }
           loaded = true;
           setConnected(true);
         }
@@ -1662,7 +1657,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   function taskActions(task: Task, inline = false) {
     if (waitingTaskActions.has(task.id)) return <div className="task-actions flex justify-end">{waitingTaskAction(task)}</div>;
     return <div className="task-actions flex flex-wrap items-center justify-end gap-2">
-      {task.status === 'ready' && <Button size="sm" data-download-task={task.id} disabled={busy} onClick={() => run(() => download(task, true))}><Download data-icon="inline-start" />下载</Button>}
+      {task.status === 'ready' && <Tooltip><TooltipTrigger asChild><Button size="icon" variant="ghost" className="task-icon-action" aria-label="下载" data-download-task={task.id} disabled={busy} onClick={() => run(() => download(task, true))}><Download aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{task.video?.kind === 'image_album' ? '下载图集' : '下载视频'}</TooltipContent></Tooltip>}
       {['parsing','ready','queued','downloading'].includes(task.status) && (taskListPage && (task.status === 'downloading' || page === 'download')
         ? cancelAction(task)
         : <Button size="sm" variant="outline" disabled={busy || task.canceling} onClick={event => requestCancel(task, event.currentTarget)}>{task.canceling ? '正在取消…' : '取消'}</Button>)}

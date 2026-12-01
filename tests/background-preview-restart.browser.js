@@ -1,51 +1,69 @@
-// Production App with isolated task snapshots; no native account or media requests.
+// Production App with isolated snapshots and IPC; never uses real clipboard/media.
 async page => {
-  const base = page.url().split('/').slice(0,3).join('/');
-  const input = page.locator('#video-input');
-  const check = (value,message) => {if(!value)throw Error(message)};
-  const load = async mode => {
-    await page.goto(base+'/tests/fixtures/background-download.html?scenario=preview-restart-'+mode);
+  page.setDefaultTimeout(10000);
+  const base=page.url().split('/').slice(0,3).join('/');
+  const input=page.locator('#video-input');
+  const check=(value,message)=>{if(!value)throw Error(message);};
+  const results=[],errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const load=async scenario=>{
+    await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
     await page.waitForFunction(()=>window.backgroundTest?.loaded);
-    await page.waitForFunction(()=>Array.from(document.querySelectorAll('#video-input')).some(input=>Array.from(input.closest('form').querySelectorAll('button')).some(button=>/^(解析链接|重新解析)$/.test(button.textContent.trim())&&!button.disabled)));
+    await page.locator('.download-composer').waitFor();
+    check(await input.inputValue()==='', 'startup restored a historical source into the composer');
   };
-  const empty = async () => {
-    check(await input.inputValue()==='', 'restart restored a handed-off source link');
-    check(await page.locator('.media-preview').count()===0, 'restart restored an older parsed preview');
-    check(await input.isEnabled(), 'background work blocked the new share link input');
-  };
-  const results = [];
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) {
     await page.setViewportSize({width,height});
-    for(const state of ['failed','queued','downloading','ready','completed']) {
-      await load(state);await empty();
-      await page.getByRole('button',{name:'下载任务',exact:true}).click();
-      await page.locator('[data-task-id="original"]').waitFor();
-      if(state==='failed')await page.locator('[data-task-id="original"]').getByText('已中断',{exact:true}).waitFor();
-      results.push({width,state,emptyHomepage:true,taskRetained:true});
+    for(const state of ['failed','queued','downloading','ready','completed','draft']) {
+      await load('preview-restart-'+state);
+      check(await page.evaluate(()=>window.backgroundTest.snapshot().some(task=>task.id==='original')),'startup deleted a historical task');
+      check(await page.evaluate(()=>!window.backgroundTest.calls.some(call=>['download','resolve','cancel','remove'].includes(call.type))),'startup changed a task');
+      if(state==='draft') {
+        const ready=page.locator('[data-task-id="new-draft"]');await ready.waitFor();
+        const button=ready.locator('[data-download-task="new-draft"]');
+        check((await button.textContent()).trim()===''&&await button.locator('svg').count()===1,'download action is not icon only');
+        const appearance=await button.evaluate(node=>{const s=getComputedStyle(node);return {width:s.width,height:s.height,radius:s.borderRadius};});
+        check(appearance.width===appearance.height&&appearance.radius==='50%','download action is not circular');
+        await button.hover();await page.getByRole('tooltip',{name:'下载视频',exact:true}).waitFor();
+        await input.fill('https://v.douyin.com/user-draft/');
+        await page.getByRole('button',{name:'素材库',exact:true}).click();await page.getByRole('button',{name:'下载',exact:true}).click();
+        check(await input.inputValue()==='https://v.douyin.com/user-draft/','navigation lost the user draft');
+        await button.focus();await page.keyboard.press('Enter');
+        await page.waitForFunction(()=>window.backgroundTest.calls.some(call=>call.type==='download'&&call.id==='new-draft'));
+        check(await input.inputValue()==='https://v.douyin.com/user-draft/','existing task download overwrote user draft');
+        check(await page.evaluate(()=>window.backgroundTest.snapshot().find(task=>task.id==='new-draft').status==='downloading'),'icon did not use existing task');
+      }
+      results.push({width,state,emptyAtStartup:true,historyRetained:true});
     }
-    await load('auto');await empty();
-    await page.evaluate(()=>window.backgroundTest.resumeRestart());await empty();
-    await page.evaluate(()=>window.backgroundTest.complete('original'));await empty();
-    results.push({width,state:'automatic-resume-and-complete',emptyHomepage:true,taskRetained:true});
+    await load('preview-restart-auto');await page.evaluate(()=>window.backgroundTest.resumeRestart());
+    await page.evaluate(()=>window.backgroundTest.complete('original'));check(await input.inputValue()==='','background progress filled input');
+    await page.reload();await page.locator('.download-composer').waitFor();check(await input.inputValue()==='','reload filled input');
     await page.evaluate(()=>sessionStorage.removeItem('preview-restart-tasks'));
-    await page.goto(base+'/tests/fixtures/background-download.html?scenario=preview-restart-live');
-    await page.getByRole('button',{name:'后台下载',exact:true}).waitFor();
-    await page.getByRole('button',{name:'后台下载',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('#video-input').value==='');
-    await page.evaluate(()=>window.backgroundTest.saveRestart());
-    await page.reload();
-    await page.waitForFunction(()=>window.backgroundTest?.loaded);
-    await page.locator('form').filter({has:input}).getByRole('button',{name:'解析链接',exact:true}).waitFor();
-    await empty();
-    await input.fill('https://t.me/c/100/11');
-    await page.locator('form').filter({has:input}).getByRole('button',{name:'解析链接',exact:true}).click();
-    await page.getByText('新作品 1',{exact:true}).waitFor();
-    check(!await page.evaluate(()=>window.backgroundTest.calls.some(call=>call.type==='cancel'&&call.id==='original')), 'new parsing canceled interrupted background task');
-    results.push({width,state:'handoff-quit-restart-new-parse',emptyHomepage:true,taskRetained:true});
-    await page.goto(base+'/tests/fixtures/background-download.html?scenario=preview-restart-draft');
-    await page.getByText('尚未提交的最新预览',{exact:true}).waitFor();
-    check(await input.inputValue()==='https://t.me/c/100/10', 'latest unsubmitted draft was not restored');
-    results.push({width,state:'new-unsubmitted-draft',draftRestored:true});
+    await load('preview-restart-live');
+    await page.locator('[data-task-id="original"] [data-download-task]').click();
+    await page.waitForFunction(()=>window.backgroundTest.snapshot().find(task=>task.id==='original').download_requested);
+    await page.evaluate(()=>window.backgroundTest.saveRestart());await page.reload();await page.locator('.download-composer').waitFor();
+    check(await input.inputValue()==='','handoff/restart restored an old preview link');
+    await input.fill('https://t.me/c/100/11');await input.press('Enter');
+    await page.waitForFunction(()=>window.backgroundTest.calls.some(call=>call.type==='resolve'&&call.input==='https://t.me/c/100/11'));
+    check(await page.evaluate(()=>!window.backgroundTest.calls.some(call=>call.type==='cancel'&&call.id==='original')),'new parsing canceled interrupted background task');
+    results.push({width,handoffRestartAndNewParse:true});
+    await load('pending');
+    const pending=page.locator('[data-task-id="original"] [data-download-task]');
+    await pending.click();await page.waitForFunction(()=>window.backgroundTest.calls.some(call=>call.type==='download'));
+    check(await pending.isDisabled(),'pending icon allowed duplicate submission');
+    await page.evaluate(()=>window.backgroundTest.release());
+    await page.waitForFunction(()=>window.backgroundTest.snapshot().find(task=>task.id==='original').status==='downloading');
+    check(await page.evaluate(()=>window.backgroundTest.calls.filter(call=>call.type==='download').length===1),'download submitted twice');
+    await load('failure');
+    const retry=page.locator('[data-task-id="original"] [data-download-task]');
+    await retry.click();await page.getByText('操作失败',{exact:true}).waitFor();await retry.waitFor();
+    check(await retry.isEnabled(),'failed icon did not re-enable');
+    check(await input.inputValue()==='','failed download filled input');
+    check(await page.evaluate(()=>window.backgroundTest.snapshot().find(task=>task.id==='original').status==='ready'),'failed request removed ready task');
+    await page.screenshot({path:`.local/composer-default-icon/composer-${width}.png`});
+    results.push({width,pendingAndFailure:true});
   }
-  return {passed:results.length,results};
+  check(!errors.length,JSON.stringify(errors));return {passed:results.length,results,errors};
 }
