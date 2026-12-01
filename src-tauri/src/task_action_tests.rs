@@ -1,6 +1,78 @@
 use super::*;
 
 #[tokio::test]
+async fn discard_many_history_records_preserves_unrelated_tasks_and_reports_local_cost() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let mut seed = terminal(&app, "completed");
+    let path = root.path().join("retained.mp4");
+    std::fs::write(&path, b"keep local media").unwrap();
+    seed.path = Some(path.clone());
+    let mut retained = Vec::new();
+    {
+        let mut inner = app.inner.lock().unwrap();
+        let tx = inner.db.transaction().unwrap();
+        for index in 0..2000 {
+            let mut task = seed.clone();
+            task.id = format!("retained-{index}");
+            persist(&tx, &task).unwrap();
+            retained.push(task);
+        }
+        tx.commit().unwrap();
+        inner.tasks.extend(retained);
+    }
+    let canceled: Vec<_> = (0..10).map(|_| terminal(&app, "canceled")).collect();
+    let start = Instant::now();
+    // Compare the old pair of presentation scans without using a timing threshold.
+    // Filesystem and CI machine speeds vary; the behavior assertions remain deterministic.
+    for _ in &canceled { let _ = app.list(); let _ = app.list(); }
+    let old_scans = start.elapsed();
+    let start = Instant::now();
+    for task in &canceled {
+        assert!(app.discard_download_task(&task.id).await.unwrap().is_none());
+    }
+    let removal = start.elapsed();
+    eprintln!("isolated 2000-history / 10 canceled tasks: old presentation scans {old_scans:?}; targeted discard including database commits {removal:?}");
+    assert_eq!(app.inner.lock().unwrap().tasks.len(), 2001);
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep local media");
+    app.shutdown().await;
+    drop(app);
+    let app = core(root.path());
+    assert_eq!(app.inner.lock().unwrap().tasks.len(), 2001);
+    assert!(app.inner.lock().unwrap().tasks.iter().all(|task| task.status == Status::Completed));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn discard_replacement_retains_original_file_record_and_display_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    app.set_filename_template("{link_id}".into()).unwrap();
+    let first = enqueue(&app, "8951").await;
+    release(root.path(), "8951");
+    let original = wait(&app, &first.id, Status::Completed).await;
+    let path = original.path.as_ref().unwrap();
+    let body = std::fs::read(path).unwrap();
+    assert_eq!(app.discard_download_task(&first.id).await.err().unwrap().to_string(), "INVALID_STATE");
+    std::fs::remove_file(root.path().join("release-8951")).unwrap();
+    std::fs::remove_file(root.path().join("started-8951")).unwrap();
+    let preview = app.resolve("hold:8951".into()).unwrap();
+    wait(&app, &preview.id, Status::Ready).await;
+    app.submit_download(&preview.id, true, Some(&first.id)).unwrap();
+    started(root.path(), "8951").await;
+    let retained = app.discard_download_task(&first.id).await.unwrap().unwrap();
+    assert_eq!(retained.status, Status::Completed);
+    assert_eq!(retained.path.as_ref(), Some(path));
+    assert_eq!(retained.asset_id, original.asset_id);
+    assert!(!retained.file_missing);
+    assert_eq!(std::fs::read(path).unwrap(), body);
+    let displayed = app.list().into_iter().find(|task| task.id == retained.id).unwrap();
+    assert_eq!(retained.video, displayed.video);
+    assert_eq!(app.inner.lock().unwrap().tasks.len(), 1);
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn discard_download_removes_ready_parsing_running_and_terminal_attempts() {
     for status in ["ready", "failed", "canceled"] {
         let root = tempfile::tempdir().unwrap();

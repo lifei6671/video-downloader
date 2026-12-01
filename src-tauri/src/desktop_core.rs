@@ -3926,11 +3926,22 @@ impl Core {
     /// Stop a local attempt and remove its history after the worker has released it.
     /// A replacement's restored original, or a download that already committed, survives.
     pub async fn discard_download_task(self: &Arc<Self>, id: &str) -> Result<Option<Task>> {
-        if self.list().iter().find(|task| task.id == id).context("TASK_NOT_FOUND")?.status == Status::Completed {
-            bail!("INVALID_STATE");
+        {
+            let inner = self.inner.lock().unwrap();
+            let task = inner.tasks.iter().find(|task| task.id == id).context("TASK_NOT_FOUND")?;
+            if task.status == Status::Completed {
+                bail!("INVALID_STATE");
+            }
         }
         self.cancel(id).await?;
-        if let Some(task) = self.list().into_iter().find(|task| task.id == id && task.status == Status::Completed) {
+        let retained = {
+            let inner = self.inner.lock().unwrap();
+            inner.tasks.iter().find(|task| task.id == id && task.status == Status::Completed).cloned().map(|mut task| {
+                task.file_missing = file_missing(&task);
+                authors::display_task(&inner.db, task)
+            })
+        };
+        if let Some(task) = retained {
             return Ok(Some(task));
         }
         self.task_action(id, task_actions::Action::Remove).await

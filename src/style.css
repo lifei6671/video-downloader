@@ -659,6 +659,8 @@ button[data-variant][data-size][data-author-action]:active { background: color-m
 .task-list[data-view="feed"] .task-row-content, .task-list[data-view="feed"] .task-row-asset .task-row-content { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px 8px; padding: 0 0 8px; }
 .task-list[data-view="feed"] .task-row-cover { display: block; position: relative; grid-column: 1 / -1; aspect-ratio: var(--task-feed-cover-ratio); min-width: 0; }
 .task-list[data-view="feed"] .media-thumbnail { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
+.task-list[data-view="feed"] .media-thumbnail[data-slot="button"],
+.task-list[data-view="feed"] .media-thumbnail[data-slot="button"]:is(:hover,:active) { translate:none; background:var(--media-placeholder); transition:none; }
 .task-list[data-view="feed"] .media-thumbnail > img { transition: transform 250ms ease-out; }
 .task-list[data-view="feed"] .task-row:hover .media-thumbnail:not(:disabled) > img { transform: scale(1.035); }
 .task-list[data-view="feed"] .task-row-information { position: relative; grid-column: 1 / -1; height: var(--task-feed-info-height); padding-inline: 4px; }

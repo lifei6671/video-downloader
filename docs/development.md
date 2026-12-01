@@ -292,6 +292,10 @@ CMake 不在 PATH 时使用 `--cmake <绝对路径>`。构建沿用 `.local/sens
 
 ### 图集成员与同步阶段记录
 
+单条任务删除只在锁内读取目标任务的状态；取消后仅在需要保留已完成原任务时补齐该任务的作者信息与文件可用性，不调用全量任务展示列表。仍沿用取消回收、终态检查及数据库事务，不跳过实际仍占用资源的工作。`task_action_tests` 同时验证取消替换下载时原文件与展示信息保留，以及大量历史下移除已取消任务；耗时仅作为隔离测试观测，不以固定时间阈值限制 CI。
+
+卡片封面双击稳定性回归使用 `tests/card-cover-stability.browser.js`，在三种视口和普通/减少动态效果下，逐帧观察本地与远端视频、图集的封面节点、图片加载状态、位置和底色，验证两次按压不引入位移、背景闪变或重新加载，弹窗入口及原悬停缩放保留。
+
 `discard_download_task` 等待取消与资源回收后移除本地下载任务；替换下载恢复出的原完成记录不删除。`local_album_members` 返回仍在本地的原始成员索引，`save_album_image` 和 `delete_album_image` 使用同一索引定位。单张删除包含对应 Live Photo 视频，只删除经过清单校验的本地成员，保留下载记录、云端清单、远端文件及用户附加文件。任务在 `local_removed_images` 记录主动移除的成员，完整恢复时清空，不把主动移除误判为整本缺失。图集重下载仍可沿现有“释放本机空间”后“下载到本机”的整本恢复流程进行。
 
 `backup_operation_events` 保存状态、阶段与错误变化，按空间和素材查询；传输进度不逐采样写历史，每次实际传输开始仅记录一次。重试保留前次错误并记录新尝试。旧操作仅回填当前状态快照，不补造历史。专项回归：`cargo test --manifest-path src-tauri/Cargo.toml --locked --features desktop,probe --lib task_action_tests -- --test-threads=1`；浏览器使用 `tests/media-actions.browser.js` 与显式模拟 IPC 的 fixture，覆盖三个规定视口，不操作用户媒体。
