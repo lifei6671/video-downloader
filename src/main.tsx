@@ -56,7 +56,7 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuGroup, 
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { RetainedTaskPage, TaskList, taskListRows, type TaskView } from '@/components/task-list';
 import { TaskRow, labels, statusVariant } from '@/components/task-row';
-import { TaskStatusFilters, type TaskStatusFilter } from '@/components/task-filters';
+import { TaskStatusFilters, taskStatuses, type TaskStatusFilter } from '@/components/task-filters';
 import { VideoTranscriptDialog, useVideoTranscripts } from '@/components/video-transcript';
 import { previousDownload, duplicatePromptKey, sameDownloadVariant, sameReplacementVariant, taskSourceUrl, isPreparingDownload } from '@/lib/download-identity';
 import { FilenameSettings, type FilenamePreviewCache } from '@/components/filename-settings';
@@ -1050,7 +1050,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   useEffect(()=>setInlinePlayback(null),[page,downloadDetailId,selectedRow,inspectorOpen,mediaEntry]);
   const [revealMaterialId, setRevealMaterialId] = useState<string | null>(null);
   const [revealMaterialRequest, setRevealMaterialRequest] = useState(0);
-  const [clearHistoryPlatform, setClearHistoryPlatform] = useState<string | null>(null);
+  const [clearHistorySelection, setClearHistorySelection] = useState<{ids:string[];status:'completed'|'failed'|'canceled';platform:string|null;label:string} | null>(null);
   const clearHistoryTrigger = useRef<HTMLButtonElement>(null);
   const taskSearchRef = useRef<HTMLInputElement>(null);
   useEffect(()=>{
@@ -1390,6 +1390,8 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     .sort((a, b) => a.published === b.published ? 0 : b.published - a.published)
     .map(({ task }) => task);
   const syncing = taskStatus === 'syncing';
+  const downloadSyncView = downloadStatus === 'syncing' || downloadStatus === 'sync_failed';
+  const inDownloadCategory = (task: Task, category: DownloadCategory) => matchesDownloadCategory(task, category, task.asset_id ? backup.syncStatuses.get(task.asset_id)?.category : undefined);
   const isSyncingTask = (task: Task) => !!task.asset_id && backup.syncStatuses.has(task.asset_id);
   const remoteAssets = [...backup.assets, ...backup.exitingAssets].filter(asset =>
     !removedAssetIds.current.has(`*:${asset.asset_id}`) && !removedAssetIds.current.has(`${asset.space_id}:${asset.asset_id}`));
@@ -1412,17 +1414,17 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const resetDownloadFilters=()=>{setDownloadSearch('');setDownloadPlatform('all');setDownloadPeriod('all');requestAnimationFrame(()=>taskSearchRef.current?.focus());};
   const matchingDownloads = allTaskRows.filter(task => matchesMedia(task, 'all', downloadSearch) && matchesMaterialPeriod(downloadTimestamp(task),downloadPeriod,timeReference));
   const downloadPlatformCounts:Record<string,number>={all:0};
-  for (const task of matchingDownloads.filter(task=>!removedIds.current.has(task.id)&&matchesDownloadCategory(task,downloadStatus))) {
+  for (const task of matchingDownloads.filter(task=>!removedIds.current.has(task.id)&&inDownloadCategory(task,downloadStatus))) {
     downloadPlatformCounts.all++;
     const source=task.video?.platform??(task.telegram_link?'telegram':'unknown');
     downloadPlatformCounts[source]=(downloadPlatformCounts[source]??0)+1;
   }
   const filteredDownloads = matchingDownloads.filter(task => matchesMedia(task, downloadPlatform, ''));
-  const downloadCounts: Record<TaskStatusFilter, number> = { run: 0, completed: 0, failed: 0, canceled: 0 };
+  const downloadCounts: Record<TaskStatusFilter, number> = { run: 0, completed: 0, failed: 0, canceled: 0, syncing: 0, sync_failed: 0 };
   for (const task of filteredDownloads) if (!removedIds.current.has(task.id)) {
-    for (const category of ['run','completed','failed','canceled'] as const) if (matchesDownloadCategory(task,category)) downloadCounts[category]++;
+    for (const [category] of taskStatuses) if (inDownloadCategory(task,category)) downloadCounts[category]++;
   }
-  const downloadRows = filteredDownloads.filter(task => matchesDownloadCategory(task,downloadStatus)).sort(orderedTasks);
+  const downloadRows = filteredDownloads.filter(task => inDownloadCategory(task,downloadStatus)).sort(orderedTasks);
   const libraryTask = materials.tasks.find(task => task.id === selectedRow && !removedIds.current.has(task.id));
   const libraryAsset = materials.assets.find(asset => `asset:${asset.asset_id}` === selectedRow);
   const latestMaterial = latestMaterialKey(materials.tasks,materials.assets);
@@ -1516,7 +1518,10 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     } catch (error) { reportActionError(error); }
   }
   const historyPlatform = page === 'download' ? downloadPlatform : taskPlatform;
-  const historyCount = tasks.filter(t => t.download_requested && (historyPlatform === 'all' || (t.video?.platform ?? (t.telegram_link ? 'telegram' : undefined)) === historyPlatform) && ['completed', 'failed', 'canceled'].includes(t.status)).length;
+  const historyStatus: 'completed'|'failed'|'canceled' = page === 'download' && downloadStatus === 'canceled' ? 'canceled' : page === 'download' && (downloadStatus === 'run' || downloadStatus === 'failed') ? 'failed' : 'completed';
+  const historyIds = (page === 'download' ? downloadRows : visible).filter(task => !removedIds.current.has(task.id) && task.download_requested && !task.canceling && task.status === historyStatus && task.error !== 'REDOWNLOAD_RESTORE_FAILED').map(task => task.id);
+  const historyCount = historyIds.length;
+  const historyLabel = page === 'download' ? taskStatuses.find(([value]) => value === downloadStatus)![1] : '当前素材';
   function requestCancel(task: Task, returnFocus: HTMLElement | null) {
     cancelTrigger.current = returnFocus;
     setConfirm({task, resetPreview: page === 'download' && !task.download_requested, input});
@@ -1678,7 +1683,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     const pendingPlatform = problemPlatform(task);
     const rowTitle = preparing && source ? source.replace(/^https?:\/\/(www\.)?/, '') : taskTitle(task);
     const feed = page !== 'download' && taskView === 'feed';
-    const syncStatus = syncing && !authorWork && task.asset_id ? backup.syncStatuses.get(task.asset_id) : undefined;
+    const syncStatus = (syncing || page === 'download' && downloadSyncView) && !authorWork && task.asset_id ? backup.syncStatuses.get(task.asset_id) : undefined;
     return <VideoCover task={task} mode="thumbnail" operations={coverOperations} feed={feed} thumbnailLabel={feed&&!authorWork?'查看素材详情':undefined} onOpen={returnFocus => feed&&!authorWork?inspect(task.id):openTaskCover(task, returnFocus)} renderTask={(cover, coverActions) => taskMenu(task, <TaskRow
       task={task} hidePreviousError={task.revision <= (dismissedTaskErrorRevisions.get(task.id) ?? -1)} waitingForResources={waitingTaskActions.has(task.id)} feed={feed} selected={(page==='download'&&!activeAuthor?downloadDetailId:selectedRow) === task.id} download={page === 'download'} preparing={preparing} onSelect={() => inspect(task.id)}
       onPlay={!busy && canPlayTask(task) ? () => { void playTask(task); } : undefined}
@@ -1795,7 +1800,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
           {page==='download'?<WorkspaceFilters label="下载" platform={downloadPlatform} platforms={platforms} counts={downloadPlatformCounts} period={downloadPeriod} onPeriodChange={setDownloadPeriod} onPlatformChange={setDownloadPlatform}/>:<WorkspaceFilters platform={taskPlatform} platforms={platforms} counts={platformCounts} period={materialPeriod} onPeriodChange={setMaterialPeriod} onPlatformChange={setTaskPlatform} syncing={syncing} onSyncingChange={value=>setTaskStatus(value?'syncing':'all')}/>}
           {page==='tasks'&&<><Tooltip><TooltipTrigger asChild><Button className="shell-icon" variant="ghost" size="icon" aria-label={taskView==='list'?'切换为卡片':'切换为列表'} aria-pressed={taskView==='feed'} onClick={()=>changeTaskView(taskView==='list'?'feed':'list')}>{taskView==='list'?<LayoutGrid/>:<List/>}</Button></TooltipTrigger><TooltipContent>{taskView==='list'?'切换为卡片':'切换为列表'}</TooltipContent></Tooltip>
           </>}
-          <Tooltip><TooltipTrigger asChild><span><Button ref={clearHistoryTrigger} size="icon" variant="ghost" className="shell-icon" aria-label="清理历史" disabled={busy||historyCount===0} onClick={()=>setClearHistoryPlatform(page==='download'?downloadPlatform:taskPlatform)}><ListX viewBox="-1 0 24 24" aria-hidden="true"/></Button></span></TooltipTrigger><TooltipContent>{historyCount?`清理${historyPlatform==='all'?'全部平台':platformName(historyPlatform)}下载历史`:'当前平台暂无可清理的下载历史'}</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger asChild><span><Button ref={clearHistoryTrigger} size="icon" variant="ghost" className="shell-icon" aria-label="清理历史" disabled={busy||historyCount===0} onClick={()=>setClearHistorySelection({ids:[...historyIds],status:historyStatus,platform:historyPlatform==='all'?null:historyPlatform,label:historyLabel})}><ListX viewBox="-1 0 24 24" aria-hidden="true"/></Button></span></TooltipTrigger><TooltipContent>{historyCount?`清理当前视图中的 ${historyCount} 条下载记录`:'当前视图暂无可清理的下载记录'}</TooltipContent></Tooltip>
           {page==='tasks'&&backupSettings?.enabled&&<Tooltip><TooltipTrigger asChild><Button className="shell-icon" variant="ghost" size="icon" aria-label="刷新备份" disabled={backup.refreshing} onClick={()=>void backup.refresh()}><RefreshCw/></Button></TooltipTrigger><TooltipContent>刷新备份</TooltipContent></Tooltip>}
         </div>}
       </header>
@@ -1807,7 +1812,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         <div className="download-queue">
           <TaskList tasks={downloadRows} paginationKey={JSON.stringify([downloadPlatform, downloadStatus, downloadSearch, downloadPeriod])} platform={downloadPlatform} onPlatformChange={setDownloadPlatform}
             showToolbar={false} showViewToggle={false} view="list" onViewChange={() => {}} listRef={downloadListRef} removingIds={removedIds.current} onExited={finishRemoval}
-            empty={tasks.length===0&&!author?<div className="download-empty"><img src={brandIcon} alt=""/><h2>粘贴链接，开始下载</h2></div>:<Empty><EmptyHeader><EmptyMedia variant="icon"><Download/></EmptyMedia><EmptyTitle>{downloadFiltered?'没有匹配的下载任务':`暂无${downloadStatus==='run'?'进行中':downloadStatus==='completed'?'已完成':downloadStatus==='failed'?'失败':'已取消'}任务`}</EmptyTitle></EmptyHeader>{downloadFiltered&&<Button variant="outline" onClick={resetDownloadFilters}>清除筛选和搜索</Button>}</Empty>}
+            empty={tasks.length===0&&!author?<div className="download-empty"><img src={brandIcon} alt=""/><h2>粘贴链接，开始下载</h2></div>:<Empty><EmptyHeader><EmptyMedia variant="icon"><Download/></EmptyMedia><EmptyTitle>{downloadFiltered?'没有匹配的下载任务':`暂无${taskStatuses.find(([value])=>value===downloadStatus)![1]}任务`}</EmptyTitle></EmptyHeader>{downloadFiltered&&<Button variant="outline" onClick={resetDownloadFilters}>清除筛选和搜索</Button>}</Empty>}
             renderRow={renderTaskRow} />
         </div>
         {author && <div className="download-author-result"><AuthorDownload key={author.author_id} outputPreset={settings.output_preset??'mp4_best'} author={author} updateScan={updateAuthorScan} onDismiss={clearAuthorResult} onSubmitted={authorBatchSubmitted} onSubmitError={authorActionError} /></div>}
@@ -1879,10 +1884,11 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     <VideoTranscriptDialog client={videoTranscripts} tasks={tasks} assets={backup.assets} runtime={runtimeDependencies} />
     <TaskMediaDialog task={viewedTask} entry={mediaEntry} playable={viewPlaysVideo} preload={preload} coverOperations={coverOperations} removedIds={removedIds.current} adjacent={adjacentMedia} navigate={(previous, next) => setMediaEntry(current => current === previous ? next : current)} close={() => setMediaEntry(null)} fallbackFocus={() => taskListPage ? currentTaskList() : inputRef.current} />
     <AlertDialog open={!!duplicate} onOpenChange={open => { if (!open && !busy) void run(declineDuplicate); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const candidates = document.querySelectorAll<HTMLButtonElement>('[data-download-task="' + duplicateTrigger.current?.id + '"]'); const button = Array.from(candidates).find(candidate => !candidate.disabled && !candidate.closest('[hidden]')); (button ?? (taskListPage ? currentTaskList() : inputRef.current) ?? document.querySelector<HTMLButtonElement>('[aria-current="page"]'))?.focus(); }); }}><AlertDialogHeader><AlertDialogTitle>{duplicateCompleted ? '该规格已下载过' : '该规格已有下载任务'}</AlertDialogTitle><AlertDialogDescription>{duplicateCanReplace ? '新文件校验通过后会替换原下载，沿用原任务。' : duplicateCompleted ? '历史记录的规格未知，继续下载会另存一份。' : '已有同规格的下载任务，再次下载会创建另一条任务。'}{duplicate?.previous.path && <span className="mt-2 block break-all">{displayPath(duplicate.previous.path)}</span>}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy} onClick={event=>{event.preventDefault();void run(declineDuplicate);}}>暂不下载</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy} onClick={event => { event.preventDefault(); const pending = duplicate; setDuplicate(null); if (pending) void run(() => download(pending.task, pending.background, pending.previous)); }}>{duplicateCompleted && !duplicateCanReplace ? '另存一份' : '重新下载'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
-    <AlertDialog open={clearHistoryPlatform !== null} onOpenChange={open => { if (!open && !busy) setClearHistoryPlatform(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { (clearHistoryTrigger.current && !clearHistoryTrigger.current.disabled ? clearHistoryTrigger.current : currentTaskList())?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>清理下载历史？</AlertDialogTitle><AlertDialogDescription>移除{(clearHistoryPlatform ?? taskPlatform) === 'all' ? '全部平台' : platformName(clearHistoryPlatform ?? taskPlatform)}中已完成、失败和已取消的下载记录，不受当前搜索条件影响。进行中、排队任务和未提交的预览会保留；对应记录将同时从下载与素材库移除，本地媒体文件保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy}>返回</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy || clearHistoryPlatform === null} onClick={event => { event.preventDefault(); void run(async () => {
-      const ids = await api.clearHistory(clearHistoryPlatform === 'all' ? null : clearHistoryPlatform);
+    <AlertDialog open={clearHistorySelection !== null} onOpenChange={open => { if (!open && !busy) setClearHistorySelection(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { (clearHistoryTrigger.current && !clearHistoryTrigger.current.disabled ? clearHistoryTrigger.current : currentTaskList())?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>清理{clearHistorySelection?.label}下载记录？</AlertDialogTitle><AlertDialogDescription>仅清理当前分类及筛选范围内的 {clearHistorySelection?.ids.length ?? 0} 条记录。其他记录、本地文件和备份保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy}>返回</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy || clearHistorySelection === null} onClick={event => { event.preventDefault(); void run(async () => {
+      if (!clearHistorySelection) return;
+      const ids = await api.clearHistory(clearHistorySelection.ids, clearHistorySelection.status, clearHistorySelection.platform);
       removeTasks(ids);
-      setClearHistoryPlatform(null);
+      setClearHistorySelection(null);
       if (ids.length) toast.success(`已清理 ${ids.length} 条下载历史`); else toast.info('暂无可清理的下载历史');
     }); }}>{busy ? '清理中…' : '清理历史'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={!!confirm} onOpenChange={open => { if (!open) setConfirm(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const trigger = cancelTrigger.current; (trigger?.isConnected && !trigger.matches(':disabled') ? trigger : currentTaskList() ?? inputRef.current)?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>取消当前任务？</AlertDialogTitle><AlertDialogDescription>将取消等待，或停止当前解析 / 下载并清理暂存文件。取消完成后保留在已取消分类，其他任务不受影响。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm">返回</AlertDialogCancel><AlertDialogAction size="sm" onClick={() => { const pending = confirm; setConfirm(null); if (pending) void run(() => cancelTask(pending)); }}>确认取消</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>

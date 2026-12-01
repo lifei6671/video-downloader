@@ -1,7 +1,7 @@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-export const taskStatuses = [['run', '进行中'], ['completed', '已完成'], ['failed', '失败'], ['canceled', '已取消']] as const;
+export const taskStatuses = [['run', '进行中'], ['completed', '已完成'], ['failed', '失败'], ['canceled', '已取消'], ['syncing', '同步中'], ['sync_failed', '同步失败']] as const;
 export type TaskStatusFilter = typeof taskStatuses[number][0];
 
 export function TaskStatusFilters({ value, counts, onChange }: {

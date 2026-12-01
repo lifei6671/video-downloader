@@ -285,3 +285,7 @@ CMake 不在 PATH 时使用 `--cmake <绝对路径>`。构建沿用 `.local/sens
 新媒体统一使用`media/<asset_id>/<kind>-<SHA256>.<ext>`，视频、封面和文案共用目录；删除后重新上传的修订标识只进入文件名。当前不承诺多设备同时上传与上传断点续传，大文件仍流式分片，每次重试从第1片开始。历史引用按原键读取、恢复和删除，不做生产数据批量迁移。
 
 `cargo test --locked --manifest-path src-tauri/Cargo.toml flat_ -- --test-threads=1`覆盖同目录布局、相同文案复用、历史深层对象恢复/删除、发布失败保留旧封面和文案、未知CreateMultipart结果、整次重试重传第1片和取消清理。`retention_`继续验证删除与重新上传、旧删除任务、墓碑清理及本机未同步内容保护。在线`p6_real_r2_v2_multipart_restart`改验重启从第1片重传，仍默认ignored，不能读取生产配置运行。实际结果见[验证记录](r2-sync-validation.md)。
+
+### 下载分类与范围清理
+
+下载页的同步分类复用当前备份空间的同步投影，不更改下载任务状态或创建远端伪任务。`clear_download_history` 必须接收 `taskIds` 与终态 `status`（completed / failed / canceled），并可附平台条件；Rust 在现有锁与删除事务中取交集，重新校验活跃任务及文案提取等排除条件。未提供记录集合的旧 IPC 调用拒绝执行；空集合不清理任何记录。界面在打开确认框时保存当前分类、搜索、平台和时间条件对应的记录 ID，确认不扩大范围。清理失败保留列表与确认框，成功按返回 ID 移除。

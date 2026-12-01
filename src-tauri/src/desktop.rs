@@ -1029,8 +1029,10 @@ async fn remove_history(core: State<'_, AppCore>, task_id: String) -> Result<(),
 fn clear_download_history(
     core: State<AppCore>,
     platform: Option<String>,
+    status: yingqu_core::desktop_core::Status,
+    task_ids: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    core.clear_history(platform.as_deref()).map_err(error)
+    core.clear_history_selected(platform.as_deref(), status, &task_ids).map_err(error)
 }
 #[tauri::command]
 async fn delete_local_file(core: State<'_, AppCore>, task_id: String) -> Result<(), String> {

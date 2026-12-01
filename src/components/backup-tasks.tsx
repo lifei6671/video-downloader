@@ -19,8 +19,9 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { BackupDataDialog } from '@/components/backup-conflicts';
 import { toast } from 'sonner';
+import type { DownloadSyncCategory } from '@/lib/workspace-views';
 
-type SyncStatus = Pick<CardStatus, 'label' | 'variant' | 'operation'> & { error?: string | null };
+type SyncStatus = Pick<CardStatus, 'label' | 'variant' | 'operation'> & { category: DownloadSyncCategory; error?: string | null };
 
 function floodWaiting(operation: BackupOperation | undefined, cleanup = false) {
   if (!operation || (operation.next_retry_at ?? 0) <= Date.now() / 1000 || operation.phase === 'superseded') return false;
@@ -206,7 +207,7 @@ export function useBackupTasks(active: boolean) {
         : cleanup?.blocked || operation?.state === 'blocked' ? { label: '同步失败', variant: 'destructive' as const }
         : !cleanup && operation?.state === 'running' ? { label: '同步中', variant: 'info' as const }
         : { label: '待同步', variant: 'warning' as const };
-      statuses.set(asset.asset_id, { ...status, operation, error });
+      statuses.set(asset.asset_id, { ...status, category: status.variant === 'destructive' ? 'sync_failed' : 'syncing', operation, error });
     }
     return statuses;
   }, [assets, operationsByAsset, settings]);

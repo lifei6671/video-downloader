@@ -211,7 +211,7 @@ export const api = {
   cancel: (taskId: string) => invoke<void>('cancel_task', { taskId }),
   retry: (taskId: string) => invoke<Task>('retry_task', { taskId }),
   remove: (taskId: string) => invoke<void>('remove_history', { taskId }),
-  clearHistory: (platform: string | null = null) => invoke<string[]>('clear_download_history', { platform }),
+  clearHistory: (taskIds: string[], status: 'completed' | 'failed' | 'canceled', platform: string | null = null) => invoke<string[]>('clear_download_history', { taskIds, status, platform }),
   deleteFile: (taskId: string) => invoke<void>('delete_local_file', { taskId }),
   concurrency: (value: number) => invoke<Settings>('set_max_downloads', { value }),
   filenameTemplate: (template: string) => invoke<Settings>('set_filename_template', { template }),

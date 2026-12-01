@@ -1,6 +1,7 @@
 import type { BackupAsset, Task } from '@/api';
 
-export type DownloadCategory = 'run' | 'completed' | 'failed' | 'canceled';
+export type DownloadSyncCategory = 'syncing' | 'sync_failed';
+export type DownloadCategory = 'run' | 'completed' | 'failed' | 'canceled' | DownloadSyncCategory;
 
 export function downloadCategory(task: Task): DownloadCategory {
   if (task.canceling) return 'run';
@@ -8,7 +9,8 @@ export function downloadCategory(task: Task): DownloadCategory {
   return 'run';
 }
 
-export function matchesDownloadCategory(task: Task, category: DownloadCategory) {
+export function matchesDownloadCategory(task: Task, category: DownloadCategory, syncCategory?: DownloadSyncCategory) {
+  if (category === 'syncing' || category === 'sync_failed') return task.status === 'completed' && !task.canceling && syncCategory === category;
   if (task.status === 'failed') return category === 'run' || category === 'failed';
   return downloadCategory(task) === category;
 }

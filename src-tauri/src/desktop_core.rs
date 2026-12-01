@@ -2169,6 +2169,26 @@ impl Core {
     }
 
     pub fn clear_history(&self, platform: Option<&str>) -> Result<Vec<String>> {
+        self.clear_history_matching(platform, None)
+    }
+
+    pub fn clear_history_selected(
+        &self,
+        platform: Option<&str>,
+        status: Status,
+        task_ids: &[String],
+    ) -> Result<Vec<String>> {
+        if !matches!(status, Status::Completed | Status::Failed | Status::Canceled) {
+            bail!("CONFIG_INVALID");
+        }
+        self.clear_history_matching(platform, Some((status, task_ids)))
+    }
+
+    fn clear_history_matching(
+        &self,
+        platform: Option<&str>,
+        selection: Option<(Status, &[String])>,
+    ) -> Result<Vec<String>> {
         if platform.is_some_and(|p| {
             !matches!(
                 p,
@@ -2183,12 +2203,19 @@ impl Core {
         }) {
             bail!("CONFIG_INVALID");
         }
+        let selected_ids = selection
+            .as_ref()
+            .map(|(_, ids)| ids.iter().collect::<HashSet<_>>());
         let mut inner = self.inner.lock().unwrap();
         let ids = inner
             .tasks
             .iter()
             .filter(|task| {
                 task.download_requested
+                    && selection
+                        .as_ref()
+                        .is_none_or(|(status, _)| task.status == *status)
+                    && selected_ids.as_ref().is_none_or(|ids| ids.contains(&task.id))
                     && platform.is_none_or(|p| {
                         task.video
                             .as_ref()

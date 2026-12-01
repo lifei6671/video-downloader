@@ -134,11 +134,11 @@ api.clipboardLink=async()=>{control.clipboardReads=(control.clipboardReads??0)+1
 api.resolve = async input => {control.calls.push({type:'resolve',input});if(scenario==='parse-controls')await new Promise(resolve=>control.releaseResolve=resolve);const task={...structuredClone(original),id:'next-'+(++next),created_at:10+next,video:{...structuredClone(video),video_id:['duplicate','race'].includes(scenario)||scenario.startsWith('variant')?video.video_id:'100_'+(9+next),canonical_url:input,title:'新作品 '+next}};if(['cancel-preview-parsing','parse-controls'].includes(scenario))Object.assign(task,{status:'parsing',video:null});tasks.unshift(task);return structuredClone(task)};
 api.cancel = async id => {control.calls.push({type:'cancel',id});if(scenario==='cancel-preview-pending')await new Promise(resolve=>control.release=resolve);if(scenario==='cancel-preview-error')throw 'NETWORK_ERROR';const task=tasks.find(t=>t.id===id);Object.assign(task,{status:'canceled',revision:task.revision+1});if(scenario!=='cancel-preview-no-event')listener(structuredClone(task))};
 api.retry = async id => {control.calls.push({type:'retry',id});const task=tasks.find(t=>t.id===id);Object.assign(task,{status:scenario==='parse-controls'?'parsing':'downloading',download_requested:scenario==='parse-controls'?true:task.download_requested,error:null,bytes:0,revision:task.revision+1});listener(structuredClone(task));return structuredClone(task)};
-api.clearHistory = async (platform=null) => {
-  control.calls.push({type:'clear-history',platform});
+api.clearHistory = async (taskIds,status,platform=null) => {
+  control.calls.push({type:'clear-history',platform,status,ids:[...taskIds]});
   if(scenario==='clear-pending')await new Promise(resolve=>control.release=resolve);
   if(scenario==='clear-failure')throw 'DATABASE_ERROR';
-  const ids=tasks.filter(task=>task.download_requested && (!platform || (task.video?.platform ?? (task.telegram_link?'telegram':undefined))===platform) && ['completed','failed','canceled'].includes(task.status)).map(task=>task.id);
+  const ids=tasks.filter(task=>taskIds.includes(task.id) && task.status===status && task.download_requested && (!platform || (task.video?.platform ?? (task.telegram_link?'telegram':undefined))===platform) && ['completed','failed','canceled'].includes(task.status)).map(task=>task.id);
   tasks=tasks.filter(task=>!ids.includes(task.id));
   if(scenario!=='clear-no-event')ids.forEach(id=>removedListener(id));
   return ids;

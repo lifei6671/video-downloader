@@ -1,4 +1,35 @@
 use super::*;
+
+#[tokio::test]
+async fn scoped_history_clear_preserves_other_categories_and_unselected_records() {
+    let root = tempfile::tempdir().unwrap();
+    let app = core(root.path());
+    let completed = terminal(&app, "completed");
+    let failed = terminal(&app, "failed");
+    let canceled = terminal(&app, "canceled");
+    let another = terminal(&app, "canceled");
+    let active = terminal(&app, "downloading");
+    let file = root.path().join("retained.mp4");
+    std::fs::write(&file, b"keep media").unwrap();
+    let mut saved = canceled.clone();
+    saved.path = Some(file.clone());
+    saved.video = Some(json!({"platform":"douyin","video_id":"123","canonical_url":"https://www.douyin.com/video/123","kind":"video"}));
+    publish(&mut app.inner.lock().unwrap(), saved, &*app.emit).unwrap();
+    let selected = vec![completed.id.clone(), failed.id.clone(), canceled.id.clone(), active.id.clone()];
+    assert!(app.clear_history_selected(None, Status::Canceled, &[]).unwrap().is_empty());
+    assert_eq!(app.clear_history_selected(None, Status::Downloading, &selected).unwrap_err().to_string(), "CONFIG_INVALID");
+    assert!(app.clear_history_selected(Some("youtube"), Status::Canceled, &selected).unwrap().is_empty());
+    assert_eq!(app.clear_history_selected(Some("douyin"), Status::Canceled, &selected).unwrap(), vec![canceled.id]);
+    let expected: HashSet<_> = [completed.id, failed.id, another.id, active.id].into_iter().collect();
+    assert_eq!(app.list().iter().map(|task|task.id.clone()).collect::<HashSet<_>>(), expected);
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep media");
+    app.shutdown().await;
+    drop(app);
+    let reopened = core(root.path());
+    assert_eq!(reopened.list().iter().map(|task|task.id.clone()).collect::<HashSet<_>>(), expected);
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep media");
+    reopened.shutdown().await;
+}
 use crate::desktop_core::task_actions::Action;
 
 #[tokio::test]
