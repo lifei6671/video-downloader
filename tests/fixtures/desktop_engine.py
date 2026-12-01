@@ -58,6 +58,12 @@ if request['method'] == 'scan_author_posts':
     author = 'fixture-author'
     video = dict(video_id='501', kind='video', title='Video', author='Fixture', author_id=author, published_at=1)
     album = dict(video_id='601', kind='image_album', title='Album', author='Fixture', author_id=author, published_at=2)
+    if params['input'] == 'concurrent':
+        emit('author_scan_page', author_id=author, page=1,
+             items=[{**video, 'video_id': str(8151 + index), 'published_at': 5 - index} for index in range(5)],
+             skipped=0, has_more=False, next_cursor=None)
+        emit('author_scan_finished', result={'pages': 1})
+        sys.exit(0)
     if params['input'].startswith('finish-after-last:'):
         gate = Path(params['input'].split(':', 1)[1])
         emit('author_scan_page', author_id=author, page=1, items=[video, album], skipped=0,
@@ -266,6 +272,15 @@ else:
         emit('error', error={'code':'ACCESS_DENIED'})
         sys.exit(0)
     batch_author = params['expected'].get('author_id')
+    if batch_author and video_id.startswith('815'):
+        root = stage.parent.parent.parent
+        (root / ('detail-started-' + video_id)).write_text(str(time.monotonic()))
+        while not (root / ('release-detail-' + video_id)).exists():
+            time.sleep(.01)
+        if (root / ('fail-detail-' + video_id)).exists():
+            emit('error', error={'code': 'AUTHOR_API_LIMIT'})
+            sys.exit(0)
+        (root / ('detail-finished-' + video_id)).write_text(str(time.monotonic()))
     replacement = b"replacement" if batch_author and any(
         (parent / "author-replacement-fixture").is_file() for parent in stage.parents
     ) else b""

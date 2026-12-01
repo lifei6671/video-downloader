@@ -295,6 +295,7 @@ impl From<String> for ResolveInput {
 
 struct Inner {
     author_scan: Option<douyin_author::ActiveScan>,
+    author_detail: Option<String>,
     author_draft: Option<douyin_author::ScanDraft>,
     author_paused: HashSet<String>,
     backup_cancel: watch::Sender<bool>,
@@ -314,7 +315,7 @@ struct Inner {
     transcription_unsaved: HashMap<String, transcription::Snapshot>,
 }
 pub struct Core {
-    author_download_finished: Mutex<Option<Instant>>,
+    author_detail_finished: Mutex<Option<Instant>>,
     backup_display_db: Mutex<Connection>,
     pub(crate) backup_file_presence: Mutex<crate::backup::reconcile::FilePresence>,
     task_actions: Mutex<HashMap<String, task_actions::PendingAction>>,
@@ -846,7 +847,7 @@ impl Core {
             db_path.parent().context("IO_ERROR")?.join("runtime"),
         )?;
         Ok(Arc::new(Self {
-            author_download_finished: Default::default(),
+            author_detail_finished: Default::default(),
             telegram_accounts,
             task_actions: Mutex::default(),
             delete_activity: Default::default(),
@@ -867,6 +868,7 @@ impl Core {
             telegram_map_refresh: tokio::sync::Mutex::new(()),
             _instance_lock: instance_lock,
             inner: Mutex::new(Inner {
+                author_detail: None,
                 author_scan: None,
                 author_draft: None,
                 author_paused,
@@ -3338,10 +3340,7 @@ impl Core {
     fn dispatch(self: &Arc<Self>, inner: &mut Inner) {
         while !inner.closing && running_downloads(inner) < usize::from(inner.settings.max_downloads)
         {
-            let author_busy = inner.author_scan.is_some()
-                || inner.tasks.iter().any(|task| {
-                    douyin_author::batch_id(task).is_some() && inner.downloads.contains(&task.id)
-                });
+            let author_busy = inner.author_scan.is_some() || inner.author_detail.is_some();
             let Some(id) = inner
                 .tasks
                 .iter()
@@ -3577,7 +3576,6 @@ impl Core {
         let naming_time = crate::naming::current_time();
         let video = task.video.clone().context("INVALID_STATE")?;
         let author_batch = douyin_author::batch_id(&task).map(str::to_owned);
-        let fetch_author_avatar = author_batch.is_some() && !authors::has_avatar(&inner.db, &video);
         let telegram_input = if telegram {
             Some(parse_cache::telegram_source(&inner.db, &video)?)
         } else {
@@ -3590,6 +3588,9 @@ impl Core {
         task.revision += 1;
         publish(inner, task, &*self.emit)?;
         inner.downloads.insert(id.to_owned());
+        if author_batch.is_some() {
+            inner.author_detail = Some(id.to_owned());
+        }
         let active = inner.active.get_mut(id).unwrap();
         active.cancel = cancel;
         active.done = done_rx;
@@ -3604,6 +3605,9 @@ impl Core {
                         _ = cancellation.wait_for(|v| *v) => bail!("CANCELED"),
                     }
                 }
+                // Queued/waiting tasks may share an avatar committed by an earlier transfer.
+                let fetch_author_avatar = author_batch.is_some()
+                    && !authors::has_avatar(&core.inner.lock().unwrap().db, &video);
                 let runtime = core.runtime_directories();
                 let mut engine_params = runtime.params(json!({"input":video["canonical_url"],"profiles":profiles.as_ref(),
                     "resolver":video["resolver"].as_str().unwrap_or("yt-dlp"),
@@ -3623,6 +3627,9 @@ impl Core {
                 let mut transfer_rate = YoutubeTransferRate::default();
                 let youtube = matches!(video["platform"].as_str(), Some("youtube" | "bilibili"));
                 let progress = |mut event: Value| {
+                        // Validated download progress starts only after detail/identity validation.
+                        // Release API admission while this task keeps its global media slot.
+                        if author_batch.is_some() { core.finish_author_detail(&id); }
                         if event["reconnecting"].is_boolean() { core.telegram_connection_progress(&id, &event); return; }
                         if youtube { transfer_rate.update(&mut event, Instant::now()); }
                         if !cadence.should_emit(&event, Instant::now()) { return; }
@@ -3895,10 +3902,10 @@ impl Core {
                 committed
             }.await;
             if let Some(batch) = author_batch.as_deref() {
-                *core.author_download_finished.lock().unwrap() = Some(Instant::now());
                 if let Err(error) = &result {
                     core.pause_author_on_error(batch, error);
                 }
+                core.finish_author_detail(&id);
             }
             // Preserve an already committed success, including when staging cleanup fails.
             let completed = core

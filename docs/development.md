@@ -300,4 +300,6 @@ CMake 不在 PATH 时使用 `--cmake <绝对路径>`。构建沿用 `.local/sens
 
 `discard_download_task` 等待取消与资源回收后移除本地下载任务；替换下载恢复出的原完成记录不删除。`local_album_members` 返回仍在本地的原始成员索引，`save_album_image` 和 `delete_album_image` 使用同一索引定位。单张删除包含对应 Live Photo 视频，只删除经过清单校验的本地成员，保留下载记录、云端清单、远端文件及用户附加文件。任务在 `local_removed_images` 记录主动移除的成员，完整恢复时清空，不把主动移除误判为整本缺失。图集重下载仍可沿现有“释放本机空间”后“下载到本机”的整本恢复流程进行。
 
+作者批量媒体与普通任务共享 `max_downloads` 槽位；扫描保持互斥，详情入口串行，首个有效媒体进度释放详情入口后，下一详情至少等待 3.5 秒。失败和取消也释放入口，身份失效或限流先暂停批次再放行调度。回归为 `author_concurrency_` Rust 测试及既有作者扫描测试。
+
 `backup_operation_events` 保存状态、阶段与错误变化，按空间和素材查询；传输进度不逐采样写历史，每次实际传输开始仅记录一次。重试保留前次错误并记录新尝试。旧操作仅回填当前状态快照，不补造历史。专项回归：`cargo test --manifest-path src-tauri/Cargo.toml --locked --features desktop,probe --lib task_action_tests -- --test-threads=1`；浏览器使用 `tests/media-actions.browser.js` 与显式模拟 IPC 的 fixture，覆盖三个规定视口，不操作用户媒体。
