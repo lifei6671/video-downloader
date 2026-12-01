@@ -58,7 +58,7 @@ import { RetainedTaskPage, TaskList, taskListRows, type TaskView } from '@/compo
 import { TaskRow, labels, statusVariant } from '@/components/task-row';
 import { TaskStatusFilters, taskStatuses, type TaskStatusFilter } from '@/components/task-filters';
 import { VideoTranscriptDialog, useVideoTranscripts } from '@/components/video-transcript';
-import { previousDownload, duplicatePromptKey, sameDownloadVariant, sameReplacementVariant, taskSourceUrl, isPreparingDownload } from '@/lib/download-identity';
+import { previousDownload, duplicatePromptKey, sameDownloadIdentity, downloadSpec, taskSourceUrl, isPreparingDownload } from '@/lib/download-identity';
 import { FilenameSettings, type FilenamePreviewCache } from '@/components/filename-settings';
 import { DownloadConcurrency } from '@/components/download-concurrency';
 import { ResolveProgressCard, ResolveStage, PendingDownloadProgress } from '@/components/resolve-progress';
@@ -1011,9 +1011,14 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const [dismissedTaskErrorRevisions, setDismissedTaskErrorRevisions] = useState(() => new Map<string, number>());
   const [confirm, setConfirm] = useState<{task: Task; resetPreview: boolean; input: string} | null>(null);
   const [duplicate, setDuplicate] = useState<{task: Task; previous: Task; background?: boolean} | null>(null);
-  const duplicateCompleted = duplicate?.previous.status === 'completed';
-  const duplicateCanReplace = duplicateCompleted && !!duplicate?.task.video && !!duplicate.previous.video
-    && sameReplacementVariant(duplicate.previous.video, duplicate.task.video);
+  const duplicateTarget = duplicate && previousDownload(tasks, duplicate.task);
+  useEffect(() => {
+    if (duplicate && !duplicateTarget) setDuplicate(null);
+  }, [duplicate, duplicateTarget]);
+  const duplicateCompleted = duplicateTarget?.status === 'completed';
+  const duplicateCanReplace = duplicateCompleted && !!duplicateTarget?.path && !duplicateTarget.file_missing
+    && !!duplicate?.task.video && !!duplicateTarget.video
+    && sameDownloadIdentity(duplicateTarget.video, duplicate.task.video);
   const duplicateTrigger = useRef<{id: string; background: boolean} | null>(null);
   useEffect(() => { if (duplicate) duplicateTrigger.current = {id: duplicate.task.id, background: !!duplicate.background}; }, [duplicate]);
   const promptedDuplicates = useRef(new Set<string>());
@@ -1170,13 +1175,13 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   }, [current, author, tasks]);
   async function download(task: Task, background = true, consent?: Task) {
     const latest = tasksRef.current.find(t => t.id === task.id) ?? task;
-    const confirmDuplicate = !!consent && !!task.video && !!latest.video && sameDownloadVariant(task.video, latest.video);
+    const confirmDuplicate = !!consent && !!task.video && !!latest.video && duplicatePromptKey(task) === duplicatePromptKey(latest);
     task = latest;
     const previous = task.video && !confirmDuplicate && previousDownload(tasksRef.current, task);
     if (previous) { promptedDuplicates.current.add(duplicatePromptKey(task)); setDuplicate({task, previous, background}); return; }
     try {
       const replaceTaskId = confirmDuplicate && consent?.status === 'completed' && consent.video && task.video
-        && sameReplacementVariant(consent.video, task.video) ? consent.id : undefined;
+        && sameDownloadIdentity(consent.video, task.video) ? consent.id : undefined;
       const replaced = replaceTaskId ? tasksRef.current.find(t => t.id === replaceTaskId) ?? consent : undefined;
       const submitted = submittedInput.current;
       const source = submitted?.taskId === task.id ? submitted.value : task.video?.canonical_url ?? task.telegram_link ?? '';
@@ -1969,7 +1974,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     </div></div></main>
     <VideoTranscriptDialog client={videoTranscripts} tasks={tasks} assets={backup.assets} runtime={runtimeDependencies} />
     <TaskMediaDialog canDeleteAlbumImage={canDeleteAlbumImage} task={viewedTask} entry={mediaEntry} playable={viewPlaysVideo} preload={preload} coverOperations={coverOperations} removedIds={removedIds.current} adjacent={adjacentMedia} navigate={(previous, next) => setMediaEntry(current => current === previous ? next : current)} close={() => setMediaEntry(null)} fallbackFocus={() => taskListPage ? currentTaskList() : inputRef.current} />
-    <AlertDialog open={!!duplicate} onOpenChange={open => { if (!open && !busy) void run(declineDuplicate); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const candidates = document.querySelectorAll<HTMLButtonElement>('[data-download-task="' + duplicateTrigger.current?.id + '"]'); const button = Array.from(candidates).find(candidate => !candidate.disabled && !candidate.closest('[hidden]')); (button ?? (taskListPage ? currentTaskList() : inputRef.current) ?? document.querySelector<HTMLButtonElement>('[aria-current="page"]'))?.focus(); }); }}><AlertDialogHeader><AlertDialogTitle>{duplicateCompleted ? '该规格已下载过' : '该规格已有下载任务'}</AlertDialogTitle><AlertDialogDescription>{duplicateCanReplace ? '新文件校验通过后会替换原下载，沿用原任务。' : duplicateCompleted ? '历史记录的规格未知，继续下载会另存一份。' : '已有同规格的下载任务，再次下载会创建另一条任务。'}{duplicate?.previous.path && <span className="mt-2 block break-all">{displayPath(duplicate.previous.path)}</span>}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy} onClick={event=>{event.preventDefault();void run(declineDuplicate);}}>暂不下载</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy} onClick={event => { event.preventDefault(); const pending = duplicate; setDuplicate(null); if (pending) void run(() => download(pending.task, pending.background, pending.previous)); }}>{duplicateCompleted && !duplicateCanReplace ? '另存一份' : '重新下载'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={!!duplicate} onOpenChange={open => { if (!open && !busy) void run(declineDuplicate); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { const candidates = document.querySelectorAll<HTMLButtonElement>('[data-download-task="' + duplicateTrigger.current?.id + '"]'); const button = Array.from(candidates).find(candidate => !candidate.disabled && !candidate.closest('[hidden]')); (button ?? (taskListPage ? currentTaskList() : inputRef.current) ?? document.querySelector<HTMLButtonElement>('[aria-current="page"]'))?.focus(); }); }}><AlertDialogHeader><AlertDialogTitle>{duplicateCompleted ? '该作品已下载' : '该作品正在下载'}</AlertDialogTitle><AlertDialogDescription>{duplicateCompleted ? '新文件校验通过后替换原下载，保留原记录。' : '已有下载任务正在进行，完成后可覆盖。'}{duplicate&&duplicateTarget&&<span className="mt-2 grid gap-1"><span>已存在的规格：{downloadSpec(duplicateTarget)}</span><span>本次下载规格：{downloadSpec(duplicate.task)}</span></span>}{duplicateTarget?.path && <span className="mt-2 block break-all">{displayPath(duplicateTarget.path)}</span>}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy} onClick={event=>{event.preventDefault();void run(declineDuplicate);}}>取消</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy||!duplicateCanReplace} onClick={event => { event.preventDefault(); const pending = duplicate&&duplicateTarget?{...duplicate,previous:duplicateTarget}:null; setDuplicate(null); if (pending) void run(() => download(pending.task, pending.background, pending.previous)); }}>覆盖</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     <AlertDialog open={clearHistorySelection !== null} onOpenChange={open => { if (!open && !busy) setClearHistorySelection(null); }}><AlertDialogContent onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => { (clearHistoryTrigger.current && !clearHistoryTrigger.current.disabled ? clearHistoryTrigger.current : currentTaskList())?.focus({preventScroll: true}); }); }}><AlertDialogHeader><AlertDialogTitle>清理{clearHistorySelection?.label}下载记录？</AlertDialogTitle><AlertDialogDescription>仅清理当前分类及筛选范围内的 {clearHistorySelection?.ids.length ?? 0} 条记录。其他记录、本地文件和备份保留。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel size="sm" disabled={busy}>返回</AlertDialogCancel><AlertDialogAction size="sm" disabled={busy || clearHistorySelection === null} onClick={event => { event.preventDefault(); void run(async () => {
       if (!clearHistorySelection) return;
       const ids = await api.clearHistory(clearHistorySelection.ids, clearHistorySelection.status, clearHistorySelection.platform);

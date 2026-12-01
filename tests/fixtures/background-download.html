@@ -597,5 +597,25 @@ if (localCopyCase && scenario === 'visual-list-media-actions') {
     control.calls.push({type:'delete-image',id,index}); throw 'BACKUP_CHECKSUM_MISMATCH';
   };
 }
+const duplicateIdentityCase = new URLSearchParams(location.search).get('duplicateIdentityCase');
+if (duplicateIdentityCase) {
+  const requested = {...structuredClone(original), output_preset:'mp4_best', video:{...structuredClone(video),
+    platform:'douyin',video_id:'7635533187275496099',title:'本次作品',selected_format_id:'new-format',
+    output_preset:'mp4_best',width:1080,height:1920,
+    formats:[{format_id:'new-format',container:'mp4',codec:'h264',audio_codec:'aac',width:1080,height:1920}]}};
+  Object.assign(completed,{output_preset:'original',video:{...structuredClone(requested.video),title:'已存在的作品',
+    selected_format_id:'old-format',width:2160,height:3840,
+    formats:[{format_id:'old-format',container:'mp4',codec:'h265',width:2160,height:3840}]}});
+  delete completed.video.output_preset;
+  if (duplicateIdentityCase === 'other-platform') completed.video.platform = 'tiktok';
+  if (duplicateIdentityCase === 'other-id') completed.video.video_id = 'different-id';
+  if (duplicateIdentityCase === 'missing') completed.file_missing = true;
+  if (['queued','downloading','parsing'].includes(duplicateIdentityCase)) {
+    completed.status = duplicateIdentityCase; completed.path = null;
+  }
+  if (duplicateIdentityCase === 'webm') { completed.output_preset='webm_best';completed.video.output_preset='webm_best';completed.path='C:\\TestVideos\\previous.webm'; }
+  tasks=[requested,...(duplicateIdentityCase === 'race' ? [] : [structuredClone(completed)])];
+  if (duplicateIdentityCase === 'race') control.race=true;
+}
 await import('/src/main');
 </script></body></html>

@@ -963,7 +963,7 @@ async fn proxy_change_retries_same_download_and_user_cancel_still_stops_it() {
     app.shutdown().await;
 }
 #[tokio::test]
-async fn duplicate_telegram_in_progress_needs_confirmation_before_creating_another_transfer() {
+async fn duplicate_telegram_in_progress_blocks_parallel_copy_and_allows_completed_overwrite() {
     for queued in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let fixture = Arc::new(Fixture::default());
@@ -1004,14 +1004,16 @@ async fn duplicate_telegram_in_progress_needs_confirmation_before_creating_anoth
                 .unwrap()
                 .download_requested
         );
-        app.download(&second.id, true).unwrap();
+        assert_eq!(app.download(&second.id, true).unwrap_err().to_string(), "ALREADY_DOWNLOADED");
         blocker_gate.add_permits(1);
-        gate.add_permits(2);
+        gate.add_permits(1);
         let first = wait(&app, &first.id, Status::Completed).await;
-        let second = wait(&app, &second.id, Status::Completed).await;
-        assert_ne!(first.path, second.path);
-        assert_eq!(std::fs::read(first.path.unwrap()).unwrap(), body());
-        assert_eq!(std::fs::read(second.path.unwrap()).unwrap(), body());
+        app.submit_download(&second.id, true, Some(&first.id)).unwrap();
+        gate.add_permits(1);
+        let replaced = wait(&app, &first.id, Status::Completed).await;
+        assert_eq!(first.path, replaced.path);
+        assert_eq!(std::fs::read(replaced.path.unwrap()).unwrap(), body());
+        assert_eq!(app.list().iter().filter(|task| task.video.as_ref().is_some_and(|video| video["video_id"] == first.video.as_ref().unwrap()["video_id"])).count(), 1);
         app.shutdown().await;
     }
 }

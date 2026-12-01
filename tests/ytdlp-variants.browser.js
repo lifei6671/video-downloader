@@ -5,8 +5,8 @@ async page => {
   const input = page.locator('#video-input');
   const dialog = page.getByRole('alertdialog');
   const dismissDuplicate = async () => {
-    await dialog.getByRole('button',{name:'暂不下载',exact:true}).click();
-    await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-download-task'));
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
   };
   const parse = async scenario => {
     await page.goto(fixture + '?scenario=' + scenario);
@@ -23,10 +23,11 @@ async page => {
   };
   const download = () => page.getByRole('button',{name:'立即下载',exact:true}).click();
   await parse('variant');
-  await dialog.waitFor(); await dismissDuplicate();
-  await choose('3840');
-  check(!await dialog.isVisible(),'4K matched the previous 1080P record');
-  await download();
+  await dialog.waitFor();
+  await page.evaluate(async()=>{const q=window.backgroundTest;const chosen=await q.api.chooseFormat('next-1','2'.repeat(24));q.emit(chosen);});
+  await dialog.getByRole('button',{name:'覆盖',exact:true}).click();
+  await dialog.waitFor();
+  await dialog.getByRole('button',{name:'覆盖',exact:true}).click();
   check((await page.evaluate(()=>window.backgroundTest.calls)).find(c=>c.type==='download').format==='2'.repeat(24),'wrong selected variant submitted');
   await page.evaluate(()=>window.backgroundTest.progress({bytes:65536,total_bytes:null,total_bytes_estimate:131072,speed_bps:0,eta_seconds:2.5}));
   await page.getByText('预计剩余 3 秒',{exact:true}).waitFor();
@@ -39,19 +40,17 @@ async page => {
   await page.evaluate(()=>window.backgroundTest.progress({merging:true,speed_bps:null,eta_seconds:null}));
   await page.getByText('正在合并音视频…',{exact:true}).waitFor();
   await parse('variant');
-  await dialog.waitFor(); await dismissDuplicate();
-  await choose('3840'); await choose('1920'); await download();
+  await dialog.waitFor();
   await dialog.waitFor();
   check((await page.evaluate(()=>window.backgroundTest.calls)).every(c=>c.type!=='download'),'same variant bypassed confirmation');
   await parse('variant-missing'); await download();
   check(!await dialog.isVisible(),'missing file blocked redownload');
   await parse('variant-legacy');
   await dialog.waitFor();
-  check(await dialog.getByRole('button',{name:'另存一份',exact:true}).count()===1,'legacy unknown format offered destructive replacement');
+  check(await dialog.getByRole('button',{name:'覆盖',exact:true}).count()===1,'legacy output requires explicit overwrite');
   await dismissDuplicate();
-  await choose('3840'); await dialog.waitFor();
   await parse('variant-race'); await download(); await dialog.waitFor();
-  await dialog.getByRole('button',{name:'重新下载',exact:true}).click();
+  await dialog.getByRole('button',{name:'覆盖',exact:true}).click();
   check((await page.evaluate(()=>window.backgroundTest.calls)).filter(c=>c.type==='download').map(c=>c.confirm).join(',')==='false,true','backend race did not require confirmation');
   return {passed:true,cases:['format switch','exact duplicate','legacy','missing file','completion race','ETA','estimates','merging','three viewports']};
 }

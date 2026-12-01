@@ -194,33 +194,8 @@ fn file_missing(task: &Task) -> bool {
     })
 }
 
-fn same_download_variant(old: &Value, video: &Value) -> bool {
-    if video["kind"] != "image_album"
-        && old["output_preset"].as_str().filter(|v| *v != "original")
-            != video["output_preset"].as_str().filter(|v| *v != "original")
-    {
-        return false;
-    }
-    let old_kind = old["kind"].as_str().unwrap_or("video");
-    let kind = video["kind"].as_str().unwrap_or("video");
-    old["platform"] == video["platform"]
-        && old["video_id"] == video["video_id"]
-        && old_kind == kind
-        && (kind == "image_album" || video["platform"] == "telegram"
-            // Legacy records without a format represent an unspecified variant.
-            || old["selected_format_id"].as_str().is_none()
-            || video["selected_format_id"].as_str().is_none()
-            || old["selected_format_id"] == video["selected_format_id"])
-}
-
-fn same_replacement_variant(old: &Value, video: &Value) -> bool {
-    same_download_variant(old, video)
-        && (video["kind"] == "image_album"
-            || video["platform"] == "telegram"
-            || old["selected_format_id"]
-                .as_str()
-                .zip(video["selected_format_id"].as_str())
-                .is_some_and(|(old, new)| old == new))
+fn same_download_identity(old: &Value, video: &Value) -> bool {
+    old["platform"] == video["platform"] && old["video_id"] == video["video_id"]
 }
 
 fn previously_downloaded(tasks: &[Task], task: &Task) -> bool {
@@ -232,7 +207,7 @@ fn previously_downloaded(tasks: &[Task], task: &Task) -> bool {
                 && old
                     .video
                     .as_ref()
-                    .is_some_and(|v| same_download_variant(v, video))
+                    .is_some_and(|v| same_download_identity(v, video))
         })
     })
 }
@@ -3132,15 +3107,18 @@ impl Core {
                     .video
                     .as_ref()
                     .zip(task.video.as_ref())
-                    .is_some_and(|(old, video)| same_download_variant(old, video))
+                    .is_some_and(|(old, video)| same_download_identity(old, video))
         };
         let in_progress = inner.tasks.iter().filter(matches).any(download_in_progress);
+        if in_progress {
+            bail!("ALREADY_DOWNLOADED");
+        }
         let completed = |old: &&Task| old.status == Status::Completed && !file_missing(old);
         let replaceable = |old: &&Task| {
             old.video
                 .as_ref()
                 .zip(task.video.as_ref())
-                .is_some_and(|(old, video)| same_replacement_variant(old, video))
+                .is_some_and(|(old, video)| same_download_identity(old, video))
         };
         let original = if let Some(replace_id) = replace_task_id {
             if !confirm_duplicate {
@@ -3164,8 +3142,7 @@ impl Core {
             Some(original.clone())
         } else {
             let mut completed = inner.tasks.iter().filter(matches).filter(completed);
-            if completed.clone().any(|old| replaceable(&old))
-                || (!confirm_duplicate && (in_progress || completed.next().is_some()))
+            if completed.next().is_some()
             {
                 bail!("ALREADY_DOWNLOADED");
             }
@@ -6115,7 +6092,7 @@ mod tests {
         };
         assert_eq!(ready.status, Status::Ready);
         assert_eq!(ready.output_preset, OutputPreset::Original);
-        assert!(same_download_variant(
+        assert!(same_download_identity(
             done.video.as_ref().unwrap(),
             ready.video.as_ref().unwrap()
         ));
@@ -8331,7 +8308,7 @@ mod tests {
         let ready = wait(&app, &second.id, Status::Ready).await;
         assert!(previously_downloaded(&app.list(), &ready));
         let different = app.choose_format(&second.id, &"2".repeat(24)).unwrap();
-        assert!(!previously_downloaded(&app.list(), &different));
+        assert!(previously_downloaded(&app.list(), &different));
         let mut legacy = original.clone();
         legacy.video.as_mut().unwrap()["selected_format_id"] = Value::Null;
         assert!(previously_downloaded(&[legacy], &different));
@@ -8344,7 +8321,9 @@ mod tests {
         drop(app);
         let app = core(root.path());
         let restored = app.list().into_iter().find(|t| t.id == second.id).unwrap();
-        assert!(!previously_downloaded(&app.list(), &restored));
+        assert!(previously_downloaded(&app.list(), &restored));
+        // Only a missing local copy permits a fresh, unconfirmed request.
+        std::fs::remove_file(original.path.as_ref().unwrap()).unwrap();
         let one = app.clone();
         let two = app.clone();
         let id_one = second.id.clone();
@@ -8364,8 +8343,9 @@ mod tests {
             app.download(&third.id, false).unwrap_err().to_string(),
             "ALREADY_DOWNLOADED"
         );
-        std::fs::remove_file(original.path.unwrap()).unwrap();
-        // The other completed format must not block this exact, now-missing variant.
+        let completed = app.list().into_iter().find(|task| task.id == second.id).unwrap();
+        std::fs::remove_file(completed.path.unwrap()).unwrap();
+        // No completed local copy remains, regardless of the previously selected source.
         app.download(&third.id, false).unwrap();
         wait(&app, &third.id, Status::Completed).await;
         app.shutdown().await;
@@ -8377,19 +8357,19 @@ mod tests {
             json!({"platform":"douyin","video_id":"123","kind":"video","selected_format_id":"a"});
         let mut other = video.clone();
         other["selected_format_id"] = "b".into();
-        assert!(!same_download_variant(&video, &other));
+        assert!(same_download_identity(&video, &other));
         other["kind"] = "image_album".into();
-        assert!(!same_download_variant(&video, &other));
+        assert!(same_download_identity(&video, &other));
         let mut album = other.clone();
         album["selected_format_id"] = Value::Null;
-        assert!(same_download_variant(&album, &other));
+        assert!(same_download_identity(&album, &other));
         other["platform"] = "telegram".into();
         other["kind"] = "video".into();
         let mut original = other.clone();
         original["selected_format_id"] = Value::Null;
-        assert!(same_download_variant(&original, &other));
+        assert!(same_download_identity(&original, &other));
         original["video_id"] = "124".into();
-        assert!(!same_download_variant(&original, &other));
+        assert!(!same_download_identity(&original, &other));
     }
 
     #[tokio::test]

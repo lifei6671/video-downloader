@@ -193,34 +193,34 @@ async fn redownload_rollback_failure_is_retained_even_when_canceling() {
 }
 
 #[tokio::test]
-async fn redownload_unknown_legacy_format_requires_a_separate_file() {
+async fn redownload_legacy_and_different_formats_require_explicit_overwrite_target() {
     let root = tempfile::tempdir().unwrap();
     let app = core(root.path());
     let task = app.resolve("valid".into()).unwrap();
     wait(&app, &task.id, Status::Ready).await;
     app.download(&task.id, false).unwrap();
     let mut original = wait(&app, &task.id, Status::Completed).await;
+    original.video.as_mut().unwrap().as_object_mut().unwrap().remove("output_preset");
     original.video.as_mut().unwrap()["selected_format_id"] = Value::Null;
     publish(&mut app.inner.lock().unwrap(), original.clone(), &*app.emit).unwrap();
     let preview = app.resolve("valid".into()).unwrap();
     wait(&app, &preview.id, Status::Ready).await;
     app.choose_format(&preview.id, &"2".repeat(24)).unwrap();
-    assert_eq!(
-        app.submit_download(&preview.id, true, Some(&original.id))
-            .unwrap_err()
-            .to_string(),
-        "ALREADY_DOWNLOADED"
-    );
-    app.download(&preview.id, true).unwrap();
-    let copied = wait(&app, &preview.id, Status::Completed).await;
-    assert_ne!(copied.path, original.path);
+    for confirmed in [false, true] {
+        assert_eq!(app.download(&preview.id, confirmed).unwrap_err().to_string(), "ALREADY_DOWNLOADED");
+    }
+    app.submit_download(&preview.id, true, Some(&original.id)).unwrap();
+    let replaced = wait(&app, &original.id, Status::Completed).await;
+    assert_eq!(replaced.path, original.path);
+    assert_eq!(replaced.insertion_id, original.insertion_id);
+    assert_eq!(replaced.video.as_ref().unwrap()["selected_format_id"], "2".repeat(24));
+    assert_eq!(app.list().len(), 1);
     assert!(original.path.unwrap().is_file());
-    assert_eq!(app.list().len(), 2);
     app.shutdown().await;
 }
 
 #[test]
-fn duplicate_in_progress_only_matches_submitted_same_identity_and_variant() {
+fn duplicate_in_progress_matches_identity_regardless_of_variant() {
     let candidate: Task = serde_json::from_value(json!({
         "id":"candidate","revision":1,"status":"ready",
         "video":{"platform":"douyin","video_id":"42","kind":"video","selected_format_id":"a"},
@@ -235,7 +235,7 @@ fn duplicate_in_progress_only_matches_submitted_same_identity_and_variant() {
         existing.download_requested = true;
         assert!(previously_downloaded(&[existing.clone()], &candidate));
         existing.video.as_mut().unwrap()["selected_format_id"] = "b".into();
-        assert!(!previously_downloaded(&[existing.clone()], &candidate));
+        assert!(previously_downloaded(&[existing.clone()], &candidate));
         existing.video.as_mut().unwrap()["selected_format_id"] = "a".into();
         existing.video.as_mut().unwrap()["video_id"] = "43".into();
         assert!(!previously_downloaded(&[existing], &candidate));
@@ -286,28 +286,12 @@ async fn duplicate_in_progress_queued_and_downloading_require_explicit_confirmat
         let rejected = app.list().into_iter().find(|t| t.id == second.id).unwrap();
         assert_eq!(rejected.status, Status::Ready);
         assert!(!rejected.download_requested);
-        app.download(&second.id, true).unwrap();
-        assert_eq!(
-            app.list()
-                .iter()
-                .filter(|t| {
-                    matches!(t.status, Status::Queued | Status::Downloading)
-                        && t.video.as_ref().is_some_and(|v| v["video_id"] == "8920")
-                })
-                .count(),
-            2
-        );
-        if queued {
-            release(root.path(), "8910");
-        }
+        assert_eq!(app.download(&second.id, true).unwrap_err().to_string(), "ALREADY_DOWNLOADED");
+        assert_eq!(app.list().iter().filter(|t| t.download_requested && t.video.as_ref().is_some_and(|v| v["video_id"] == "8920")).count(), 1);
+        if queued { release(root.path(), "8910"); }
         release(root.path(), "8920");
-        let first = wait(&app, &first.id, Status::Completed).await;
-        let second = wait(&app, &second.id, Status::Completed).await;
-        assert_ne!(first.path, second.path);
-        assert_eq!(
-            std::fs::read(first.path.unwrap()).unwrap(),
-            std::fs::read(second.path.unwrap()).unwrap()
-        );
+        wait(&app, &first.id, Status::Completed).await;
+        assert_eq!(app.list().iter().find(|task|task.id==second.id).unwrap().status, Status::Ready);
         app.shutdown().await;
     }
 }
