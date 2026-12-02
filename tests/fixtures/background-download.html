@@ -3,6 +3,9 @@
 <body><div id="root"></div><script type="module">
 // Explicit browser-only mock of IPC. No download, login or platform request occurs.
 import {api} from '/src/api';
+api.availableUpdate=async()=>null;
+api.subscribeAvailableUpdate=async()=>()=>{};
+api.launchAtStartup=async()=>false;
 const scenario = new URLSearchParams(location.search).get('scenario') || 'telegram';
 const sourcePlatform = ['author-missing','author-broken','author-results','author-preview-only'].includes(scenario) ? 'douyin' : scenario.replace('cached-cover-', '').replace('author-', '');
 const platform = ['douyin','tiktok','youtube'].includes(sourcePlatform) ? sourcePlatform : scenario === 'album' ? 'douyin' : 'telegram';

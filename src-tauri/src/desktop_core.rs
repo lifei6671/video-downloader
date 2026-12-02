@@ -1786,16 +1786,19 @@ impl Core {
         receive.await.context("ENGINE_UNAVAILABLE")?
     }
     pub fn cover(&self, id: &str) -> Result<Vec<u8>> {
-        let inner = self.inner.lock().unwrap();
-        let task = inner
-            .tasks
-            .iter()
-            .find(|t| t.id == id)
-            .context("TASK_NOT_FOUND")?;
-        if task.cover_path.is_none() && task.cover_cached {
-            return parse_cache::cover(&inner.db, task.video.as_ref().context("FILE_MISSING")?);
-        }
-        crate::files::read_cover(task.cover_path.as_deref().context("FILE_MISSING")?)
+        let path = {
+            let inner = self.inner.lock().unwrap();
+            let task = inner
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .context("TASK_NOT_FOUND")?;
+            if task.cover_path.is_none() && task.cover_cached {
+                return parse_cache::cover(&inner.db, task.video.as_ref().context("FILE_MISSING")?);
+            }
+            task.cover_path.clone().context("FILE_MISSING")?
+        };
+        crate::files::read_cover(&path)
     }
     pub fn author_avatar(&self, id: &str) -> Result<Vec<u8>> {
         let inner = self.inner.lock().unwrap();
@@ -2977,6 +2980,26 @@ impl Core {
             .context("DATABASE_ERROR")?;
         inner.settings.max_downloads = value;
         self.dispatch(&mut inner);
+        Ok(inner.settings.clone())
+    }
+
+    pub fn set_general_preferences(
+        &self,
+        close_to_tray: Option<bool>,
+        auto_update: Option<bool>,
+    ) -> Result<Settings> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.closing {
+            bail!("TASK_BUSY");
+        }
+        let general = settings::GeneralSettings {
+            close_to_tray: close_to_tray.unwrap_or(inner.settings.general.close_to_tray),
+            auto_update: auto_update.unwrap_or(inner.settings.general.auto_update),
+        };
+        inner.db.execute("INSERT INTO general_preferences(id,close_to_tray,auto_update) VALUES(1,?1,?2)
+            ON CONFLICT(id) DO UPDATE SET close_to_tray=excluded.close_to_tray,auto_update=excluded.auto_update",
+            rusqlite::params![general.close_to_tray, general.auto_update]).context("DATABASE_ERROR")?;
+        inner.settings.general = general;
         Ok(inner.settings.clone())
     }
 
@@ -7110,6 +7133,45 @@ mod tests {
         assert!(!root.path().join("new.mp4").exists());
         assert!(source.exists());
     }
+    #[tokio::test]
+    async fn general_preferences_persist_partial_updates_without_changing_download_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        assert_eq!(app.settings().general, settings::GeneralSettings::default());
+        app.set_filename_template("{platform}/{link_id}".into())
+            .unwrap();
+        let directory = app.settings().download_directory;
+        app.set_general_preferences(Some(false), None).unwrap();
+        let updated = app.set_general_preferences(None, Some(true)).unwrap();
+        assert!(!updated.general.close_to_tray);
+        assert!(updated.general.auto_update);
+        app.shutdown().await;
+        drop(app);
+        let app = core(root.path());
+        let restored = app.settings();
+        assert_eq!(restored.general, updated.general);
+        assert_eq!(restored.download_directory, directory);
+        assert_eq!(restored.filename_template, "{platform}/{link_id}");
+        app.shutdown().await;
+        assert!(app
+            .set_general_preferences(Some(true), Some(false))
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn general_preferences_failed_save_keeps_effective_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        app.inner.lock().unwrap().db.execute_batch(
+            "CREATE TRIGGER reject_general BEFORE INSERT ON general_preferences BEGIN SELECT RAISE(ABORT, 'fixture'); END;"
+        ).unwrap();
+        assert!(app
+            .set_general_preferences(Some(false), Some(true))
+            .is_err());
+        assert_eq!(app.settings().general, settings::GeneralSettings::default());
+        app.shutdown().await;
+    }
+
     async fn enqueue(app: &Arc<Core>, video_id: &str) -> Task {
         let task = app.resolve(format!("hold:{video_id}")).unwrap();
         wait(app, &task.id, Status::Ready).await;

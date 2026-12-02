@@ -34,8 +34,8 @@ export function SettingsDialog({open,onClose,section,onSectionChange,categories,
   const results=categories.filter(item=>`${item.label} ${item.description}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   return <Dialog.Root open={open} modal={false} onOpenChange={value=>{if(!value&&open)onClose();}}>
     <Dialog.Portal forceMount>
-      <div className="settings-dialog-scrim" hidden={!open} data-windows-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined}/>
-      <Dialog.Content forceMount ref={attachDialog} className="settings-dialog" data-windows-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined} aria-describedby={undefined} aria-hidden={!open||undefined} inert={!open} onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()} onEscapeKeyDown={event=>{if(event.isComposing||(event.target instanceof Element&&event.target.closest('.backup-space-name-editor')))event.preventDefault();}} onInteractOutside={event=>{if(open)event.preventDefault();}}>
+      <div className="settings-dialog-scrim" hidden={!open} data-desktop-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined}/>
+      <Dialog.Content forceMount ref={attachDialog} className="settings-dialog" data-desktop-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined} aria-describedby={undefined} aria-hidden={!open||undefined} inert={!open} onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()} onEscapeKeyDown={event=>{if(event.isComposing||(event.target instanceof Element&&event.target.closest('.backup-space-name-editor')))event.preventDefault();}} onInteractOutside={event=>{if(open)event.preventDefault();}}>
         <header className="settings-dialog-header"><Dialog.Title asChild><h1 ref={heading} tabIndex={-1}>设置</h1></Dialog.Title>
           <Tooltip><TooltipTrigger asChild><Dialog.Close asChild><Button type="button" variant="ghost" size="icon" aria-label="关闭设置"><X/></Button></Dialog.Close></TooltipTrigger><TooltipContent>关闭设置</TooltipContent></Tooltip>
         </header>

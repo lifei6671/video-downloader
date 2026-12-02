@@ -96,3 +96,5 @@
 - [多设备同步使用与维护](multi-device-sync-operations.md)：空间、冲突、删除、v1 升级与隔离验证；[本轮记录](r2-sync-validation.md)。
 
 - [失败详情与输入校验验收](2026-11-30-failure-detail-input-validation.md)
+
+- [通用设置与侧栏更新提醒验证](2026-12-01-general-settings-validation.md)

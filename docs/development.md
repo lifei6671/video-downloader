@@ -51,6 +51,8 @@ open src-tauri/target/release/bundle/macos/映取.app
 
 `tauri.macos.conf.json` 自动合并，声明最低 macOS 13.3，以匹配现有 Tailwind 4 的 Safari/WebKit 16.4 要求；13.3 实机兼容性仍待验证。依据：[Tailwind 浏览器要求](https://tailwindcss.com/docs/compatibility)、[WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)。Apple Silicon 本机证据及剩余验收见 [macOS 验证记录](macos-validation.md)。
 
+主窗口在 macOS 使用 Overlay 标题栏并保留系统红黄绿按钮，网页预留40px标题栏及左侧78px按钮区域。窗口创建时注入平台标识，不根据浏览器 UA 判断系统。启动 `npm run dev` 后，在现有 Playwright CLI 的独立会话打开 `http://127.0.0.1:1420/tests/fixtures/background-download.html?scenario=visual-list`，执行 `playwright-cli --session <会话名> run-code --filename tests/macos-window.browser.js`，覆盖三个设计视口、侧栏键盘、Cmd+K、设置、访达菜单、流式播放及启动失败。该用例只模拟 IPC；原生红黄绿按钮、全屏、菜单栏、Dock 和退出需另用独立 identifier 的应用验证，不能使用日常资料库。
+
 开发依赖锁文件包含平台标记：`macholib` 只在 macOS 安装，`pefile` / `pywin32-ctypes` 只在 Windows 安装。更新锁文件使用 `uv pip compile --universal python-engine/requirements-dev.in -o python-engine/requirements-dev.txt`，避免再次生成只适用当前主机的清单。
 
 ## 真实下载验证
@@ -123,6 +125,8 @@ Windows 桌面主程序的 Debug 和 Release 构建均使用 GUI 子系统，启
 
 下载任务列表的封面支持右键“保存封面”，通过系统另存为对话框选择位置；无可用封面时禁用，取消不写文件。原样导出缓存或旧版本地封面字节，默认文件名为 `平台_作品ID.cover.实际图片扩展名`，不转码或重新请求平台；图集导出当前显示的第一张图片。保存操作不改变任务、封面缓存或原下载文件。浏览器回归为 `tests/cover-save.browser.js` 与隔离的 `tests/fixtures/cover-save.html`。
 
+本地封面与图集图片的 Tauri 读取命令在后台阻塞线程执行；封面 Core 全局锁在取出文件路径后释放，文件读取不占用窗口主线程。封面和图集另存为沿用相同读取方式，取消仍不写文件。回归使用 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib cover_export_preserves_cached_legacy_and_album_bytes_and_real_format -- --test-threads=1`，并单独复验原生已完成列表和保存对话框。
+
 同一右键菜单提供“复制封面”：通过浏览器解码已加载图片，保留原始像素尺寸，将 RGBA 图片经现有原生剪贴板插件写入系统剪贴板；不复制 URL 或文件路径，不新增解码依赖。无图时禁用，复制或保存进行时禁用重复操作，失败显示提示。单击封面（或键盘 Enter/Space）通过现有 Dialog 展示大图，复用同一图片 URL，保持比例并限制在窗口内；可通过关闭按钮、遮罩或 Esc 关闭并恢复焦点。图集使用首图。浏览器回归见 `tests/cover-copy-preview.browser.js`；原生 RGBA 参数校验测试在 `desktop.rs`，不读写系统剪贴板。
 
 “查看图集”弹窗按当前图片实际比例自适应宽高，尺寸缺失时在解码后修正；切换图片同步调整，原有首页舞台高度保留。启动 `npm run dev`，用现有 Playwright CLI 打开 `tests/fixtures/background-download.html?scenario=visual-album-sizing` 并执行 `tests/album-sizing.browser.js`，覆盖三个设计视口下的横图、竖图、方图、长图、未知尺寸、圆点键盘操作、重复选择与关闭焦点恢复。
@@ -180,7 +184,7 @@ git push --atomic origin master v1.3.0
 
 三个构建全部成功后，使用仓库自带 `GITHUB_TOKEN` 创建草稿、上传 Windows NSIS `.exe`、两种 macOS `.dmg` 和静态更新清单 `update.json`，随后公开 Release。创建时通过 `--notes-from-tag` 将附注标签中的 Markdown 原样作为 Release 正文，软件“检查更新”从清单读取同一份 Markdown 正文；不再自动生成仅含提交记录的说明。务必使用附注标签，轻量标签会退回到提交信息。构建失败不发布；已有同名 Release 不覆盖。若上传中断留下草稿，先检查并删除该草稿，再重跑失败的发布 job。Actions artifacts 保留 14 天。仓库/组织策略须允许该 workflow 的 `contents: write`，无需新增发布 Token。
 
-`scripts/generate_update_manifest.py <tag> <安装包目录>` 在发布 job 中、安装包重命名完成后生成 `update.json`。脚本要求该版本的三平台安装包各一份、文件非空且不超过 1 GiB，读取 `docs/releases/<tag>.md`，从实际文件计算大小与 SHA-256，不依赖 GitHub API 元数据。客户端读取 `/releases/latest/download/update.json`；下载前读取已选 tag 的同名清单，保留版本、域名、大小、摘要和取消校验。旧版客户端仍可通过既有 API 获取新 Release。首次按新流程发布前，旧 Release 没有清单，预览会显示“更新信息暂不可用”，并保留发行页入口；不回退到匿名 API。GitHub 静态下载仍需网络可达，403 与 429 分别展示拒绝访问和请求过于频繁。
+`scripts/generate_update_manifest.py <tag> <安装包目录>` 在发布 job 中、安装包重命名完成后生成 `update.json`。脚本要求该版本的三平台安装包各一份、文件非空且不超过 1 GiB，读取 `docs/releases/<tag>.md`，从实际文件计算大小与 SHA-256，不依赖 GitHub API 元数据。客户端读取 `/releases/latest/download/update.json`；下载前读取已选 tag 的同名清单，保留版本、域名、大小、摘要和取消校验。 本次运行中已检查的更新按发行 tag 保留，手动或自动检查发现 B 不会使提醒或已打开弹窗中的 A 失去下载资格；同 tag 的新检查替换该 tag 的信息。未检查过的 tag 仍返回 `UPDATE_CHECK_REQUIRED`，重启后仍须重新检查。旧版客户端仍可通过既有 API 获取新 Release。首次按新流程发布前，旧 Release 没有清单，预览会显示“更新信息暂不可用”，并保留发行页入口；不回退到匿名 API。GitHub 静态下载仍需网络可达，403 与 429 分别展示拒绝访问和请求过于频繁。
 
 三个构建 job 在打包后、上传前分别为 Windows `.exe`、macOS Intel `.dmg` 和 macOS Apple Silicon `.dmg` 生成 SLSA 构建证明。证明由 GitHub 保存，任一平台签发失败都会阻止发布。发布时重命名不改变文件摘要。下载后可用 `gh attestation verify <安装包路径> --repo lifei6671/video-downloader --signer-workflow lifei6671/video-downloader/.github/workflows/release.yml --source-ref refs/tags/<发布标签>` 验证文件与发布工作流和标签的关联。
 
@@ -196,11 +200,13 @@ git push --atomic origin master v1.3.0
 
 ## 更新安装包缓存
 
+更新版本一致性回归：`cargo test --locked --manifest-path src-tauri/Cargo.toml --lib update_download::tests -- --test-threads=1` 覆盖自动提醒 A 后手动检查到 B、弹窗展示 A 时自动检查到 B，以及未经检查的版本拒绝、取消和完整性校验；`updates::tests` 继续验证发行清单。两个 A/B 场景只运行隔离状态与下载准入，不访问真实发行服务。
+
 安装包缓存在应用数据目录的 `updates/`。应用启动及更新包校验、保存成功后自动清理，只保留缓存中语义版本最高的一份。相同版本优先保留当前刚下载的文件，启动时则按文件修改时间选择。清理仅匹配本应用生成的 `UUID-<安装包文件名>` 普通文件，同时识别新旧安装包命名。不递归清理目录、不跟随符号链接、不删除其他文件或进行中的 `.part`。下载失败或取消时保留之前的完整包；如已存在更高版本缓存，不提供被清理的较低版本安装包，提示重新检查更新。Windows 文件被占用时记录诊断，继续清理其他旧包，下次启动或下载成功后再尝试。
 
 ## 系统托盘与单实例
 
-关闭主窗口会隐藏到系统托盘，已开始的解析和下载继续运行。左键点击托盘图标或选择“显示窗口”可恢复主窗口；“退出映取”先停止队列、取消并等待引擎进程回收，再退出。重复启动应用会显示、还原并聚焦已有窗口，不再打开第二个应用实例。macOS 点击 Dock 图标也会恢复窗口；这里的单实例指桌面应用，WebView 和下载引擎仍可拥有自己的辅助进程。
+默认关闭主窗口会隐藏到系统托盘或 macOS 菜单栏，已开始的解析和下载继续运行；关闭通用设置中的后台运行选项后，关闭窗口会正常退出。Windows 左键点击托盘图标直接恢复主窗口，macOS 左键打开菜单，通过“显示窗口”恢复；两平台“退出映取”均先停止队列、取消并等待引擎进程回收，再退出。重复启动应用会显示、还原并聚焦已有窗口，不再打开第二个应用实例。macOS 点击 Dock 图标也会恢复窗口，通用设置使用“登录时启动”和“关闭窗口后保持后台运行”文案；这里的单实例指桌面应用，WebView 和下载引擎仍可拥有自己的辅助进程。
 
 ## 解析模块同步与补丁升级
 

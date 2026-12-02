@@ -9,6 +9,7 @@ use tauri::{
     webview::PageLoadEvent,
     Emitter, Manager, State, WebviewWindowBuilder,
 };
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -739,6 +740,54 @@ async fn get_settings(app: tauri::AppHandle) -> Result<Settings, &'static str> {
         .map_err(|_| "DATABASE_ERROR")
 }
 #[tauri::command]
+async fn get_launch_at_startup(app: tauri::AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.autolaunch().is_enabled().map_err(|error| {
+            eprintln!("Unable to read autostart: {error}");
+            "AUTOSTART_READ_FAILED".to_string()
+        })
+    })
+    .await
+    .map_err(|_| "AUTOSTART_READ_FAILED".to_string())?
+}
+#[tauri::command]
+async fn set_launch_at_startup(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let manager = app.autolaunch();
+        (if enabled {
+            manager.enable()
+        } else {
+            manager.disable()
+        })
+        .map_err(|error| {
+            eprintln!("Unable to change autostart: {error}");
+            "AUTOSTART_SAVE_FAILED".to_string()
+        })?;
+        manager
+            .is_enabled()
+            .map_err(|_| "AUTOSTART_READ_FAILED".to_string())
+    })
+    .await
+    .map_err(|_| "AUTOSTART_SAVE_FAILED".to_string())?
+}
+#[tauri::command]
+fn set_general_preferences(
+    core: State<AppCore>,
+    downloads: State<Arc<UpdateDownloads>>,
+    close_to_tray: Option<bool>,
+    auto_update: Option<bool>,
+) -> Result<Settings, String> {
+    let settings = core
+        .set_general_preferences(close_to_tray, auto_update)
+        .map_err(error)?;
+    downloads.set_automatic(settings.general.auto_update);
+    Ok(settings)
+}
+#[tauri::command]
+fn get_available_update(downloads: State<Arc<UpdateDownloads>>) -> Option<UpdateCheck> {
+    downloads.available()
+}
+#[tauri::command]
 fn read_clipboard_text(app: tauri::AppHandle) -> Result<String, String> {
     app.clipboard()
         .read_text()
@@ -811,8 +860,11 @@ fn get_profile_proxy(core: State<AppCore>, platform: String) -> Result<Option<St
     core.proxy(&platform).map_err(error)
 }
 #[tauri::command]
-fn get_task_cover(core: State<AppCore>, task_id: String) -> Result<Vec<u8>, String> {
-    core.cover(&task_id).map_err(error)
+async fn get_task_cover(core: State<'_, AppCore>, task_id: String) -> Result<Vec<u8>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.cover(&task_id).map_err(error))
+        .await
+        .map_err(|_| "IO_ERROR".to_string())?
 }
 #[tauri::command]
 fn get_author_avatar(core: State<AppCore>, task_id: String) -> Result<Vec<u8>, String> {
@@ -824,7 +876,12 @@ async fn save_task_cover(
     core: State<'_, AppCore>,
     task_id: String,
 ) -> Result<bool, String> {
-    let (filename, body) = core.export_cover(&task_id).map_err(error)?;
+    let reader = core.inner().clone();
+    let (filename, body) = tauri::async_runtime::spawn_blocking(move || {
+        reader.export_cover(&task_id).map_err(error)
+    })
+    .await
+    .map_err(|_| "IO_ERROR".to_string())??;
     let extension = filename.rsplit('.').next().unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -844,8 +901,15 @@ async fn save_task_cover(
     Ok(true)
 }
 #[tauri::command]
-fn get_task_image(core: State<AppCore>, task_id: String, index: usize) -> Result<Vec<u8>, String> {
-    core.image(&task_id, index).map_err(error)
+async fn get_task_image(
+    core: State<'_, AppCore>,
+    task_id: String,
+    index: usize,
+) -> Result<Vec<u8>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.image(&task_id, index).map_err(error))
+        .await
+        .map_err(|_| "IO_ERROR".to_string())?
 }
 #[tauri::command]
 fn local_album_members(core: State<AppCore>, task_id: String) -> Result<Vec<usize>, String> {
@@ -857,7 +921,12 @@ async fn delete_album_image(core: State<'_, AppCore>, task_id: String, index: us
 }
 #[tauri::command]
 async fn save_album_image(app: tauri::AppHandle, core: State<'_, AppCore>, task_id: String, index: usize) -> Result<bool, String> {
-    let (filename, body) = core.export_album_image(&task_id, index).map_err(error)?;
+    let reader = core.inner().clone();
+    let (filename, body) = tauri::async_runtime::spawn_blocking(move || {
+        reader.export_album_image(&task_id, index).map_err(error)
+    })
+    .await
+    .map_err(|_| "IO_ERROR".to_string())??;
     let extension = filename.rsplit('.').next().ok_or("INVALID_MEDIA_CONTENT")?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title("图片另存为").set_file_name(&filename)
@@ -1363,8 +1432,15 @@ fn start_desktop(app: &tauri::AppHandle) {
                         .is_some_and(|window| window.is_focused().unwrap_or(false));
                     core.set_backup_foreground(focused);
                     handle.manage(core.clone());
-                    handle.manage(updates);
+                    handle.manage(updates.clone());
                     if !lifecycle.exiting.load(Ordering::SeqCst) {
+                        let update_handle = handle.clone();
+                        let automatic = core.settings().general.auto_update;
+                        tauri::async_runtime::spawn(async move {
+                            updates.start_automatic(automatic, move |update| {
+                                let _ = update_handle.emit("update_available", update);
+                            });
+                        });
                         let backup_core = core.clone();
                         tauri::async_runtime::spawn(async move {
                             backup_core.start_backup_service();
@@ -1440,6 +1516,7 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .on_page_load(|webview, page| {
@@ -1470,13 +1547,17 @@ fn main() {
                 )
                 .tooltip("映取")
                 .menu(&menu)
-                .show_menu_on_left_click(false)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
                     "quit" => request_exit(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
+                    // macOS opens the status menu; Windows restores the window directly.
+                    if cfg!(target_os = "macos") {
+                        return;
+                    }
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -1499,7 +1580,14 @@ fn main() {
             #[cfg(target_os = "windows")]
             let window = window
                 .decorations(false)
-                .initialization_script("window.__YINGQU_CUSTOM_TITLEBAR__ = true;");
+                .initialization_script("window.__YINGQU_CUSTOM_TITLEBAR__ = true; window.__YINGQU_PLATFORM__ = 'windows';");
+            #[cfg(target_os = "macos")]
+            let window = window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                // Wry's vertical inset controls the native titlebar container height.
+                .traffic_light_position(tauri::LogicalPosition::new(14.0, 22.0))
+                .initialization_script("window.__YINGQU_CUSTOM_TITLEBAR__ = true; window.__YINGQU_PLATFORM__ = 'macos';");
             window.build()?;
             Ok(())
         })
@@ -1566,6 +1654,10 @@ fn main() {
             export_video_transcript,
             list_tasks,
             get_settings,
+            get_launch_at_startup,
+            set_launch_at_startup,
+            set_general_preferences,
+            get_available_update,
             read_clipboard_text,
             read_clipboard_link,
             set_download_preferences,
@@ -1626,6 +1718,13 @@ fn main() {
                 ..
             } if label == "main" => {
                 api.prevent_close();
+                if app
+                    .try_state::<AppCore>()
+                    .is_some_and(|core| !core.settings().general.close_to_tray)
+                {
+                    request_exit(app);
+                    return;
+                }
                 if let Some(core) = app.try_state::<AppCore>() {
                     core.set_backup_foreground(false);
                 }

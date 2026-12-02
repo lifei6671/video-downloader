@@ -48,12 +48,28 @@ pub struct Profile {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
+    pub general: GeneralSettings,
     pub output_preset: crate::download_options::OutputPreset,
     pub clipboard_monitor: bool,
     pub download_directory: PathBuf,
     pub filename_template: String,
     pub max_downloads: u8,
     pub profiles: Vec<Profile>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GeneralSettings {
+    pub close_to_tray: bool,
+    pub auto_update: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            auto_update: false,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -244,6 +260,27 @@ pub fn load(db: &Connection, default_directory: PathBuf) -> Result<Settings> {
     let tx = db.unchecked_transaction().context("DATABASE_ERROR")?;
     init(&tx)?;
     tx.commit().context("DATABASE_ERROR")?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS general_preferences (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        close_to_tray INTEGER NOT NULL CHECK(close_to_tray IN (0,1)),
+        auto_update INTEGER NOT NULL CHECK(auto_update IN (0,1)))",
+    )
+    .context("DATABASE_ERROR")?;
+    let general = db
+        .query_row(
+            "SELECT close_to_tray,auto_update FROM general_preferences WHERE id=1",
+            [],
+            |row| {
+                Ok(GeneralSettings {
+                    close_to_tray: row.get(0)?,
+                    auto_update: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .context("DATABASE_ERROR")?
+        .unwrap_or_default();
     let filename_template = match db.query_row(
         "SELECT filename_template FROM app_settings WHERE id=1",
         [],
@@ -292,6 +329,7 @@ pub fn load(db: &Connection, default_directory: PathBuf) -> Result<Settings> {
         bail!("DATABASE_ERROR");
     }
     Ok(Settings {
+        general,
         output_preset,
         clipboard_monitor,
         download_directory,

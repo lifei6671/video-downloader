@@ -5,10 +5,7 @@ import { Minus, Square, Copy, X, PanelLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { Toaster } from '@/components/ui/sonner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-
-declare global {
-  interface Window { __YINGQU_CUSTOM_TITLEBAR__?: boolean }
-}
+import { isMacOS } from '@/lib/desktop-platform';
 
 const DesktopLayout = createContext({sidebarCollapsed:false,toggleSidebar:()=>{},setToastHost:(_host:HTMLElement|null)=>{}});
 export const useDesktopLayout = () => useContext(DesktopLayout);
@@ -16,6 +13,7 @@ export const useDesktopLayout = () => useContext(DesktopLayout);
 function WindowTitlebar({collapsed,toggleSidebar}:{collapsed:boolean;toggleSidebar:()=>void}) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
+    if (isMacOS) return;
     const appWindow = getCurrentWindow();
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -46,13 +44,13 @@ function WindowTitlebar({collapsed,toggleSidebar}:{collapsed:boolean;toggleSideb
     event.preventDefault();
     void action(event.detail === 2 ? 'maximize' : 'drag');
   }
-  return <header className="windows-titlebar" aria-label="窗口标题栏" data-maximized={maximized}>
-    <Tooltip><TooltipTrigger asChild><button className="window-sidebar-toggle" aria-label={collapsed?'展开侧栏':'收起侧栏'} aria-controls="workspace-sidebar" aria-expanded={!collapsed} onClick={toggleSidebar}><PanelLeft/></button></TooltipTrigger><TooltipContent side="bottom">{collapsed?'展开侧栏':'收起侧栏'}</TooltipContent></Tooltip>
+  return <header className={`desktop-titlebar ${isMacOS ? 'macos-titlebar' : 'windows-titlebar'}`} aria-label="窗口标题栏" data-maximized={maximized}>
+    <Tooltip><TooltipTrigger asChild><button className="window-sidebar-toggle" aria-label={collapsed?'展开侧栏':'收起侧栏'} aria-controls="workspace-sidebar" aria-expanded={!collapsed} onClick={toggleSidebar}><PanelLeft/></button></TooltipTrigger><TooltipContent side="bottom" sideOffset={8}>{collapsed?'展开侧栏':'收起侧栏'}</TooltipContent></Tooltip>
     <div className="window-drag-region" aria-label="拖动窗口" onMouseDown={drag}/>
-    <div className="window-caption-controls">
+    {!isMacOS && <div className="window-caption-controls">
       {([['minimize','最小化',Minus],['maximize',maximized?'还原窗口':'最大化',maximized?Copy:Square],['close','关闭窗口',X]] as const).map(([kind,label,Icon]) =>
-        <Tooltip key={kind}><TooltipTrigger asChild><button type="button" className={kind==='close'?'window-close':''} aria-label={label} onClick={()=>void action(kind)}><Icon aria-hidden="true"/></button></TooltipTrigger><TooltipContent side="bottom" collisionPadding={8}>{kind==='close'?'关闭到托盘':label}</TooltipContent></Tooltip>)}
-    </div>
+        <Tooltip key={kind}><TooltipTrigger asChild><button type="button" className={kind==='close'?'window-close':''} aria-label={label} onClick={()=>void action(kind)}><Icon aria-hidden="true"/></button></TooltipTrigger><TooltipContent side="bottom" collisionPadding={8}>{label}</TooltipContent></Tooltip>)}
+    </div>}
   </header>;
 }
 

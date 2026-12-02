@@ -76,7 +76,7 @@ function DialogContent({
         {...props}
         onInteractOutside={event => {
           const target=event.detail.originalEvent.target;
-          if(target instanceof Element&&target.closest('.windows-titlebar'))event.preventDefault();
+          if(target instanceof Element&&target.closest('.desktop-titlebar'))event.preventDefault();
           else onInteractOutside?.(event);
         }}
         onClickCapture={event => { if (!blockClosedDialogEvent(event)) onClickCapture?.(event) }}

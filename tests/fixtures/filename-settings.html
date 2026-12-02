@@ -17,6 +17,25 @@ api.concurrency=async value=>{
   return structuredClone(settings);
 };
 api.settings=async()=>structuredClone(settings);
+let launchAtStartup=false;
+state.failAutostartRead=false;
+state.failAutostartSave=false;
+state.generalCalls=[];
+state.emitUpdate=()=>{};
+state.availableUpdate=null;
+api.launchAtStartup=async()=>{if(state.failAutostartRead)throw 'AUTOSTART_READ_FAILED';return launchAtStartup;};
+api.setLaunchAtStartup=async enabled=>{if(state.failAutostartSave)throw 'AUTOSTART_SAVE_FAILED';launchAtStartup=enabled;return enabled;};
+api.generalPreferences=async preferences=>{
+  state.generalCalls.push(preferences);
+  if(state.failSave)throw 'DATABASE_ERROR';
+  settings.general={close_to_tray:true,auto_update:false,...settings.general,...preferences};
+  sessionStorage.setItem('filename-settings',JSON.stringify(settings));
+  return structuredClone(settings);
+};
+api.availableUpdate=async()=>state.availableUpdate;
+api.subscribeAvailableUpdate=async notify=>{state.emitUpdate=notify;return()=>{if(state.emitUpdate===notify)state.emitUpdate=()=>{};};};
+api.updateDownload=async()=>null;
+api.subscribeUpdateDownload=async()=>()=>{};
 api.cookie=async()=>'';
 api.libraryHidden=async()=>[];
 api.tasks=async()=>[];

@@ -1,8 +1,10 @@
-import type { Task } from '@/api';
-import { Download, Images, Settings, Info, Search, LoaderCircle, PanelLeft } from 'lucide-react';
+import type { Task, UpdateCheck } from '@/api';
+import { Download, Images, Settings, Info, Search, LoaderCircle, PanelLeft, CircleArrowUp, X } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { Button } from '@/components/ui/button';
 
-export function WorkspaceSidebar({ page, brand, version, tasks, materialCount, navigate, inspect, search, collapsed, toggleSidebar }: {
+export function WorkspaceSidebar({ page, brand, version, tasks, materialCount, navigate, inspect, search, collapsed, toggleSidebar, update, openUpdate, dismissUpdate }: {
+  update?: UpdateCheck | null; openUpdate?: () => void; dismissUpdate?: () => void;
   collapsed:boolean; toggleSidebar:()=>void;
   page: string; brand: string; version: string; tasks: Task[]; materialCount: number;
   navigate: (page: string) => void; inspect: (task: Task) => void; search: () => void;
@@ -27,6 +29,12 @@ export function WorkspaceSidebar({ page, brand, version, tasks, materialCount, n
           <span>{title}</span></button></TooltipTrigger><TooltipContent side="right" collisionPadding={12}>{title}</TooltipContent></Tooltip>;
       })}</section>}
     </div>
+    {update && <section className="sidebar-update-notice" role="status" aria-label={`发现新版本 v${update.latest_version}`}>
+      <Button variant="ghost" className="sidebar-update-open" onClick={openUpdate} aria-label={`查看更新 v${update.latest_version}`}>
+        <CircleArrowUp aria-hidden="true"/><span><strong>新版本 v{update.latest_version}</strong><span>查看更新</span></span>
+      </Button>
+      <Button variant="ghost" size="icon-sm" className="sidebar-update-close" onClick={dismissUpdate} aria-label="关闭更新提醒"><X aria-hidden="true"/></Button>
+    </section>}
     <nav className="workspace-secondary-nav" data-slot="sidebar-menu">
       <Tooltip><TooltipTrigger asChild><button aria-label="设置" aria-current={page==='settings'?'page':undefined} onClick={()=>navigate('settings')}><Settings/><span>设置</span></button></TooltipTrigger><TooltipContent side="right">设置</TooltipContent></Tooltip>
       <Tooltip><TooltipTrigger asChild><button aria-label="关于软件" aria-current={page==='about'?'page':undefined} onClick={()=>navigate('about')}><Info/><span>关于软件</span><span className="nav-version" aria-hidden="true">{version}</span></button></TooltipTrigger><TooltipContent side="right">关于软件</TooltipContent></Tooltip>
