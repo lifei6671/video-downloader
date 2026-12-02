@@ -51,6 +51,8 @@ open src-tauri/target/release/bundle/macos/映取.app
 
 `tauri.macos.conf.json` 自动合并，声明最低 macOS 13.3，以匹配现有 Tailwind 4 的 Safari/WebKit 16.4 要求；13.3 实机兼容性仍待验证。依据：[Tailwind 浏览器要求](https://tailwindcss.com/docs/compatibility)、[WebKit 16.4](https://webkit.org/blog/13966/webkit-features-in-safari-16-4/)。Apple Silicon 本机证据及剩余验收见 [macOS 验证记录](macos-validation.md)。
 
+主窗口在 macOS 使用 Overlay 标题栏并保留系统红黄绿按钮，网页预留40px标题栏及左侧78px按钮区域。窗口创建时注入平台标识，不根据浏览器 UA 判断系统。启动 `npm run dev` 后，在现有 Playwright CLI 的独立会话打开 `http://127.0.0.1:1420/tests/fixtures/background-download.html?scenario=visual-list`，执行 `playwright-cli --session <会话名> run-code --filename tests/macos-window.browser.js`，覆盖三个设计视口、侧栏键盘、Cmd+K、设置、访达菜单、流式播放及启动失败。该用例只模拟 IPC；原生红黄绿按钮、全屏、菜单栏、Dock 和退出需另用独立 identifier 的应用验证，不能使用日常资料库。
+
 开发依赖锁文件包含平台标记：`macholib` 只在 macOS 安装，`pefile` / `pywin32-ctypes` 只在 Windows 安装。更新锁文件使用 `uv pip compile --universal python-engine/requirements-dev.in -o python-engine/requirements-dev.txt`，避免再次生成只适用当前主机的清单。
 
 ## 真实下载验证
@@ -122,6 +124,8 @@ Windows 桌面主程序的 Debug 和 Release 构建均使用 GUI 子系统，启
 下载任务的平台 Tab 行右侧可切换列表和信息流，默认列表，当前会话内保留选择；两种排版共用任务、筛选、搜索、进度和操作。信息流以 3:4 封面卡片组成自适应多列网格，完成徽章在封面左上角、播放在右上角，下载进度在封面中央用圆环和圈内百分比展示，使用 `tests/task-feed.browser.js` 验证切换、状态、键盘与三个设计视口。信息流封面悬停时轻微放大图片；圆环使用半透明底，圆弧与数字按真实目标平滑更新，大小未知或合并时不生成假百分比。封面详情及其他 Dialog/AlertDialog 统一淡入淡出，退出结束再释放遮罩和恢复焦点；减少动态效果时立即切换。下载任务页的标题、搜索框和平台 Tab 栏保持原位，仅 Tab 下方列表滚动；其他页面沿用原来的页面滚动。`tests/task-platforms.browser.js` 通过隔离长列表检查三种窗口尺寸下的滚轮、键盘、Tab 固定位置及筛选行为。
 
 下载任务列表的封面支持右键“保存封面”，通过系统另存为对话框选择位置；无可用封面时禁用，取消不写文件。原样导出缓存或旧版本地封面字节，默认文件名为 `平台_作品ID.cover.实际图片扩展名`，不转码或重新请求平台；图集导出当前显示的第一张图片。保存操作不改变任务、封面缓存或原下载文件。浏览器回归为 `tests/cover-save.browser.js` 与隔离的 `tests/fixtures/cover-save.html`。
+
+本地封面与图集图片的 Tauri 读取命令在后台阻塞线程执行；封面 Core 全局锁在取出文件路径后释放，文件读取不占用窗口主线程。封面和图集另存为沿用相同读取方式，取消仍不写文件。回归使用 `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib cover_export_preserves_cached_legacy_and_album_bytes_and_real_format -- --test-threads=1`，并单独复验原生已完成列表和保存对话框。
 
 同一右键菜单提供“复制封面”：通过浏览器解码已加载图片，保留原始像素尺寸，将 RGBA 图片经现有原生剪贴板插件写入系统剪贴板；不复制 URL 或文件路径，不新增解码依赖。无图时禁用，复制或保存进行时禁用重复操作，失败显示提示。单击封面（或键盘 Enter/Space）通过现有 Dialog 展示大图，复用同一图片 URL，保持比例并限制在窗口内；可通过关闭按钮、遮罩或 Esc 关闭并恢复焦点。图集使用首图。浏览器回归见 `tests/cover-copy-preview.browser.js`；原生 RGBA 参数校验测试在 `desktop.rs`，不读写系统剪贴板。
 
@@ -200,7 +204,7 @@ git push --atomic origin master v1.3.0
 
 ## 系统托盘与单实例
 
-关闭主窗口会隐藏到系统托盘，已开始的解析和下载继续运行。左键点击托盘图标或选择“显示窗口”可恢复主窗口；“退出映取”先停止队列、取消并等待引擎进程回收，再退出。重复启动应用会显示、还原并聚焦已有窗口，不再打开第二个应用实例。macOS 点击 Dock 图标也会恢复窗口；这里的单实例指桌面应用，WebView 和下载引擎仍可拥有自己的辅助进程。
+默认关闭主窗口会隐藏到系统托盘或 macOS 菜单栏，已开始的解析和下载继续运行；关闭通用设置中的后台运行选项后，关闭窗口会正常退出。Windows 左键点击托盘图标直接恢复主窗口，macOS 左键打开菜单，通过“显示窗口”恢复；两平台“退出映取”均先停止队列、取消并等待引擎进程回收，再退出。重复启动应用会显示、还原并聚焦已有窗口，不再打开第二个应用实例。macOS 点击 Dock 图标也会恢复窗口，通用设置使用“登录时启动”和“关闭窗口后保持后台运行”文案；这里的单实例指桌面应用，WebView 和下载引擎仍可拥有自己的辅助进程。
 
 ## 解析模块同步与补丁升级
 

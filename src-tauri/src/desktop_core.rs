@@ -1786,16 +1786,19 @@ impl Core {
         receive.await.context("ENGINE_UNAVAILABLE")?
     }
     pub fn cover(&self, id: &str) -> Result<Vec<u8>> {
-        let inner = self.inner.lock().unwrap();
-        let task = inner
-            .tasks
-            .iter()
-            .find(|t| t.id == id)
-            .context("TASK_NOT_FOUND")?;
-        if task.cover_path.is_none() && task.cover_cached {
-            return parse_cache::cover(&inner.db, task.video.as_ref().context("FILE_MISSING")?);
-        }
-        crate::files::read_cover(task.cover_path.as_deref().context("FILE_MISSING")?)
+        let path = {
+            let inner = self.inner.lock().unwrap();
+            let task = inner
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .context("TASK_NOT_FOUND")?;
+            if task.cover_path.is_none() && task.cover_cached {
+                return parse_cache::cover(&inner.db, task.video.as_ref().context("FILE_MISSING")?);
+            }
+            task.cover_path.clone().context("FILE_MISSING")?
+        };
+        crate::files::read_cover(&path)
     }
     pub fn author_avatar(&self, id: &str) -> Result<Vec<u8>> {
         let inner = self.inner.lock().unwrap();
