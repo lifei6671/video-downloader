@@ -24,11 +24,16 @@ export function RetainedTaskPage({ active, children }: { active: boolean; childr
   </div> : null;
 }
 
-export function taskListRows(tasks: Task[], assets: BackupAsset[]) {
-  return [...tasks.map(task => ({ kind: 'task' as const, task })), ...assets.map(asset => ({ kind: 'asset' as const, asset }))];
+export type TaskListRow = { kind: 'task'; task: Task } | { kind: 'asset'; asset: BackupAsset };
+type RowComparator = (a: TaskListRow, b: TaskListRow) => number;
+
+export function taskListRows(tasks: Task[], assets: BackupAsset[], compareRows?: RowComparator) {
+  const rows: TaskListRow[] = [...tasks.map(task => ({ kind: 'task' as const, task })), ...assets.map(asset => ({ kind: 'asset' as const, asset }))];
+  return compareRows ? rows.sort(compareRows) : rows;
 }
 
-export function TaskList({ tasks, paginationKey, platform, onPlatformChange, view, onViewChange, listRef, removingIds, onExited, renderRow, assets = [], renderAsset, removingAssetIds, onAssetExited, toolbar, empty, intro, showViewToggle = true, showToolbar = true, revealId, revealRequest }: {
+export function TaskList({ tasks, paginationKey, platform, onPlatformChange, view, onViewChange, listRef, removingIds, onExited, renderRow, assets = [], renderAsset, removingAssetIds, onAssetExited, toolbar, empty, intro, showViewToggle = true, showToolbar = true, revealId, revealRequest, compareRows }: {
+  compareRows?: RowComparator;
   showToolbar?: boolean;
   showViewToggle?: boolean;
   revealId?: string | null;
@@ -55,7 +60,7 @@ export function TaskList({ tasks, paginationKey, platform, onPlatformChange, vie
   const [loading, setLoading] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
   const limit = page.key === paginationKey ? page.limit : 30;
-  const rows = taskListRows(tasks, assets);
+  const rows = taskListRows(tasks, assets, compareRows);
   const revealIndex = revealId ? rows.findIndex(row => row.kind === 'task' ? row.task.id === revealId : `asset:${row.asset.asset_id}` === revealId) : -1;
   const renderLimit = Math.max(limit, revealIndex + 1);
   const hasMore = rows.length > renderLimit;

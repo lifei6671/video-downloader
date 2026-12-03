@@ -1,6 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadCategory, matchesDownloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod, downloadTimestamp } from '../src/lib/workspace-views.ts';
+import { downloadCategory, matchesDownloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod, downloadTimestamp, compareDownloadOrder, compareSyncOrder } from '../src/lib/workspace-views.ts';
+
+test('downloads follow submission order, including batch ties, old previews and retries', () => {
+  const tasks = [
+    {id:'retry',created_at:1,insertion_id:1,download_requested_at:5000,queue_order:5},
+    {id:'batch-second',created_at:3,insertion_id:3,download_requested_at:3000,queue_order:4},
+    {id:'old-preview',created_at:1,insertion_id:2,download_requested_at:4000,queue_order:3},
+    {id:'legacy',created_at:2,insertion_id:4},
+    {id:'batch-first',created_at:3,insertion_id:5,download_requested_at:3000,queue_order:2},
+  ];
+  const expected=['legacy','batch-first','batch-second','old-preview','retry'];
+  assert.deepEqual(tasks.slice().sort(compareDownloadOrder).map(t=>t.id),expected);
+  assert.deepEqual(tasks.reverse().map(t=>({...t,bytes:100,status:'downloading'})).sort(compareDownloadOrder).map(t=>t.id),expected);
+});
+
+test('sync order uses durable enqueue time and sequence, independent of UUID, state and progress', () => {
+  const operations=[
+    {id:'a',created_at:20,queue_order:3,state:'running',payload:{completed_bytes:100}},
+    {id:'z',created_at:20,queue_order:2,state:'pending',payload:{}},
+    {id:'m',created_at:10,queue_order:1,state:'retry_wait',payload:{}},
+  ];
+  const sorted=items=>items.slice().sort(compareSyncOrder).map(op=>op?.id??'unregistered');
+  assert.deepEqual(sorted([undefined,...operations]),['m','z','a','unregistered']);
+  assert.deepEqual(sorted(operations.reverse().map(op=>({...op,state:'running',payload:{completed_bytes:500}}))),['m','z','a']);
+  assert.equal(compareSyncOrder(undefined,undefined),0);
+  assert.equal(compareSyncOrder({},{}),0);
+});
 
 test('initial material selection prefers the latest completed video and supports remote/album-only libraries',()=>{
   const tasks=[{id:'old',completed_at:10,created_at:1,video:{kind:'video'}},{id:'album',completed_at:40,created_at:3,video:{kind:'image_album'}},{id:'new',completed_at:30,created_at:2,video:{kind:'video'}},{id:'audio',completed_at:50,created_at:4,video:{kind:'video',output_audio:true}}];

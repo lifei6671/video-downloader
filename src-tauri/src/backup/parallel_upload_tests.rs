@@ -187,16 +187,61 @@ fn completed(core: &Core, count: usize) -> bool {
 }
 
 #[tokio::test]
+async fn enqueue_follows_membership_order_and_display_keeps_the_same_sequence() {
+    let (f, _, engine) = sync_fixture().await;
+    let mut expected = vec![f.id.clone(), add_asset(&f), add_asset(&f)];
+    expected.sort();
+    expected.reverse(); // Deliberately disagree with the asset-ID index scan.
+    f.core.backup_db(|db| {
+        for (index, asset) in expected.iter().enumerate() {
+            db.execute("UPDATE backup_space_assets SET rowid=?1 WHERE local_asset_id=?2",
+                params![100 + index as i64, asset])?;
+        }
+        Ok(())
+    }).unwrap();
+    engine.enqueue().unwrap();
+    engine.enqueue().unwrap();
+    f.core.backup_db(|db| {
+        db.execute("UPDATE backup_operations SET created_at=100", [])?;
+        for asset in &expected {
+            let (id, _) = scheduler::next_upload_operation(db, &f.space.space_id)?.unwrap();
+            let selected: String = db.query_row("SELECT asset_id FROM backup_operations WHERE operation_id=?", [&id], |r| r.get(0))?;
+            assert_eq!(&selected, asset);
+            db.execute("UPDATE backup_operations SET state='running' WHERE operation_id=?", [&id])?;
+        }
+        assert!(scheduler::next_upload_operation(db, &f.space.space_id)?.is_none());
+        Ok(())
+    }).unwrap();
+    let order = || {
+        let mut display = scheduler::operations_for_display(&f.core, Some(&f.space.space_id)).unwrap();
+        display.sort_by_key(|op| (op.created_at, op.queue_order));
+        display.into_iter().map(|op| (op.asset_id.unwrap(), op.queue_order.unwrap())).collect::<Vec<_>>()
+    };
+    let before = order();
+    assert_eq!(before.iter().map(|(asset, _)| asset).collect::<Vec<_>>(), expected.iter().collect::<Vec<_>>());
+    f.core.backup_db(|db| {
+        db.execute("UPDATE backup_operations SET phase='captured',payload_json='{\"completed_bytes\":42}',updated_at=200", [])?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(order(), before);
+}
+
+#[tokio::test]
 async fn two_uploads_overlap_third_waits_and_each_asset_is_written_once() {
     let (f, provider, engine) = sync_fixture().await;
-    add_asset(&f);
-    add_asset(&f);
+    let second = add_asset(&f);
+    let third = add_asset(&f);
     engine.enqueue().unwrap();
+    let queued = scheduler::operations(&f.core).unwrap();
+    let operation_for = |asset: &str| queued.iter().find(|op| op.asset_id.as_deref() == Some(asset)).unwrap().operation_id.clone();
+    let expected_first = std::collections::HashSet::from([operation_for(&f.id), operation_for(&second)]);
+    let expected_third = operation_for(&third);
     let (provider, mut rx) = gate(provider);
     let (shutdown, worker) = run(&f, provider.clone());
     let a = entered(&mut rx).await;
     let b = entered(&mut rx).await;
     assert_ne!(a, b);
+    assert_eq!(std::collections::HashSet::from([a.clone(), b.clone()]), expected_first);
     f.core.backup_db(|db| {
         let captured: i64 = db.query_row("SELECT COUNT(*) FROM backup_operation_captures", [], |r| r.get(0))?;
         let hot: i64 = db.query_row("SELECT COUNT(*) FROM backup_operations WHERE state='running' AND json_type(payload_json,'$.capture') IS NOT NULL", [], |r| r.get(0))?;
@@ -219,6 +264,7 @@ async fn two_uploads_overlap_third_waits_and_each_asset_is_written_once() {
     );
     provider.release.add_permits(1);
     let c = entered(&mut rx).await;
+    assert_eq!(c, expected_third);
     assert_ne!(c, a);
     assert_ne!(c, b);
     provider.release.add_permits(2);

@@ -1,4 +1,4 @@
-import type { BackupAsset, Task } from '@/api';
+import type { BackupAsset, BackupOperation, Task } from '@/api';
 
 export type DownloadSyncCategory = 'syncing' | 'sync_failed';
 export type DownloadCategory = 'run' | 'completed' | 'failed' | 'canceled' | DownloadSyncCategory;
@@ -41,6 +41,21 @@ export type MaterialPeriod = 'all' | 'today' | '7d' | '30d';
 // Queue submission uses milliseconds; task creation and date filters use seconds.
 export function downloadTimestamp(task: Task) {
   return task.download_requested_at == null ? task.created_at : task.download_requested_at / 1000;
+}
+
+export function compareDownloadOrder(a: Task, b: Task) {
+  return downloadTimestamp(a) - downloadTimestamp(b)
+    || (a.queue_order ?? Number.MAX_SAFE_INTEGER) - (b.queue_order ?? Number.MAX_SAFE_INTEGER)
+    || (a.insertion_id ?? 0) - (b.insertion_id ?? 0)
+    || a.created_at - b.created_at;
+}
+
+type SyncOrder = Pick<BackupOperation, 'created_at' | 'queue_order'>;
+
+export function compareSyncOrder(a?: SyncOrder, b?: SyncOrder) {
+  if (!a || !b) return a ? -1 : b ? 1 : 0;
+  return (a.created_at ?? Number.MAX_SAFE_INTEGER) - (b.created_at ?? Number.MAX_SAFE_INTEGER)
+    || (a.queue_order ?? Number.MAX_SAFE_INTEGER) - (b.queue_order ?? Number.MAX_SAFE_INTEGER);
 }
 
 // Remote-only records have no download timestamp; retain their existing order.

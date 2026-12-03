@@ -411,7 +411,7 @@ if (scenario === 'task-request-order') {
   const retry=api.retry;
   control.progress=(id,data)=>{const task=tasks.find(t=>t.id===id);Object.assign(task,data,{revision:task.revision+1});listener(structuredClone(task));};
   api.retry=async id=>{tasks.find(t=>t.id===id).download_requested_at=9000;return retry(id);};
-  control.insert=()=>{const task={...structuredClone(tasks[0]),id:'new-insertion',insertion_id:101,created_at:0,download_requested_at:0,revision:1,video:{...structuredClone(video),video_id:'new-insertion',title:'新入库'}};tasks.push(task);listener(structuredClone(task));};
+  control.insert=()=>{const task={...structuredClone(tasks[0]),id:'new-insertion',insertion_id:101,created_at:10,download_requested_at:10000,revision:1,video:{...structuredClone(video),video_id:'new-insertion',title:'新入库'}};tasks.push(task);listener(structuredClone(task));};
 }
 
 if (scenario.startsWith('unified-card-status')) {
@@ -619,6 +619,14 @@ if (duplicateIdentityCase) {
   if (duplicateIdentityCase === 'webm') { completed.output_preset='webm_best';completed.video.output_preset='webm_best';completed.path='C:\\TestVideos\\previous.webm'; }
   tasks=[requested,...(duplicateIdentityCase === 'race' ? [] : [structuredClone(completed)])];
   if (duplicateIdentityCase === 'race') control.race=true;
+}
+if (scenario === 'unified-card-status-order') {
+  const qa=window.unifiedTest;
+  tasks=tasks.filter(t=>['pending','upload','confirm'].includes(t.id));
+  tasks.forEach((task,index)=>Object.assign(task,{insertion_id:10-index,download_requested_at:(index+1)*1000}));
+  qa.assets=qa.assets.filter(a=>tasks.some(t=>t.asset_id===a.asset_id)||a.asset_id==='remote-upload');
+  const order={'op-upload':10,'op-remote-upload':15,'op-confirm':20,'op-pending':30};
+  qa.operations=qa.operations.filter(op=>op.operation_id in order).map(op=>({...op,created_at:100,queue_order:order[op.operation_id]})).sort((a,b)=>b.queue_order-a.queue_order);
 }
 await import('/src/main');
 </script></body></html>

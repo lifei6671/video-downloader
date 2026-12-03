@@ -578,7 +578,7 @@ impl SyncEngine {
     pub fn enqueue(&self) -> Result<()> {
         let scope = self.provider.scope();
         self.core.backup_db(|db|{
-            let mut q=db.prepare("SELECT m.local_asset_id,m.pending_json FROM backup_space_assets m JOIN backup_spaces s USING(space_id) WHERE m.space_id=? AND (m.remote_deleted=0 OR COALESCE(json_extract(m.pending_json,'$.recreate'),0)=1) AND s.enabled=1 AND NOT EXISTS(SELECT 1 FROM backup_operations o WHERE o.space_id=m.space_id AND o.asset_id=m.local_asset_id AND o.kind='delete' AND o.state NOT IN ('completed','canceled'))")?;
+            let mut q=db.prepare("SELECT m.local_asset_id,m.pending_json FROM backup_space_assets m JOIN backup_spaces s USING(space_id) WHERE m.space_id=? AND (m.remote_deleted=0 OR COALESCE(json_extract(m.pending_json,'$.recreate'),0)=1) AND s.enabled=1 AND NOT EXISTS(SELECT 1 FROM backup_operations o WHERE o.space_id=m.space_id AND o.asset_id=m.local_asset_id AND o.kind='delete' AND o.state NOT IN ('completed','canceled')) ORDER BY m.rowid")?;
             let rows=q.query_map([&scope.space_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
             for (local,pending) in rows {
                 if serde_json::from_str::<PendingChanges>(&pending)?.is_empty() {continue;}

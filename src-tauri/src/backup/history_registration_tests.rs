@@ -10,6 +10,39 @@ fn historical(root: &std::path::Path, kind: &str) -> Task {
 }
 
 #[tokio::test]
+async fn history_registration_uses_completion_order_after_reopening() {
+    let (f, provider, engine) = sync_fixture().await;
+    let mut tasks: Vec<_> = (0..3).map(|_| historical(f.root.path(), "video")).collect();
+    for (index, task) in tasks.iter_mut().enumerate() {
+        task.insertion_id = index as i64 + 10;
+        task.completed_at = Some(if index == 0 { 3 } else { 2 });
+    }
+    f.core.backup_db(|db| {
+        for task in &tasks {
+            db.execute("INSERT INTO download_tasks(id,snapshot) VALUES(?1,?2)",
+                params![task.id, serde_json::to_string(task)?])?;
+        }
+        Ok(())
+    }).unwrap();
+    drop(engine);
+    let Fixture { root, core, space, .. } = f;
+    core.shutdown().await;
+    drop(core);
+    let core = Core::open(&root.path().join("app.sqlite"), root.path().join("downloads"),
+        "unused".into(), vec![], |_| {}).unwrap();
+    assert_eq!(core.register_backup_history(&space.space_id).unwrap(), 3);
+    let engine = SyncEngine::new(core.clone(), provider);
+    engine.enqueue().unwrap();
+    let mut operations = scheduler::operations_for_display(&core, Some(&space.space_id)).unwrap();
+    operations.sort_by_key(|op| (op.created_at, op.queue_order));
+    let actual: Vec<_> = operations.into_iter().filter_map(|op| op.asset_id)
+        .filter(|id| tasks.iter().any(|task| task.id == *id)).collect();
+    assert_eq!(actual, vec![tasks[1].id.clone(), tasks[2].id.clone(), tasks[0].id.clone()]);
+    drop(engine);
+    core.shutdown().await;
+}
+
+#[tokio::test]
 async fn history_registration_queues_only_unbacked_videos_and_keeps_existing_receipts_and_choices()
 {
     let (f, provider, engine) = sync_fixture().await;

@@ -7,7 +7,7 @@ import { shareLinkHint } from '@/lib/share-link-hint';
 import { ClipboardSuggestion } from '@/components/clipboard-suggestion';
 import { DownloadHistory } from '@/components/download-history';
 import { RefreshCw, Cloud, Library, ArrowUp, Plus, LayoutGrid, List, ChevronDown, CircleHelp, CircleAlert } from 'lucide-react';
-import { downloadCategory, matchesDownloadCategory, matchesMedia, libraryRecords, latestMaterialKey, matchesMaterialPeriod, downloadTimestamp, type MaterialPeriod, type DownloadCategory } from '@/lib/workspace-views';
+import { downloadCategory, matchesDownloadCategory, matchesMedia, libraryRecords, latestMaterialKey, matchesMaterialPeriod, downloadTimestamp, compareDownloadOrder, compareSyncOrder, type MaterialPeriod, type DownloadCategory } from '@/lib/workspace-views';
 import { WorkspaceDetail, DetailText, DetailLocation, PublicationTime, DownloadSteps, DetailSection } from '@/components/workspace-detail';
 import { DesktopFrame, useDesktopLayout } from '@/components/desktop-frame';
 import { isMacOS, revealLabel } from '@/lib/desktop-platform';
@@ -57,7 +57,7 @@ import { TelegramStorageSettings } from '@/components/telegram-storage-settings'
 import { ShareLinkInput } from '@/components/share-link-input';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuGroup, ContextMenuItem } from '@/components/ui/context-menu';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
-import { RetainedTaskPage, TaskList, taskListRows, type TaskView } from '@/components/task-list';
+import { RetainedTaskPage, TaskList, taskListRows, type TaskListRow, type TaskView } from '@/components/task-list';
 import { TaskRow, labels, statusVariant } from '@/components/task-row';
 import { TaskStatusFilters, taskStatuses, type TaskStatusFilter } from '@/components/task-filters';
 import { VideoTranscriptDialog, useVideoTranscripts } from '@/components/video-transcript';
@@ -1450,6 +1450,12 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const allTaskRows = [...tasks, ...exitingTasks];
   for (const task of allTaskRows) if (!taskOrder.current.has(task.id)) taskOrder.current.set(task.id, taskOrder.current.size);
   const orderedTasks = (a: Task, b: Task) => compareTaskInsertion(a, b) || taskOrder.current.get(a.id)! - taskOrder.current.get(b.id)!;
+  const downloadOrder = (a: Task, b: Task) => compareDownloadOrder(a, b) || taskOrder.current.get(a.id)! - taskOrder.current.get(b.id)!;
+  const syncOperation = (assetId?: string | null) => assetId ? backup.syncStatuses.get(assetId)?.operation : undefined;
+  const syncTaskOrder = (a: Task, b: Task) => compareSyncOrder(syncOperation(a.asset_id), syncOperation(b.asset_id)) || downloadOrder(a, b);
+  const syncRowOrder = (a: TaskListRow, b: TaskListRow) => compareSyncOrder(
+    syncOperation(a.kind === 'task' ? a.task.asset_id : a.asset.asset_id),
+    syncOperation(b.kind === 'task' ? b.task.asset_id : b.asset.asset_id));
   const nonCanceledTaskRows = allTaskRows.filter(task => task.status !== 'canceled');
   const submittedTaskRows = allTaskRows.filter(task => task.download_requested);
   const authorMatches = activeAuthor ? matchingAuthorRecords(nonCanceledTaskRows, activeAuthor.identity).sort(orderedTasks) : [];
@@ -1507,7 +1513,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   for (const task of filteredDownloads) if (!removedIds.current.has(task.id)) {
     for (const [category] of taskStatuses) if (inDownloadCategory(task,category)) downloadCounts[category]++;
   }
-  const downloadRows = filteredDownloads.filter(task => inDownloadCategory(task,downloadStatus)).sort(orderedTasks);
+  const downloadRows = filteredDownloads.filter(task => inDownloadCategory(task,downloadStatus)).sort(downloadSyncView ? syncTaskOrder : downloadOrder);
   const libraryTask = materials.tasks.find(task => task.id === selectedRow && !removedIds.current.has(task.id));
   const libraryAsset = materials.assets.find(asset => `asset:${asset.asset_id}` === selectedRow);
   const latestMaterial = latestMaterialKey(materials.tasks,materials.assets);
@@ -1546,7 +1552,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   }
   function adjacentMedia(direction: MediaDirection): TaskMediaEntry | undefined {
     if (!taskListPage || mediaEntry?.streamStep === undefined || busy) return;
-    const rows = activeAuthor ? taskListRows(authorWorks, []) : page === 'download' ? taskListRows(downloadRows, []) : taskListRows(visible, visibleAssets);
+    const rows = activeAuthor ? taskListRows(authorWorks, []) : page === 'download' ? taskListRows(downloadRows, []) : taskListRows(visible, visibleAssets, syncing ? syncRowOrder : undefined);
     const current = rows.findIndex(row => row.kind === mediaEntry.kind && (row.kind === 'task' ? row.task.id : row.asset.asset_id) === mediaEntry.id);
     if (current < 0) return;
     const { returnFocus } = mediaEntry;
@@ -1890,7 +1896,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const hasInspector = taskListPage && !activeAuthor && (page==='tasks'||detailOpen && !!(inspectedTask || inspectedAsset));
   const platforms = [['all','全部平台'],['douyin','抖音'],['xiaohongshu','小红书'],['weixin','微信视频号'],['tiktok','TikTok'],['youtube','YouTube'],['bilibili','B 站'],['telegram','Telegram']];
   return <TooltipProvider><div className="workspace-shell" inert={settingsActive} aria-hidden={settingsActive||undefined} data-sidebar-collapsed={sidebarCollapsed||undefined}>
-    <WorkspaceSidebar page={activeAuthor?.origin??page} brand={brandIcon} version={__APP_VERSION__} tasks={tasks} materialCount={materials.tasks.length+materials.assets.length}
+    <WorkspaceSidebar page={activeAuthor?.origin??page} brand={brandIcon} version={__APP_VERSION__} tasks={tasks.slice().sort(downloadOrder)} materialCount={materials.tasks.length+materials.assets.length}
       update={automaticUpdate.update} openUpdate={openAutomaticUpdate} dismissUpdate={automaticUpdate.dismiss}
       collapsed={sidebarCollapsed} toggleSidebar={toggleSidebar}
       navigate={id=>{if(id==='settings'){openSettings();}else if(activeAuthor?.origin===id)returnFromAuthorPage();else{setPage(id);setAuthorPage(null);}}}
@@ -1944,7 +1950,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     <RetainedTaskPage active={page === 'tasks'}>
       <div className="media-workspace library-workspace" data-inspector={hasInspector||undefined}>
         <section className="workspace-list-column" aria-label="素材库工作区">
-          <TaskList showToolbar={false} tasks={visible} assets={visibleAssets} removingAssetIds={new Set(backup.exitingAssets.map(asset => asset.asset_id))} onAssetExited={backup.finishAssetRemoval}
+          <TaskList showToolbar={false} tasks={visible} assets={visibleAssets} compareRows={syncing ? syncRowOrder : undefined} removingAssetIds={new Set(backup.exitingAssets.map(asset => asset.asset_id))} onAssetExited={backup.finishAssetRemoval}
             renderAsset={asset => <BackupAssetRow busy={busy} removeLibrary={()=>removeLibraryRecord(`asset:${asset.asset_id}`)} asset={asset} backup={backup} syncStatus={backup.syncStatuses.get(asset.asset_id)} selected={selectedRow === `asset:${asset.asset_id}`} onSelect={() => inspect(`asset:${asset.asset_id}`)}
               play={(returnFocus, streaming) => setMediaEntry({kind:'asset', id:asset.asset_id, returnFocus, streamStep:streaming ? 0 : undefined, asset:assetPlayback(asset)})}
               openTranscript={returnFocus => videoTranscripts.open(asset.asset_id, returnFocus)} feed={taskView === 'feed'} />}

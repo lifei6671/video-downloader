@@ -140,6 +140,8 @@ pub struct Operation {
     pub next_retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_order: Option<i64>,
 }
 
 pub fn operations(core: &Core) -> Result<Vec<Operation>> {
@@ -182,7 +184,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
         let mut query = db.prepare(&format!(
             "SELECT operation_id,space_id,asset_id,kind,state,phase,
             summary_json,attempt,last_error,progress_bytes,progress_started,
-            (SELECT next_retry_at FROM backup_operations WHERE operation_id=display.operation_id),created_at
+            (SELECT next_retry_at FROM backup_operations WHERE operation_id=display.operation_id),created_at,sequence
             FROM backup_operation_display display{filter} ORDER BY created_at DESC,sequence DESC"
         ))?;
         let rows = query.query_map(rusqlite::params_from_iter(space), |row| {
@@ -200,6 +202,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
                 row.get::<_, Option<bool>>(10)?,
                 row.get(11)?,
                 row.get::<_, Option<i64>>(12)?,
+                row.get::<_, Option<i64>>(13)?,
             ))
         })?;
         rows.map(|row| {
@@ -217,6 +220,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
                 started,
                 next_retry_at,
                 created_at,
+                queue_order,
             ) = row?;
             let mut values: [Value; 7] = serde_json::from_str(&projection)?;
             if let Some(bytes) = bytes {
@@ -251,6 +255,7 @@ pub fn operations_for_display(core: &Core, space: Option<&str>) -> Result<Vec<Op
                 last_error,
                 next_retry_at,
                 created_at,
+                queue_order,
             })
         })
         .collect()
@@ -419,7 +424,7 @@ fn select_operations(
     core.backup_db(|db| {
         let mut q=db.prepare(&format!("SELECT operation_id,space_id,asset_id,kind,state,phase,payload_json,attempt,last_error,next_retry_at FROM backup_operations {clause}"))?;
         let rows=q.query_map(params,|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get::<_,String>(6)?,r.get(7)?,r.get(8)?,r.get(9)?)))?;
-        rows.map(|r|{let(operation_id,space_id,asset_id,kind,state,phase,payload,attempt,last_error,next_retry_at)=r?;Ok(Operation{operation_id,space_id,asset_id,kind,state,phase,payload:serde_json::from_str(&payload)?,attempt,last_error,next_retry_at,created_at:None})}).collect()
+        rows.map(|r|{let(operation_id,space_id,asset_id,kind,state,phase,payload,attempt,last_error,next_retry_at)=r?;Ok(Operation{operation_id,space_id,asset_id,kind,state,phase,payload:serde_json::from_str(&payload)?,attempt,last_error,next_retry_at,created_at:None,queue_order:None})}).collect()
     })
 }
 
@@ -556,6 +561,7 @@ mod display_tests {
         let display = operations_for_display(&core, Some("space")).unwrap();
         assert_eq!(display[0].next_retry_at, original.next_retry_at);
         assert_eq!(display[0].created_at, Some(1795936500));
+        assert_eq!(display[0].queue_order, Some(1));
         assert!(display[0].next_retry_at.unwrap() > super::super::telegram_transfer::now());
         // Updating only the deadline must reach the UI, including after it expires.
         for deadline in [Some(1_i64), None] {
@@ -570,6 +576,7 @@ mod display_tests {
             let display = operations_for_display(&core, Some("space")).unwrap();
             assert_eq!(display[0].next_retry_at, deadline);
             assert_eq!(display[0].created_at, Some(1795936500));
+            assert_eq!(display[0].queue_order, Some(1));
             let raw = operation(&core, "wait").unwrap();
             assert_eq!(raw.payload, original.payload);
             assert_eq!(raw.last_error, original.last_error);
@@ -578,6 +585,7 @@ mod display_tests {
         let canceled = operations_for_display(&core, Some("space")).unwrap();
         assert_eq!(canceled[0].state, "canceled");
         assert_eq!(canceled[0].created_at, Some(1795936500));
+        assert_eq!(canceled[0].queue_order, Some(1));
     }
 
     #[test]

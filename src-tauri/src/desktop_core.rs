@@ -1057,7 +1057,7 @@ impl Core {
                 .collect::<rusqlite::Result<HashSet<_>>>()?;
             rows
         };
-        let tasks = inner
+        let mut tasks = inner
             .tasks
             .iter()
             .filter(|task| {
@@ -1079,6 +1079,7 @@ impl Core {
             registered.insert(space.to_owned(), (generation, None));
             return Ok(0);
         }
+        tasks.sort_by_key(|task| (task.completed_at.unwrap_or(task.created_at), task.insertion_id));
         let tx = inner.db.unchecked_transaction()?;
         let mut updated = vec![];
         let mut missing_file = false;
