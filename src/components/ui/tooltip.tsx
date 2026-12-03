@@ -1,5 +1,7 @@
 "use client"
 
+import { titlebarHeight } from "@/lib/desktop-platform"
+
 import * as React from "react"
 import { cn } from "cn"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
@@ -42,14 +44,14 @@ function TooltipContent({
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}
-        collisionPadding={{...padding,top:Math.max(padding.top??8,window.__YINGQU_CUSTOM_TITLEBAR__?40:8)}}
+        collisionPadding={{...padding,top:Math.max(padding.top??8,titlebarHeight + 8)}}
         className={cn(
           "z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] w-fit max-h-[var(--radix-tooltip-content-available-height)] max-w-[min(20rem,var(--radix-tooltip-content-available-width))] wrap-anywhere origin-(--radix-tooltip-content-transform-origin) rounded-md bg-foreground px-3 py-1.5 text-xs text-background has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}
       >
-        <div data-slot="tooltip-body" className="min-h-0 min-w-0 overflow-auto overscroll-contain">{children}</div>
+        <div data-slot="tooltip-body" className="min-h-0 min-w-0 overflow-auto">{children}</div>
         <TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground" />
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>

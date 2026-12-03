@@ -3,6 +3,7 @@ use reqwest::Client;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -53,7 +54,8 @@ struct Downloaded {
 #[derive(Default)]
 struct Inner {
     closing: bool,
-    checked: Option<UpdateCheck>,
+    // Reminders and open dialogs may still display earlier verified releases.
+    checked: HashMap<String, UpdateCheck>,
     status: Option<DownloadStatus>,
     cancel: Option<watch::Sender<bool>>,
     task: Option<JoinHandle<()>>,
@@ -220,12 +222,17 @@ impl UpdateDownloads {
         if self.inner.lock().unwrap().closing {
             return Err("UPDATE_DOWNLOAD_SHUTTING_DOWN".into());
         }
-        let checked = updates::check(&self.current).await?;
+        self.finish_check(updates::check(&self.current).await?)
+    }
+
+    fn finish_check(&self, checked: UpdateCheck) -> Result<UpdateCheck, String> {
         let mut inner = self.inner.lock().unwrap();
         if inner.closing {
             return Err("UPDATE_DOWNLOAD_SHUTTING_DOWN".into());
         }
-        inner.checked = Some(checked.clone());
+        inner
+            .checked
+            .insert(checked.release_tag.clone(), checked.clone());
         Ok(checked)
     }
 
@@ -243,8 +250,8 @@ impl UpdateDownloads {
         }
         let checked = inner
             .checked
-            .as_ref()
-            .filter(|result| result.has_update && result.release_tag == tag)
+            .get(tag)
+            .filter(|result| result.has_update)
             .ok_or("UPDATE_CHECK_REQUIRED")?
             .clone();
         if checked.installer.is_none() {
@@ -595,8 +602,54 @@ mod tests {
     fn manager() -> (tempfile::TempDir, Arc<UpdateDownloads>) {
         let directory = tempfile::tempdir().unwrap();
         let manager = UpdateDownloads::new(directory.path().to_owned(), "1.0.0".into(), |_| {});
-        manager.inner.lock().unwrap().checked = Some(checked());
+        manager.finish_check(checked()).unwrap();
         (directory, manager)
+    }
+
+    fn newer_checked() -> UpdateCheck {
+        UpdateCheck {
+            latest_version: "1.3.0".into(),
+            release_tag: "v1.3.0".into(),
+            release_notes: "新版更新说明".into(),
+            installer: Some(updates::InstallerInfo {
+                name: "Yingqu_1.3.0_x64-setup.exe".into(),
+                size: 8192,
+            }),
+            ..checked()
+        }
+    }
+
+    #[tokio::test]
+    async fn sidebar_update_remains_downloadable_after_manual_check_finds_newer_release() {
+        let (_directory, manager) = manager();
+        manager.inner.lock().unwrap().available = Some(checked());
+        manager.finish_check(newer_checked()).unwrap();
+
+        let reminder = manager.available().unwrap();
+        assert_eq!(reminder.release_tag, "v1.2.0");
+        let download = manager.start(&reminder.release_tag).unwrap();
+        assert_eq!(download.release.release_tag, reminder.release_tag);
+        assert_eq!(download.release.release_notes, reminder.release_notes);
+        assert_eq!(download.filename, Some("Yingqu_1.2.0_x64-setup.exe".into()));
+        assert_eq!(download.total_bytes, Some(4096));
+        // Cancel before yielding to the transfer task; no public network request runs.
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn open_update_remains_downloadable_after_automatic_check_finds_newer_release() {
+        let (_directory, manager) = manager();
+        let displayed = checked();
+        let newer = manager.finish_check(newer_checked()).unwrap();
+        manager.inner.lock().unwrap().available = Some(newer);
+
+        assert_eq!(manager.available().unwrap().release_tag, "v1.3.0");
+        let download = manager.start(&displayed.release_tag).unwrap();
+        assert_eq!(download.release.release_tag, displayed.release_tag);
+        assert_eq!(download.release.latest_version, displayed.latest_version);
+        assert_eq!(download.release.release_notes, displayed.release_notes);
+        assert_eq!(download.filename, Some("Yingqu_1.2.0_x64-setup.exe".into()));
+        manager.shutdown().await;
     }
 
     fn cached_file(directory: &Path, name: &str) -> PathBuf {

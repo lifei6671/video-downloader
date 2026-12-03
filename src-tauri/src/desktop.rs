@@ -872,8 +872,11 @@ fn get_profile_proxy(core: State<AppCore>, platform: String) -> Result<Option<St
     core.proxy(&platform).map_err(error)
 }
 #[tauri::command]
-fn get_task_cover(core: State<AppCore>, task_id: String) -> Result<Vec<u8>, String> {
-    core.cover(&task_id).map_err(error)
+async fn get_task_cover(core: State<'_, AppCore>, task_id: String) -> Result<Vec<u8>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.cover(&task_id).map_err(error))
+        .await
+        .map_err(|_| "IO_ERROR".to_string())?
 }
 #[tauri::command]
 fn get_author_avatar(core: State<AppCore>, task_id: String) -> Result<Vec<u8>, String> {
@@ -885,7 +888,12 @@ async fn save_task_cover(
     core: State<'_, AppCore>,
     task_id: String,
 ) -> Result<bool, String> {
-    let (filename, body) = core.export_cover(&task_id).map_err(error)?;
+    let reader = core.inner().clone();
+    let (filename, body) = tauri::async_runtime::spawn_blocking(move || {
+        reader.export_cover(&task_id).map_err(error)
+    })
+    .await
+    .map_err(|_| "IO_ERROR".to_string())??;
     let extension = filename.rsplit('.').next().unwrap();
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -905,8 +913,15 @@ async fn save_task_cover(
     Ok(true)
 }
 #[tauri::command]
-fn get_task_image(core: State<AppCore>, task_id: String, index: usize) -> Result<Vec<u8>, String> {
-    core.image(&task_id, index).map_err(error)
+async fn get_task_image(
+    core: State<'_, AppCore>,
+    task_id: String,
+    index: usize,
+) -> Result<Vec<u8>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.image(&task_id, index).map_err(error))
+        .await
+        .map_err(|_| "IO_ERROR".to_string())?
 }
 #[tauri::command]
 fn local_album_members(core: State<AppCore>, task_id: String) -> Result<Vec<usize>, String> {
@@ -918,7 +933,12 @@ async fn delete_album_image(core: State<'_, AppCore>, task_id: String, index: us
 }
 #[tauri::command]
 async fn save_album_image(app: tauri::AppHandle, core: State<'_, AppCore>, task_id: String, index: usize) -> Result<bool, String> {
-    let (filename, body) = core.export_album_image(&task_id, index).map_err(error)?;
+    let reader = core.inner().clone();
+    let (filename, body) = tauri::async_runtime::spawn_blocking(move || {
+        reader.export_album_image(&task_id, index).map_err(error)
+    })
+    .await
+    .map_err(|_| "IO_ERROR".to_string())??;
     let extension = filename.rsplit('.').next().ok_or("INVALID_MEDIA_CONTENT")?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title("图片另存为").set_file_name(&filename)
@@ -1540,13 +1560,17 @@ fn main() {
                 )
                 .tooltip("映取")
                 .menu(&menu)
-                .show_menu_on_left_click(false)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
                     "quit" => request_exit(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
+                    // macOS opens the status menu; Windows restores the window directly.
+                    if cfg!(target_os = "macos") {
+                        return;
+                    }
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -1569,7 +1593,14 @@ fn main() {
             #[cfg(target_os = "windows")]
             let window = window
                 .decorations(false)
-                .initialization_script("window.__YINGQU_CUSTOM_TITLEBAR__ = true;");
+                .initialization_script("window.__YINGQU_CUSTOM_TITLEBAR__ = true; window.__YINGQU_PLATFORM__ = 'windows';");
+            #[cfg(target_os = "macos")]
+            let window = window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                // Wry's vertical inset controls the native titlebar container height.
+                .traffic_light_position(tauri::LogicalPosition::new(14.0, 22.0))
+                .initialization_script("window.__YINGQU_CUSTOM_TITLEBAR__ = true; window.__YINGQU_PLATFORM__ = 'macos';");
             window.build()?;
             Ok(())
         })

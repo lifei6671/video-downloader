@@ -10,6 +10,7 @@ import { RefreshCw, Cloud, Library, ArrowUp, Plus, LayoutGrid, List, ChevronDown
 import { downloadCategory, matchesDownloadCategory, matchesMedia, libraryRecords, latestMaterialKey, matchesMaterialPeriod, downloadTimestamp, type MaterialPeriod, type DownloadCategory } from '@/lib/workspace-views';
 import { WorkspaceDetail, DetailText, DetailLocation, PublicationTime, DownloadSteps, DetailSection } from '@/components/workspace-detail';
 import { DesktopFrame, useDesktopLayout } from '@/components/desktop-frame';
+import { isMacOS, revealLabel } from '@/lib/desktop-platform';
 import { InspectorVideoPreview } from '@/components/inspector-video-preview';
 import { WorkspaceFilters } from '@/components/workspace-filters';
 import { SettingsDialog } from '@/components/settings-dialog';
@@ -850,7 +851,7 @@ function DownloadProgress({ task, hideIndicator = false }: { task: Task; hideInd
 }
 type SettingsSection = 'general' | 'download' | 'accounts' | 'dependencies' | 'backup';
 const settingsSections: { id: SettingsSection; label: string; description: string; Icon: typeof Download }[] = [
-  { id: 'general', label: '通用设置', description: '主题外观、跟随系统、浅色、深色、开机启动、关闭窗口、最小化到托盘、自动更新。', Icon: SettingsIcon },
+  { id: 'general', label: '通用设置', description: '主题外观、跟随系统、浅色、深色。' + (isMacOS ? '登录时启动、关闭窗口后保持后台运行、自动更新。' : '开机启动、关闭窗口、最小化到托盘、自动更新。'), Icon: SettingsIcon },
   { id: 'download', label: '下载设置', description: '下载目录、保存位置、同时下载数量、并发、文件命名规则。', Icon: Download },
   { id: 'accounts', label: '平台账号', description: '按平台管理账号认证、Cookie、网络代理与 User-Agent。', Icon: KeyRound },
   { id: 'backup', label: '远端备份', description: 'R2、S3、Telegram、数据库备份、视频与文案同步。', Icon: HardDrive },
@@ -934,7 +935,7 @@ function StartupScreen({ failed = false }: { failed?: boolean }) {
       <img src={brandIcon} alt="映取" />
       <span className="startup-clip" aria-hidden="true" />
     </span>
-    <span className="startup-message">{failed ? '无法启动映取，请从托盘退出后重试。' : '正在启动…'}</span>
+    <span className="startup-message">{failed ? (isMacOS ? '无法启动映取，请从菜单栏退出后重试。' : '无法启动映取，请从托盘退出后重试。') : '正在启动…'}</span>
   </div>;
 }
 
@@ -1782,7 +1783,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
 
       coverBadge={preparing?null:page==='download'?(task.video?.kind==='image_album'?albumImageCount(task)>0&&<span className="task-thumbnail-caption">{albumImageCount(task)} 张图片</span>:task.video?.duration_ms!=null&&<span className="task-thumbnail-caption">{duration(task.video.duration_ms)}</span>):<UnifiedTaskBadge backup={backup} task={task} waiting={waitingTaskActions.has(task.id)} />}
       stateMetadata={task.status==='completed'&&<><span className="download-state-meta">{bytes(task.bytes)}</span>{task.completed_at!=null&&<TaskMetadataItem label={`下载时间：${downloadTime(task.completed_at)}`} className="download-state-meta">{downloadTime(task.completed_at,true)}</TaskMetadataItem>}</>}
-      stateAction={task.status==='completed'&&task.path&&<Tooltip><TooltipTrigger asChild><span><Button variant="link" className="download-reveal" disabled={busy||task.file_missing||waitingTaskActions.has(task.id)||!!(task.asset_id&&backupDeletion(backup,task.asset_id))} onClick={()=>void run(()=>api.reveal(task.id))}>在文件夹中显示</Button></span></TooltipTrigger><TooltipContent>{task.file_missing?'文件已移动或删除':'在文件资源管理器中显示'}</TooltipContent></Tooltip>}
+      stateAction={task.status==='completed'&&task.path&&<Tooltip><TooltipTrigger asChild><span><Button variant="link" className="download-reveal" disabled={busy||task.file_missing||waitingTaskActions.has(task.id)||!!(task.asset_id&&backupDeletion(backup,task.asset_id))} onClick={()=>void run(()=>api.reveal(task.id))}>在文件夹中显示</Button></span></TooltipTrigger><TooltipContent>{task.file_missing?'文件已移动或删除':revealLabel}</TooltipContent></Tooltip>}
       statusOverride={syncStatus}
       errorNotice={page==='download'&&problem?taskProblemPanel(task,problem):undefined}
       coverActions={feed ? feedAction(task) : null}
@@ -1828,7 +1829,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       <div className={cn('inspector-actions',task.status==='completed'&&page==='download'&&'inspector-download-actions')}>
         {task.status==='completed'&&page==='download'&&<Button className="inspector-material-link" onClick={()=>showMaterial(task)}><Library/><span>在素材库查看</span></Button>}
         {task.status==='completed'&&page==='download'?<>
-          <Tooltip><TooltipTrigger asChild><span className="inspector-reveal-wrap"><Button variant="outline" className="inspector-reveal" aria-label="打开文件夹" disabled={actionBlocked||task.file_missing||!task.path} onClick={()=>void run(()=>api.reveal(task.id))}><Folder/><span>在文件夹中显示</span></Button></span></TooltipTrigger><TooltipContent>{task.file_missing?'文件已移动或删除':'在文件资源管理器中显示'}</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger asChild><span className="inspector-reveal-wrap"><Button variant="outline" className="inspector-reveal" aria-label="打开文件夹" disabled={actionBlocked||task.file_missing||!task.path} onClick={()=>void run(()=>api.reveal(task.id))}><Folder/><span>在文件夹中显示</span></Button></span></TooltipTrigger><TooltipContent>{task.file_missing?'文件已移动或删除':revealLabel}</TooltipContent></Tooltip>
           {taskMenu(task,undefined,undefined,true)}
         </>:<>
         {!problem&&taskActions(task,true)}

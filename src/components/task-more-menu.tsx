@@ -1,4 +1,5 @@
 import { useRef, type ReactNode } from 'react';
+import { revealLabel } from '@/lib/desktop-platform';
 import { Copy, Download, FileText, FolderOpen, Globe, Library, ListVideo, ListX, MoreHorizontal, Play, Trash2, X } from 'lucide-react';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
 import type { Task } from '@/api';
@@ -51,7 +52,7 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
   const directRemove = !context && removable && removeAction === 'button';
   const available = hasFile || hasLink || menuRemovable || !!cancel || (!busy && !!waitingCancel) || !!locateMaterial || !!coverActions || !!backupActions;
   const items = <>
-      {hasFile && <Item disabled={busy} onSelect={reveal}><FolderOpen />在文件资源管理器中显示</Item>}
+      {hasFile && <Item disabled={busy} onSelect={reveal}><FolderOpen />{revealLabel}</Item>}
       {locateMaterial && <Item disabled={busy} onSelect={locateMaterial}><Library />在素材库查看</Item>}
       {(hasFile || locateMaterial) && hasLink && <Separator />}
       {hasLink && <Item disabled={busy} onSelect={copy}><Copy />复制原链接</Item>}

@@ -12,7 +12,7 @@
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme]) { color-scheme: dark; --startup-bg: #111111; --startup-text: #b4b4b4; }
       }
-      html, body { margin: 0; background: var(--startup-bg); }
+      html, body { margin: 0; background: var(--startup-bg); overscroll-behavior: none; }
       .startup-screen { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 4px; color: var(--startup-text); font: 14px/20px system-ui, sans-serif; }
       .startup-mark { position: relative; isolation: isolate; display: grid; place-items: center; width: 92px; height: 76px; }
       .startup-mark img { display: block; width: 48px; height: 48px; }

@@ -1,5 +1,51 @@
 # macOS 适配验证
 
+## 2026-12-02：迁移分支窗口适配
+
+基线：`dev/captae-ui-migration` / `0049e44`，加本轮未提交改动。环境：Apple Silicon arm64、macOS 27.0.1。只验证本轮窗口与平台交互，不将下面的旧下载、安装包结果视为当前分支的验收。
+
+macOS 改用40px融合标题栏，保留系统红黄绿按钮，接入已有侧栏折叠、拖动及双击缩放。设置、流式播放、Tooltip 与菜单按平台标题栏高度避让。菜单栏图标左键打开操作菜单，Windows 仍左键恢复主窗口；通用设置、文件定位及启动失败提示采用 macOS 文案。使用 Tauri 的 [Overlay 与 trafficLightPosition](https://v2.tauri.app/reference/config/#windowconfig)；当前 Wry 的纵向参数调整标题栏容器高度，并非按钮顶部坐标，实际以原生截图确认居中。
+
+| 项目 | 结果与边界 |
+| --- | --- |
+| `npm run build` | PASS；保留既有 `use client`、sourcemap、chunk 大小警告 |
+| `cargo check/build --locked --manifest-path src-tauri/Cargo.toml --features desktop --bin yingqu` | PASS，Apple Silicon debug；不是安装包构建 |
+| `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features desktop,probe --all-targets -- -D warnings` | PASS；依赖 `proc-macro-error2` 有 Rust future-incompatibility 提示 |
+| `tests/macos-window.browser.js` | PASS，1440×900 / 1280×800 / 1024×680，0 page errors；模拟 IPC，覆盖原生按钮留白、侧栏 Enter/Space、Tooltip/菜单边界、访达文案、Cmd+K、设置布局、流式播放及其最大化、拖动/缩放命令、启动/失败状态 |
+| `tests/windows-titlebar.browser.js` | PASS，9组检查、三个视口、0 page errors；浏览器模拟 IPC，不代表 Windows 原生验收 |
+| 本机原生窗口 | PASS：使用独立 identifier `me.disign.yingqu.macos-check-20261202` 和独立 debug `.app`，原生工具观察红黄绿与侧栏按钮对齐、侧栏折叠/展开、Cmd+K 聚焦、设置布局及平台文案、登录启动状态读取、原生缩放、全屏及恢复、Cmd+Q 正常退出 |
+| 其他原生路径 | NOT_RUN：菜单栏图标左键与菜单项、直接点击 Dock 恢复、登录启动启停及重登、活动下载中的关闭/退出；不能仅凭已有处理代码认定通过 |
+| 平台与交付物 | NOT_RUN：Windows 原生、macOS Intel、macOS 13.3、Release/DMG 与安装验收；未使用真实平台登录或下载 |
+
+浏览器证据位于忽略目录 `.local/macos-window/browser-result.log`、`browser-1440.png`、`browser-1280.png`、`browser-1024.png`。原生图像与可访问性观察在本轮工具记录中，不冒充上述浏览器截图。独立测试 `.app` 与空资料目录在结束后移除。
+
+初始失败与修正：首轮类型检查缺少两个 `titlebarHeight` import，已补齐；浏览器脚本最初使用 CLI 沙箱不提供的 `URL` 全局及过期分类名，已改用现有约定；标题栏 Tooltip 与原生按钮纵向位置在检查中发现间距不足，已修正并复验。系统 Dock 工具访问超时，直接 Dock 点击仍保留为 NOT_RUN。
+
+用户预览补验：直接构建开发 `.app` 时未执行 `predesktop:build`，遗留的忽略目录 sidecar 为0.17.0，当前 Rust 要求0.18.5，导致运行依赖页显示 `ENGINE_PROTOCOL_ERROR`。按锁文件同步现有 `.venv`，重建完整 PyInstaller onedir 后，`node scripts/check-desktop-engine.mjs` PASS（engine 0.18.5 / yt-dlp 2026.11.23），`uv pip check` PASS（25个包）。原生页面点击“重新检测”后错误消失，显示系统 FFmpeg 9.0.2、Node.js 22.22.0及可下载的 Fun-ASR-Nano；未下载模型。构建与环境同步日志保留于 `.local/macos-window/engine-build.log`、`engine-sync.log`。此项是开发环境引擎修复，不代表 Release 安装包或真实下载验收。
+
+### 双指滚动回弹调整
+
+根据本轮预览反馈，启动文档和实际滚动容器统一设置 `overscroll-behavior: none`，覆盖页面、侧栏、任务列表、详情、设置、横向图集圆点、菜单和 Tooltip；不使用 JS 拦截滚轮。该属性用于关闭边界回弹，参照 [WebKit 相关行为记录](https://bugs.webkit.org/show_bug.cgi?id=240235)。
+
+前端与 macOS debug `.app` 构建 PASS；`tests/macos-window.browser.js` 新增正常滚轮、固定根页面及设置/列表边界策略检查，三个设计视口 PASS、0 page errors，日志为 `.local/macos-window/scroll-regression.log`。另一次覆盖所有可见滚动容器的检查 PASS，见 `scroll-browser-final.log`。首次将属性施加到所有元素时，裁切容器阻断了普通列表滚动；已改为仅作用于真实滚动容器并复验。没有把合成滚轮测试当作完整双指惯性手势验收。
+
+原生更新后可启动。点击“已完成”时发现额外阻塞：主线程停在 `get_task_cover → Core::cover → files::read_cover → std::fs::read → open`，样本为 `.local/macos-window/scroll-native-sample.txt`。此轮未修改封面读取逻辑；终止阻塞实例后已重新打开应用，停留于无进行中任务的下载页。原生已完成列表和真实双指惯性手势效果仍需另行确认。
+
+### 已完成列表的本地封面阻塞修复
+
+复现证据沿用 `scroll-native-sample.txt`：同步 `get_task_cover` 在 macOS 主线程执行 `Core::cover`，同时持有 Core 的全局锁并进入本地文件 `open`，文件读取等待会连带阻塞窗口及其他 Core 操作。
+
+修复将 `get_task_cover`、`get_task_image` 和封面/图集导出的图片读取交给现有 `tauri::async_runtime::spawn_blocking`；`Core::cover` 在锁内只取本地路径，释放锁后才读取文件。缓存封面的 SQLite 读取、IPC 参数和返回类型、文件格式校验、原有错误码及取消另存为语义保持不变。没有修改下载记录、封面文件或数据库结构。
+
+- PASS：`cargo test --locked --manifest-path src-tauri/Cargo.toml --lib cover_export_preserves_cached_legacy_and_album_bytes_and_real_format -- --test-threads=1`，覆盖缓存、本地旧封面、格式与图集导出，以及缺失任务/文件。
+- PASS：`cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features desktop,probe --all-targets -- -D warnings`，保留既有依赖 future-incompatibility 提示。
+- PASS：引擎预检（0.18.5 / yt-dlp 2026.11.23）、前端构建及 macOS arm64 debug `.app` 重建。
+- PASS：实际资料库原生复验，“已完成”列表可打开，随即进入设置并返回；打开媒体详情的封面菜单，“另存为”系统对话框正常出现，取消后可关闭详情并继续操作列表。未另存文件；原生 AX 观察见本轮工具记录。
+
+日志位于 `.local/macos-window/cover-tests.log`、`cover-clippy.log`、`cover-native-build.log`。该结果取代前一节对已完成列表的未验收状态；不代表 Windows 原生、Intel、旧版系统或 Release/DMG 验收，也不将本地文件读取本身的耗时宣称为已消除。
+
+## 2026-10-14：原有版本验证
+
 日期：2026-10-14。基线：`43d7021` 加本次未提交改动。环境：Apple Silicon arm64、macOS 27.0.1、Xcode Command Line Tools、Rust 1.99.0、Node 22.22.0、Python 3.12.14、PyInstaller 6.22.3、yt-dlp 2026.08.19。
 
 结论：Apple Silicon 本机编译、离线核心行为、原生应用启动、DMG 搬移启动，以及双平台原生 GUI 的预览、下载进度、本地封面、完成记录和正常退出后的重启恢复通过。完整 M3 其他场景尚未全部验收，不能据此宣称 Intel 或 macOS 13.3 实机通过。2026-10-14 用户明确不要求 Developer ID / 证书，本项目 macOS 采用本地 ad-hoc 签名，不将证书或公证设为本次验收阻塞项。

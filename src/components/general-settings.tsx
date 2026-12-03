@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { SettingsGroup, SettingsRow, SettingsSwitch } from '@/components/settings-group';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { isMacOS } from '@/lib/desktop-platform';
 
 export function GeneralSettings({ settings, saved, active }: { settings: Settings; saved: (settings: Settings) => void; active: boolean }) {
   const [launch, setLaunch] = useState<boolean | null>(null);
@@ -42,8 +43,8 @@ export function GeneralSettings({ settings, saved, active }: { settings: Setting
       </SettingsRow>
     </SettingsGroup>
     <SettingsGroup>
-      <SettingsRow label="开机启动" htmlFor="launch-at-startup"><SettingsSwitch id="launch-at-startup" disabled={busy || launch === null} checked={launch ?? false} onCheckedChange={launch => void save({ launch })}/></SettingsRow>
-      <SettingsRow label="关闭时最小化到托盘" htmlFor="close-to-tray"><SettingsSwitch id="close-to-tray" disabled={busy} checked={settings.general?.close_to_tray ?? true} onCheckedChange={close_to_tray => void save({ close_to_tray })}/></SettingsRow>
+      <SettingsRow label={isMacOS ? '登录时启动' : '开机启动'} htmlFor="launch-at-startup"><SettingsSwitch id="launch-at-startup" disabled={busy || launch === null} checked={launch ?? false} onCheckedChange={launch => void save({ launch })}/></SettingsRow>
+      <SettingsRow label={isMacOS ? '关闭窗口后保持后台运行' : '关闭时最小化到托盘'} htmlFor="close-to-tray"><SettingsSwitch id="close-to-tray" disabled={busy} checked={settings.general?.close_to_tray ?? true} onCheckedChange={close_to_tray => void save({ close_to_tray })}/></SettingsRow>
       <SettingsRow label="自动检查更新" htmlFor="auto-update"><SettingsSwitch id="auto-update" disabled={busy} checked={settings.general?.auto_update ?? false} onCheckedChange={auto_update => void save({ auto_update })}/></SettingsRow>
     </SettingsGroup>
     {error && <Alert variant="destructive"><AlertDescription>{error}{launch === null && <Button variant="outline" size="sm" disabled={busy} onClick={() => setReload(value => value + 1)}>重试</Button>}</AlertDescription></Alert>}
