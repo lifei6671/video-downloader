@@ -573,6 +573,16 @@ pub fn clear_cover(db: &Connection, video: &Value) -> Result<()> {
     Ok(())
 }
 
+// Availability only; leave image bytes and validation to the actual cover read.
+pub(crate) fn has_cover(db: &Connection, video: &Value) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cover_refs WHERE owner='cache' AND owner_id=?)",
+        [key(video)?],
+        |row| row.get(0),
+    )
+    .context("DATABASE_ERROR")
+}
+
 pub fn cover(db: &Connection, video: &Value) -> Result<Vec<u8>> {
     cached_image(
         db,
@@ -625,6 +635,27 @@ fn cached_image(db: &Connection, video: &Value, query: &str, limit: usize) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cover_availability_uses_metadata_and_defers_image_validation() {
+        let mut db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        let video = serde_json::json!({"platform":"douyin","video_id":"9876",
+            "canonical_url":"https://www.douyin.com/video/9876","kind":"video","resolver":"yt-dlp"});
+        assert!(!has_cover(&db, &video).unwrap());
+        let body = b"\x89PNG\r\n\x1a\nfixture-cover";
+        save(&mut db, &video, vec![], Some(body.to_vec()), 1).unwrap();
+        assert!(has_cover(&db, &video).unwrap());
+        assert_eq!(cover(&db, &video).unwrap(), body);
+        db.execute("UPDATE cover_blobs SET body=X'00'", []).unwrap();
+        assert!(has_cover(&db, &video).unwrap());
+        assert_eq!(
+            cover(&db, &video).unwrap_err().to_string(),
+            "INVALID_MEDIA_CONTENT"
+        );
+        clear_cover(&db, &video).unwrap();
+        assert!(!has_cover(&db, &video).unwrap());
+    }
+
     #[test]
     fn bilibili_old_previews_refresh_author_details_without_invalidating_other_platforms() {
         let mut db = Connection::open_in_memory().unwrap();

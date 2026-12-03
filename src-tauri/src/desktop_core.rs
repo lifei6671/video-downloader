@@ -791,7 +791,7 @@ impl Core {
                     .as_ref()
                     .filter(|v| v["kind"].as_str().unwrap_or("video") == "video")
                 {
-                    let cached = parse_cache::cover(&db, video).is_ok();
+                    let cached = parse_cache::has_cover(&db, video).unwrap_or(false);
                     if task.cover_cached != cached {
                         task.cover_cached = cached;
                         task.revision += 1;
@@ -8246,6 +8246,36 @@ mod tests {
         "https://www.tiktok.com/@fixture/video/456",
         "https://www.youtube.com/watch?v=fixture0001",
     ];
+    #[tokio::test]
+    async fn startup_restores_cover_flag_without_loading_image_body() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let task = app.resolve(COVER_LINKS[0].into()).unwrap();
+        wait(&app, &task.id, Status::Ready).await;
+        app.download(&task.id, false).unwrap();
+        let mut done = wait(&app, &task.id, Status::Completed).await;
+        app.shutdown().await;
+        drop(app);
+        done.cover_cached = false;
+        let db = Connection::open(root.path().join("tasks.sqlite")).unwrap();
+        db.execute(
+            "UPDATE download_tasks SET snapshot=? WHERE id=?",
+            params![serde_json::to_string(&done).unwrap(), task.id],
+        )
+        .unwrap();
+        db.execute("UPDATE cover_blobs SET body=X'00'", []).unwrap();
+        drop(db);
+        let app = core(root.path());
+        let restored = app.list().into_iter().find(|t| t.id == task.id).unwrap();
+        assert!(restored.cover_cached);
+        assert_eq!(restored.status, Status::Completed);
+        assert_eq!(
+            app.cover(&task.id).unwrap_err().to_string(),
+            "INVALID_MEDIA_CONTENT"
+        );
+        app.shutdown().await;
+    }
+
     #[tokio::test]
     async fn downloaded_video_covers_survive_restart_recovery_and_are_released_with_deleted_task() {
         for input in COVER_LINKS {
