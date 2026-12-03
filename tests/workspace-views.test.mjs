@@ -1,6 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadCategory, matchesDownloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod, downloadTimestamp, compareDownloadOrder, compareSyncOrder } from '../src/lib/workspace-views.ts';
+import { downloadCategory, matchesDownloadCategory, libraryRecords, latestMaterialKey, matchesMedia, matchesMaterialPeriod, downloadTimestamp, compareDownloadOrder, compareCompletedOrder, compareSyncOrder } from '../src/lib/workspace-views.ts';
+
+test('completed downloads use latest completion, with stable ties and legacy timestamps', () => {
+  const tasks=[
+    {id:'latest',completed_at:30,created_at:1,insertion_id:1,download_requested_at:1000},
+    {id:'early',completed_at:10,created_at:100,insertion_id:9,download_requested_at:9000},
+    {id:'tie-old',completed_at:20,created_at:3,insertion_id:3},
+    {id:'tie-new',completed_at:20,created_at:4,insertion_id:4},
+    {id:'legacy',completed_at:null,created_at:15,insertion_id:5},
+  ];
+  const expected=['latest','tie-new','tie-old','legacy','early'];
+  assert.deepEqual(tasks.slice().sort(compareCompletedOrder).map(t=>t.id),expected);
+  assert.deepEqual(tasks.reverse().map(t=>({...t,bytes:999})).sort(compareCompletedOrder).map(t=>t.id),expected);
+});
 
 test('downloads follow submission order, including batch ties, old previews and retries', () => {
   const tasks = [

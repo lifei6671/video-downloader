@@ -7,7 +7,7 @@ import { shareLinkHint } from '@/lib/share-link-hint';
 import { ClipboardSuggestion } from '@/components/clipboard-suggestion';
 import { DownloadHistory } from '@/components/download-history';
 import { RefreshCw, Cloud, Library, ArrowUp, Plus, LayoutGrid, List, ChevronDown, CircleHelp, CircleAlert } from 'lucide-react';
-import { downloadCategory, matchesDownloadCategory, matchesMedia, libraryRecords, latestMaterialKey, matchesMaterialPeriod, downloadTimestamp, compareDownloadOrder, compareSyncOrder, type MaterialPeriod, type DownloadCategory } from '@/lib/workspace-views';
+import { downloadCategory, matchesDownloadCategory, matchesMedia, libraryRecords, latestMaterialKey, matchesMaterialPeriod, downloadTimestamp, compareDownloadOrder, compareCompletedOrder, compareSyncOrder, type MaterialPeriod, type DownloadCategory } from '@/lib/workspace-views';
 import { WorkspaceDetail, DetailText, DetailLocation, PublicationTime, DownloadSteps, DetailSection } from '@/components/workspace-detail';
 import { DesktopFrame, useDesktopLayout } from '@/components/desktop-frame';
 import { isMacOS, revealLabel } from '@/lib/desktop-platform';
@@ -1513,7 +1513,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   for (const task of filteredDownloads) if (!removedIds.current.has(task.id)) {
     for (const [category] of taskStatuses) if (inDownloadCategory(task,category)) downloadCounts[category]++;
   }
-  const downloadRows = filteredDownloads.filter(task => inDownloadCategory(task,downloadStatus)).sort(downloadSyncView ? syncTaskOrder : downloadOrder);
+  const downloadRows = filteredDownloads.filter(task => inDownloadCategory(task,downloadStatus)).sort(downloadSyncView ? syncTaskOrder : downloadStatus === 'completed' ? compareCompletedOrder : downloadOrder);
   const libraryTask = materials.tasks.find(task => task.id === selectedRow && !removedIds.current.has(task.id));
   const libraryAsset = materials.assets.find(asset => `asset:${asset.asset_id}` === selectedRow);
   const latestMaterial = latestMaterialKey(materials.tasks,materials.assets);

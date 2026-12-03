@@ -112,7 +112,8 @@ pub(super) fn rollback(db: &Connection, original: &Task) -> Result<()> {
     };
     let size = u64::try_from(size).context("DATABASE_ERROR")?;
     let parked = parked_original(&source)?;
-    if parked.try_exists().context("IO_ERROR")? {
+    let has_parked = parked.try_exists().context("IO_ERROR")?;
+    if has_parked || original.file_missing {
         if !source.try_exists().context("IO_ERROR")? && target.try_exists().context("IO_ERROR")? {
             let valid = match manifest {
                 Some(manifest) => {
@@ -128,7 +129,9 @@ pub(super) fn rollback(db: &Connection, original: &Task) -> Result<()> {
             }
             move_noclobber(&target, &source)?;
         }
-        move_noclobber(&parked, original.path.as_deref().context("FILE_MISSING")?)?;
+        if has_parked {
+            move_noclobber(&parked, original.path.as_deref().context("FILE_MISSING")?)?;
+        }
     }
     db.execute("DELETE FROM commit_intents WHERE task_id=?", [&original.id])
         .context("DATABASE_ERROR")?;

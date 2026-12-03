@@ -35,7 +35,7 @@ async page => {
       check(await action.isEnabled(),'missing completed file cannot be downloaded again');
       const box=await menu().boundingBox();
       check(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=height,'menu overflow');
-      await page.screenshot({path:`.local/missing-redownload-20261203/menu-${origin}-${width}.png`});
+      await page.screenshot({path:`.local/completed-redownload-20261203/menu-${origin}-${width}.png`});
       await page.evaluate(()=>window.backgroundTest.holdResolve=true);
       await action.click();
       await page.waitForFunction(()=>window.backgroundTest.calls.some(c=>c.type==='resolve'));
@@ -44,19 +44,25 @@ async page => {
       check(await menu().getByRole('menuitem',{name:'重新下载',exact:true}).getAttribute('aria-disabled')==='true','pending request allowed another submission');
       await page.keyboard.press('Escape');
       await page.evaluate(()=>window.backgroundTest.finishResolve());
-      await tab('进行中').click();await row('redownloaded').waitFor();
+      await tab('进行中').click();await row('98101').waitFor();
       const state=await page.evaluate(()=>({calls:window.backgroundTest.calls,tasks:window.backgroundTest.snapshot()}));
       const calls=state.calls.filter(c=>c.type==='resolve');
       check(calls.length===1&&calls[0].input==='https://www.douyin.com/video/98101'&&calls[0].resolver==='auto'&&calls[0].preset==='mp4_best'&&calls[0].startDownload===true,'redownload did not use canonical work/current settings');
-      check(state.tasks.find(t=>t.id==='98101').status==='completed'&&state.tasks.find(t=>t.id==='98101').file_missing,'old history was overwritten');
-      check(!state.calls.some(c=>['delete-file','remove','cancel','retry'].includes(c.type)),'redownload deleted or retried original history');
+      check(state.tasks.length===4&&state.tasks.find(t=>t.id==='98101').status==='queued','redownload did not reuse original task');
+      check(!state.calls.some(c=>['delete-file','remove','cancel','retry'].includes(c.type)),'redownload deleted original history');
       check(await page.getByRole('alertdialog').count()===0,'missing file triggered duplicate overwrite prompt');
       await open(row('98103'));check(await menu().getByRole('menuitem',{name:'重新下载',exact:true}).count()===0,'failed task acquired completed-only action');await page.keyboard.press('Escape');
-      results.push({width,origin,keyboard:true,canonicalWork:true,pendingGuard:true,oldHistory:true});
+      await page.evaluate(()=>window.backgroundTest.complete('98101'));
+      await tab('已完成').click();await row('98101').waitFor();
+      check(await row('98101').count()===1,'completed task duplicated');
+      check(await page.evaluate(()=>window.backgroundTest.snapshot().filter(t=>t.video?.video_id==='98101').length)===1,'snapshot contains duplicate work');
+      await page.getByRole('button',{name:'素材库',exact:true}).click();await row('98101','library').waitFor();
+      check(await row('98101','library').count()===1,'library duplicated completed material');
+      results.push({width,origin,keyboard:true,canonicalWork:true,pendingGuard:true,reusedTask:true,oneCompletedMaterial:true});
     }
   }
   for(const [variant,source] of [['-album','https://www.douyin.com/note/98101'],['-telegram','https://t.me/c/100/9']]){
-    await reopen('download',variant);await open(row('98101'));await menu().getByRole('menuitem',{name:'重新下载',exact:true}).click();await row('redownloaded').waitFor();
+    await reopen('download',variant);await open(row('98101'));await menu().getByRole('menuitem',{name:'重新下载',exact:true}).click();await row('98101').waitFor();
     check(await page.evaluate(source=>window.backgroundTest.calls.some(c=>c.type==='resolve'&&c.input===source&&c.startDownload),source),'source kind failed: '+variant);
     results.push({variant,source:true});
   }

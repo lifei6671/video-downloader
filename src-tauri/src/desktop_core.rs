@@ -198,6 +198,26 @@ fn same_download_identity(old: &Value, video: &Value) -> bool {
     old["platform"] == video["platform"] && old["video_id"] == video["video_id"]
 }
 
+fn missing_download(tasks: &[Task], task: &Task) -> Option<Task> {
+    tasks
+        .iter()
+        .find(|old| {
+            old.id != task.id
+                && old.status == Status::Completed
+                && old
+                    .video
+                    .as_ref()
+                    .zip(task.video.as_ref())
+                    .is_some_and(|(old, video)| same_download_identity(old, video))
+                && file_missing(old)
+        })
+        .map(|old| {
+            let mut original = old.clone();
+            original.file_missing = true;
+            original
+        })
+}
+
 fn previously_downloaded(tasks: &[Task], task: &Task) -> bool {
     task.video.as_ref().is_some_and(|video| {
         tasks.iter().any(|old| {
@@ -2945,12 +2965,18 @@ impl Core {
                     publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
                 }
             })
+        } else if task.status == Status::Queued && !downloading {
+            if let Some(original) = missing_download(&inner.tasks, &task) {
+                self.queue_replacement(&mut inner, task.clone(), &original, false).map(|_| ())
+            } else {
+                publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
+            }
         } else {
             publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
         };
-        if saved.is_err() {
+        if let Err(error) = saved {
             task.status = Status::Failed;
-            task.error = Some("DATABASE_ERROR".into());
+            task.error = Some(error.to_string().split(':').next().unwrap_or("DATABASE_ERROR").into());
             let previous = inner.tasks.iter_mut().find(|t| t.id == id).unwrap();
             task.resolve_progress = previous.resolve_progress.clone();
             *previous = task.clone();
@@ -3029,7 +3055,7 @@ impl Core {
         preset: crate::download_options::OutputPreset,
         start: bool,
     ) -> Result<Task> {
-        let ready = {
+        let (ready, submitted) = {
             let mut inner = self.inner.lock().unwrap();
             let mut task = inner
                 .tasks
@@ -3069,15 +3095,26 @@ impl Core {
                     active.download_after_resolve = true;
                 }
             }
-            ready
+            let submitted = authors::display_task(
+                &inner.db,
+                inner
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == id)
+                    .unwrap()
+                    .clone(),
+            );
+            (ready, submitted)
         };
         if start && ready {
-            self.submit_download(id, false, None)?;
+            let task_id = self.submit_download(id, false, None)?;
+            self.list()
+                .into_iter()
+                .find(|task| task.id == task_id)
+                .context("TASK_NOT_FOUND")
+        } else {
+            Ok(submitted)
         }
-        self.list()
-            .into_iter()
-            .find(|t| t.id == id)
-            .context("TASK_NOT_FOUND")
     }
 
     pub fn choose_format(&self, id: &str, format_id: &str) -> Result<Task> {
@@ -3157,39 +3194,50 @@ impl Core {
                 .filter(replaceable)
                 .find(|old| old.id == replace_id)
                 .context("ALREADY_DOWNLOADED")?;
-            if inner.active.contains_key(replace_id)
-                || inner.transcription.as_ref().is_some_and(|active| {
-                    active.snapshot.task_id == replace_id
-                        || original.asset_id.as_deref() == Some(active.snapshot.task_id.as_str())
-                })
-            {
-                bail!("TASK_BUSY");
-            }
-            Some(original.clone())
+            let mut original = original.clone();
+            original.file_missing = false;
+            Some(original)
         } else {
-            let mut completed = inner.tasks.iter().filter(matches).filter(completed);
-            if completed.next().is_some()
-            {
+            if inner.tasks.iter().filter(matches).any(|old| completed(&old)) {
                 bail!("ALREADY_DOWNLOADED");
             }
-            None
+            missing_download(&inner.tasks, &task)
         };
-        if let Some(original) = &original {
-            task.id.clone_from(&original.id);
-            task.insertion_id = original.insertion_id;
-            task.created_at = original.created_at;
-            task.revision = original.revision;
-            task.asset_id.clone_from(&original.asset_id);
-        }
         task.duplicate_confirmed |= confirm_duplicate;
-        let queued_id = task.id.clone();
-        self.queue_download(
-            &mut inner,
-            task,
-            true,
-            original.as_ref().map(|original| (original, id)),
-        )?;
+        let queued_id = if let Some(original) = &original {
+            self.queue_replacement(&mut inner, task, original, true)?
+        } else {
+            let queued_id = task.id.clone();
+            self.queue_download(&mut inner, task, true, None)?;
+            queued_id
+        };
         self.dispatch(&mut inner);
+        Ok(queued_id)
+    }
+
+    fn queue_replacement(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        mut task: Task,
+        original: &Task,
+        new_request: bool,
+    ) -> Result<String> {
+        let preview_id = task.id.clone();
+        if inner.active.contains_key(&original.id)
+            || inner.transcription.as_ref().is_some_and(|active| {
+                active.snapshot.task_id == original.id
+                    || original.asset_id.as_deref() == Some(active.snapshot.task_id.as_str())
+            })
+        {
+            bail!("TASK_BUSY");
+        }
+        task.id.clone_from(&original.id);
+        task.insertion_id = original.insertion_id;
+        task.created_at = original.created_at;
+        task.revision = original.revision;
+        task.asset_id.clone_from(&original.asset_id);
+        let queued_id = task.id.clone();
+        self.queue_download(inner, task, new_request, Some((original, &preview_id)))?;
         Ok(queued_id)
     }
 
@@ -3223,6 +3271,7 @@ impl Core {
             };
             let directory = replacement
                 .as_ref()
+                .filter(|original| !original.file_missing)
                 .map(redownload::directory)
                 .transpose()?
                 .unwrap_or_else(|| inner.settings.download_directory.clone());
@@ -3760,12 +3809,15 @@ impl Core {
                         if !result["duration_ms"].is_null(){video["duration_ms"]=result["duration_ms"].clone();}
                         task.video=Some(video.clone());
                     }
-                    let relative = if replacement.is_none() {
+                    // A missing copy keeps its task identity, while its remaining files
+                    // are left alone and the new copy uses the current destination.
+                    let replace_file = replacement.as_ref().filter(|original| !original.file_missing);
+                    let relative = if replace_file.is_none() {
                         Some(crate::naming::render(&filename_template, &video, &naming_time)?)
                     } else {
                         None
                     };
-                    let previous_path = replacement.as_ref().and_then(|task| task.path.as_deref());
+                    let previous_path = replace_file.and_then(|task| task.path.as_deref());
                     let identity: Video = serde_json::from_value(video).context("INVALID_ENGINE_RESULT")?;
                     let record_intent = |source: &Path, target: &Path, size: u64, files: Option<&[AlbumFile]>| -> Result<()> {
                         let manifest = files.map(serde_json::to_string).transpose()?;
@@ -3794,7 +3846,7 @@ impl Core {
                         };
                         let record = |source: &Path, size, files: &[AlbumFile]|
                             record_intent(source, &target, size, Some(files));
-                        let file = if let Some(original) = replacement.as_ref() {
+                        let file = if let Some(original) = replace_file {
                             finalize_album_with(&identity, &result, &media, &target, |source, size, files| {
                                 record(source, size, files)?;
                                 redownload::replace(source, &target, original)
@@ -3817,7 +3869,7 @@ impl Core {
                         crate::naming::destination(&directory, relative.as_deref().context("NAMING_INVALID")?, Some(extension))?
                     };
                     let record = |source: &Path, size| record_intent(source, &target, size, None);
-                    let file = if let Some(original) = replacement.as_ref() {
+                    let file = if let Some(original) = replace_file {
                         finalize_to_with(&identity, &result, &media, &target, |source, size| {
                             record(source, size)?;
                             redownload::replace(source, &target, original)
@@ -8453,18 +8505,20 @@ mod tests {
             usize::from(one.unwrap().is_ok()) + usize::from(two.unwrap().is_ok()),
             1
         );
-        wait(&app, &second.id, Status::Completed).await;
+        wait(&app, &first.id, Status::Completed).await;
         let third = app.resolve("valid".into()).unwrap();
         wait(&app, &third.id, Status::Ready).await;
         assert_eq!(
             app.download(&third.id, false).unwrap_err().to_string(),
             "ALREADY_DOWNLOADED"
         );
-        let completed = app.list().into_iter().find(|task| task.id == second.id).unwrap();
+        let completed = app.list().into_iter().find(|task| task.id == first.id).unwrap();
         std::fs::remove_file(completed.path.unwrap()).unwrap();
         // No completed local copy remains, regardless of the previously selected source.
         app.download(&third.id, false).unwrap();
-        wait(&app, &third.id, Status::Completed).await;
+        let done = wait(&app, &first.id, Status::Completed).await;
+        assert_eq!(done.insertion_id, original.insertion_id);
+        assert_eq!(app.list().len(), 1);
         app.shutdown().await;
     }
 
@@ -8487,6 +8541,227 @@ mod tests {
         assert!(same_download_identity(&original, &other));
         original["video_id"] = "124".into();
         assert!(!same_download_identity(&original, &other));
+    }
+
+    #[tokio::test]
+    async fn missing_redownload_reuses_history_for_manual_cached_and_live_submissions() {
+        for mode in ["manual", "cached", "live"] {
+            let root = tempfile::tempdir().unwrap();
+            let app = core(root.path());
+            let url = "https://www.tiktok.com/@fixture/video/123";
+            let first = app.resolve(url.into()).unwrap();
+            wait(&app, &first.id, Status::Ready).await;
+            app.download(&first.id, false).unwrap();
+            let original = wait(&app, &first.id, Status::Completed).await;
+            app.shutdown().await;
+            drop(app);
+            std::fs::remove_file(original.path.as_ref().unwrap()).unwrap();
+            let app = core(root.path());
+            let directory = root.path().join("new-downloads");
+            std::fs::create_dir(&directory).unwrap();
+            app.set_directory(directory.clone()).unwrap();
+            if mode == "live" {
+                app.inner
+                    .lock()
+                    .unwrap()
+                    .db
+                    .execute("DELETE FROM parse_cache", [])
+                    .unwrap();
+            }
+            let preview = app.resolve(url.into()).unwrap();
+            if mode == "cached" {
+                assert!(preview.cache_hit);
+            }
+            if mode == "manual" {
+                wait(&app, &preview.id, Status::Ready).await;
+                assert_eq!(
+                    app.submit_download(&preview.id, false, None).unwrap(),
+                    first.id
+                );
+            } else {
+                let submitted = app
+                    .configure_download(
+                        &preview.id,
+                        crate::download_options::OutputPreset::Original,
+                        true,
+                    )
+                    .unwrap();
+                if mode == "cached" {
+                    assert_eq!(submitted.id, first.id);
+                } else {
+                    assert_eq!(preview.status, Status::Parsing);
+                }
+            }
+            let done = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Some(task) = app.list().into_iter().find(|task| {
+                        task.id == first.id
+                            && task.status == Status::Completed
+                            && !task.file_missing
+                            && task.download_requested_at != original.download_requested_at
+                    }) {
+                        break task;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(app.list().len(), 1, "{mode}");
+            assert_eq!(done.insertion_id, original.insertion_id);
+            assert_eq!(done.created_at, original.created_at);
+            assert_ne!(done.asset_id, original.asset_id);
+            assert!(done
+                .path
+                .unwrap()
+                .starts_with(directory.canonicalize().unwrap()));
+            app.shutdown().await;
+            drop(app);
+            let app = core(root.path());
+            assert_eq!(app.list().len(), 1);
+            assert_eq!(app.list()[0].id, first.id);
+            assert!(!app.list()[0].file_missing);
+            app.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_redownload_rolls_unpublished_file_back_to_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let first = app.resolve("valid".into()).unwrap();
+        wait(&app, &first.id, Status::Ready).await;
+        app.download(&first.id, false).unwrap();
+        let mut original = wait(&app, &first.id, Status::Completed).await;
+        app.shutdown().await;
+        drop(app);
+        let target = original.path.as_ref().unwrap();
+        let bytes = std::fs::read(target).unwrap();
+        std::fs::remove_file(target).unwrap();
+        original.file_missing = true;
+        let app = core(root.path());
+        let source = root.path().join("staged-new.mp4");
+        {
+            let inner = app.inner.lock().unwrap();
+            redownload::remember(&inner.db, &original, None).unwrap();
+            inner
+                .db
+                .execute(
+                    "INSERT INTO commit_intents(task_id,source,target,size) VALUES(?1,?2,?3,?4)",
+                    params![
+                        first.id,
+                        source.to_string_lossy(),
+                        target.to_string_lossy(),
+                        bytes.len() as i64
+                    ],
+                )
+                .unwrap();
+            // The rename succeeded but publishing the completed snapshot did not.
+            std::fs::write(target, &bytes).unwrap();
+            redownload::rollback(&inner.db, &original).unwrap();
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+            assert!(!target.exists());
+        }
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn missing_redownload_failure_restores_the_single_missing_record() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let url = "https://www.tiktok.com/@fixture/video/991003";
+        let first = app.resolve(url.into()).unwrap();
+        wait(&app, &first.id, Status::Ready).await;
+        app.download(&first.id, false).unwrap();
+        let original = wait(&app, &first.id, Status::Completed).await;
+        app.shutdown().await;
+        drop(app);
+        std::fs::remove_file(original.path.as_ref().unwrap()).unwrap();
+        std::fs::write(root.path().join("raw-error-replacement"), []).unwrap();
+        let app = core(root.path());
+        let preview = app.resolve(url.into()).unwrap();
+        wait(&app, &preview.id, Status::Ready).await;
+        app.submit_download(&preview.id, false, None).unwrap();
+        let restored = wait(&app, &first.id, Status::Completed).await;
+        assert!(restored.file_missing);
+        assert_eq!(restored.error.as_deref(), Some("NETWORK_ERROR"));
+        assert_eq!(restored.path, original.path);
+        assert_eq!(restored.asset_id, original.asset_id);
+        assert_eq!(app.list().len(), 1);
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn missing_redownload_cancel_and_restart_keep_one_record() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let first = enqueue(&app, "8607").await;
+        started(root.path(), "8607").await;
+        release(root.path(), "8607");
+        let original = wait(&app, &first.id, Status::Completed).await;
+        app.shutdown().await;
+        drop(app);
+        std::fs::remove_file(original.path.as_ref().unwrap()).unwrap();
+        std::fs::remove_file(root.path().join("release-8607")).unwrap();
+        for cancel in [true, false] {
+            std::fs::remove_file(root.path().join("started-8607")).unwrap();
+            let app = core(root.path());
+            let preview = app.resolve("hold:8607".into()).unwrap();
+            wait(&app, &preview.id, Status::Ready).await;
+            assert_eq!(
+                app.submit_download(&preview.id, false, None).unwrap(),
+                first.id
+            );
+            started(root.path(), "8607").await;
+            if cancel {
+                app.cancel(&first.id).await.unwrap();
+                let restored = wait(&app, &first.id, Status::Completed).await;
+                assert!(restored.file_missing);
+                assert_eq!(restored.path, original.path);
+                assert_eq!(app.list().len(), 1);
+            }
+            app.shutdown().await;
+        }
+        std::fs::remove_file(root.path().join("started-8607")).unwrap();
+        let app = core(root.path());
+        app.start_backup_service();
+        started(root.path(), "8607").await;
+        release(root.path(), "8607");
+        let done = wait(&app, &first.id, Status::Completed).await;
+        assert!(!done.file_missing);
+        assert_eq!(done.insertion_id, original.insertion_id);
+        assert_eq!(app.list().len(), 1);
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn missing_redownload_keeps_partial_album_files_and_reuses_the_record() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let first = app
+            .resolve_with_resolver("album".into(), "dtk".into())
+            .unwrap();
+        wait(&app, &first.id, Status::Ready).await;
+        app.download(&first.id, false).unwrap();
+        let original = wait(&app, &first.id, Status::Completed).await;
+        app.shutdown().await;
+        drop(app);
+        let old_path = original.path.as_ref().unwrap();
+        std::fs::remove_file(old_path.join(&original.files[0].filename)).unwrap();
+        let remaining = old_path.join(&original.files[1].filename);
+        let bytes = std::fs::read(&remaining).unwrap();
+        let app = core(root.path());
+        let preview = app
+            .resolve_with_resolver("album".into(), "dtk".into())
+            .unwrap();
+        wait(&app, &preview.id, Status::Ready).await;
+        app.submit_download(&preview.id, false, None).unwrap();
+        let done = wait(&app, &first.id, Status::Completed).await;
+        assert!(!done.file_missing);
+        assert_ne!(done.path, original.path);
+        assert_eq!(std::fs::read(remaining).unwrap(), bytes);
+        assert_eq!(app.list().len(), 1);
+        app.shutdown().await;
     }
 
     #[tokio::test]

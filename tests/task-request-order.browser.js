@@ -37,10 +37,22 @@ async page => {
       await page.reload();
       await page.locator('.download-workspace [data-task-id="legacy"]').waitFor();
       await expectIds(initial);
-      await page.evaluate(()=>{window.backgroundTest.complete('parsed-first');window.backgroundTest.complete('parsed-last');});
+      await page.evaluate(()=>{
+        const control=window.backgroundTest;
+        control.complete('parsed-first');control.complete('parsed-last');
+        control.progress('parsed-first',{completed_at:200});
+        control.progress('parsed-last',{completed_at:100});
+        control.progress('middle',{completed_at:50});
+      });
       await tab('已完成').click();
-      await expectIds(['parsed-last','middle','parsed-first']);
-      results.push({width,view,downloads:true,retry:true,reload:true});
+      await expectIds(['parsed-first','parsed-last','middle']);
+      await page.evaluate(()=>window.backgroundTest.progress('parsed-last',{bytes:999}));
+      await expectIds(['parsed-first','parsed-last','middle']);
+      await page.locator('.download-workspace [data-task-id="parsed-first"]').focus();
+      await page.keyboard.press('ArrowDown');
+      check(await page.locator('.download-workspace [data-task-id="parsed-last"]').evaluate(node=>node===document.activeElement),'completed keyboard order differs from visual order');
+      await page.screenshot({path:`.local/completed-redownload-20261203/completed-${view}-${width}.png`});
+      results.push({width,view,downloads:true,retry:true,reload:true,completedNewestFirst:true,completedKeyboard:true});
     }
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=unified-card-status-order');
     await page.waitForFunction(()=>window.backgroundTest?.loaded&&!!window.unifiedTest);
@@ -64,7 +76,7 @@ async page => {
     await page.getByRole('button',{name:'切换为列表',exact:true}).click();
     check((await library.evaluateAll(nodes=>nodes.map(n=>n.dataset.taskId??n.dataset.assetId))).join(',')===libraryIds.join(','),'switching view changed sync order');
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'viewport overflow');
-    await page.screenshot({path:`.local/queue-order-20261203/sync-${width}.png`});
+    await page.screenshot({path:`.local/completed-redownload-20261203/sync-${width}.png`});
     await page.reload();
     await page.waitForFunction(()=>window.backgroundTest?.loaded&&!!window.unifiedTest);
     await tab('同步中').click();

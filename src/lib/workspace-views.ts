@@ -50,6 +50,12 @@ export function compareDownloadOrder(a: Task, b: Task) {
     || a.created_at - b.created_at;
 }
 
+export function compareCompletedOrder(a: Task, b: Task) {
+  return (b.completed_at ?? b.created_at) - (a.completed_at ?? a.created_at)
+    || (b.insertion_id ?? 0) - (a.insertion_id ?? 0)
+    || b.created_at - a.created_at;
+}
+
 type SyncOrder = Pick<BackupOperation, 'created_at' | 'queue_order'>;
 
 export function compareSyncOrder(a?: SyncOrder, b?: SyncOrder) {

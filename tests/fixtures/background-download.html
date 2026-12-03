@@ -640,9 +640,12 @@ if (scenario.startsWith('missing-redownload')) {
     control.calls.push({type:'resolve',input,resolver,preset,startDownload});
     if(control.holdResolve)await new Promise(resolve=>control.finishResolve=resolve);
     if(control.failResolve)throw 'NETWORK_ERROR';
-    const task={...structuredClone(original),id:'redownloaded',insertion_id:110,download_requested:true,status:'queued',source_url:input,download_requested_at:100000,video:{...structuredClone(tasks[0].video),canonical_url:input}};
-    tasks.push(task);listener(structuredClone(task));return structuredClone(task);
+    const task=tasks.find(task=>task.id==='98101');
+    Object.assign(task,{revision:task.revision+1,download_requested:true,status:'queued',source_url:input,download_requested_at:100000,completed_at:null,file_missing:false,path:null});
+    listener(structuredClone(task));return structuredClone(task);
   };
+  const complete=control.complete;
+  control.complete=id=>{tasks.find(task=>task.id===id).file_missing=false;complete(id);};
 }
 await import('/src/main');
 </script></body></html>
