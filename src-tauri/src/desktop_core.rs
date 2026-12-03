@@ -5505,7 +5505,7 @@ mod tests {
                 .unwrap();
             wait(&app, &task.id, Status::Ready).await;
             let auto = app
-                .configure_download(&task.id, OutputPreset::Mp4Best, false)
+                .configure_download(&task.id, OutputPreset::Mp4_1080, false)
                 .unwrap();
             assert_eq!(
                 auto.video.as_ref().unwrap()["selected_format_id"],
@@ -5551,7 +5551,7 @@ mod tests {
                 .status;
             app.shutdown().await;
             assert_eq!(retried.id, task.id);
-            assert_eq!(result.output_preset, OutputPreset::Mp4Best);
+            assert_eq!(result.output_preset, OutputPreset::Mp4_1080);
             assert_eq!(blocker_state, Status::Downloading);
             if missing {
                 assert_eq!(result.error.as_deref(), Some("FORMAT_UNAVAILABLE"));
@@ -5596,11 +5596,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             automatic.video.as_ref().unwrap()["selected_format_id"],
-            h264
+            h265
         );
-        assert_eq!(automatic.video.as_ref().unwrap()["width"], 1080);
-        let manual = app.choose_format(&task.id, &h265).unwrap();
-        assert_eq!(manual.video.as_ref().unwrap()["selected_format_id"], h265);
+        assert_eq!(automatic.video.as_ref().unwrap()["width"], 2160);
+        let manual = app.choose_format(&task.id, &h264).unwrap();
+        assert_eq!(manual.video.as_ref().unwrap()["selected_format_id"], h264);
         assert_eq!(manual.output_preset, OutputPreset::Mp4Best);
         app.set_download_preferences(Some(OutputPreset::WebmBest), None)
             .unwrap();
@@ -5614,7 +5614,7 @@ mod tests {
             .unwrap();
         assert_eq!(restored.status, Status::Ready);
         assert_eq!(restored.output_preset, OutputPreset::Mp4Best);
-        assert_eq!(restored.video.as_ref().unwrap()["selected_format_id"], h265);
+        assert_eq!(restored.video.as_ref().unwrap()["selected_format_id"], h264);
         reopened.shutdown().await;
     }
 
