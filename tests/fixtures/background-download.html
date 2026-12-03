@@ -628,5 +628,21 @@ if (scenario === 'unified-card-status-order') {
   const order={'op-upload':10,'op-remote-upload':15,'op-confirm':20,'op-pending':30};
   qa.operations=qa.operations.filter(op=>op.operation_id in order).map(op=>({...op,created_at:100,queue_order:order[op.operation_id]})).sort((a,b)=>b.queue_order-a.queue_order);
 }
+if (scenario.startsWith('missing-redownload')) {
+  const make=(id,status,missing)=>({...structuredClone(completed),id,insertion_id:100+tasks.length,status,file_missing:missing,source_url:'https://www.douyin.com/user/MS4wLjABAAAAfixture',video:{...structuredClone(video),platform:'douyin',resolver:'yt-dlp',video_id:id,canonical_url:'https://www.douyin.com/video/'+id,title:id}});
+  tasks=[make('98101','completed',true),make('98102','completed',false),make('98103','failed',true)];
+  tasks.push({...make('98104','completed',true),source_url:null,telegram_link:null,video:null});
+  if(scenario.endsWith('-album'))Object.assign(tasks[0].video,{kind:'image_album',resolver:'dtk',canonical_url:'https://www.douyin.com/note/98101',formats:[],images:[{width:640,height:480,quality_source:'original'}]});
+  if(scenario.endsWith('-telegram'))Object.assign(tasks[0],{video:{...tasks[0].video,platform:'telegram',resolver:'grammers',video_id:'100_9',canonical_url:'https://t.me/c/100/9'},telegram_link:'https://t.me/c/100/9'});
+  control.holdResolve=false;control.failResolve=false;
+  control.finishResolve=()=>{};
+  api.resolve=async(input,resolver,preset,startDownload)=>{
+    control.calls.push({type:'resolve',input,resolver,preset,startDownload});
+    if(control.holdResolve)await new Promise(resolve=>control.finishResolve=resolve);
+    if(control.failResolve)throw 'NETWORK_ERROR';
+    const task={...structuredClone(original),id:'redownloaded',insertion_id:110,download_requested:true,status:'queued',source_url:input,download_requested_at:100000,video:{...structuredClone(tasks[0].video),canonical_url:input}};
+    tasks.push(task);listener(structuredClone(task));return structuredClone(task);
+  };
+}
 await import('/src/main');
 </script></body></html>

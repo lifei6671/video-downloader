@@ -15,7 +15,7 @@ export type CoverMenuActions = {
   copy: () => void;
 };
 
-export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, removeLabel = '从列表移除', removeAction = 'menu', deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children }: {
+export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, removeLabel = '从列表移除', removeAction = 'menu', deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children, redownload, redownloadDisabled = false }: {
   task: Task;
   children?: ReactNode;
   transcript?: { label: string; open: (returnFocus: HTMLElement | null) => void };
@@ -37,6 +37,8 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
   deleteFile?: () => void;
   deleteBackup?: boolean;
   release?: () => void;
+  redownload?: () => void;
+  redownloadDisabled?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLDivElement>(null);
@@ -47,14 +49,16 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
   const Separator = context ? ContextMenuSeparator : DropdownMenuSeparator;
   const hasFile = task.status === 'completed' && !task.file_missing;
   const hasLink = !!(task.video || task.telegram_link);
+  const canRedownload = task.status === 'completed' && task.file_missing && !!redownload;
   const removable = ['completed', 'failed', 'canceled'].includes(task.status);
   const menuRemovable = removable && (context || removeAction === 'menu');
   const directRemove = !context && removable && removeAction === 'button';
-  const available = hasFile || hasLink || menuRemovable || !!cancel || (!busy && !!waitingCancel) || !!locateMaterial || !!coverActions || !!backupActions;
+  const available = hasFile || hasLink || canRedownload || menuRemovable || !!cancel || (!busy && !!waitingCancel) || !!locateMaterial || !!coverActions || !!backupActions;
   const items = <>
       {hasFile && <Item disabled={busy} onSelect={reveal}><FolderOpen />{revealLabel}</Item>}
       {locateMaterial && <Item disabled={busy} onSelect={locateMaterial}><Library />在素材库查看</Item>}
-      {(hasFile || locateMaterial) && hasLink && <Separator />}
+      {canRedownload && <Item disabled={busy || redownloadDisabled} onSelect={redownload}><Download />重新下载</Item>}
+      {(hasFile || locateMaterial || canRedownload) && hasLink && <Separator />}
       {hasLink && <Item disabled={busy} onSelect={copy}><Copy />复制原链接</Item>}
       {hasLink && openSource && <Item disabled={busy} onSelect={openSource}><Globe />在浏览器中打开</Item>}
       {task.status === 'completed' && task.path && task.video?.kind !== 'image_album' && <Item disabled={busy} onSelect={copyPath}><Copy />复制本地地址</Item>}
