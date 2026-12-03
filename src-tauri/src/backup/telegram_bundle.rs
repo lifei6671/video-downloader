@@ -589,7 +589,7 @@ impl crate::backup::telegram_lifecycle::OwnedMessageRemoval for GrammersTranspor
             if matches!(message.raw, tl::enums::Message::Empty(_)) {
                 continue;
             }
-            let complete = match io.run(self.complete_message(message)).await {
+            let complete = match io.run(Box::pin(self.complete_message(message))).await {
                 Ok(message) => message,
                 // A partial rich message can disappear between the batch read and its follow-up.
                 Err(error) if error.to_string() == "TELEGRAM_MEDIA_MISSING" => continue,
@@ -1029,6 +1029,121 @@ impl GrammersTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deletion_cleanup_runs_on_worker_stack_without_network() {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        use grammers_client::{
+                            session::{
+                                storages::MemorySession,
+                                types::{PeerAuth, PeerId},
+                                SessionData,
+                            },
+                            SenderPool,
+                        };
+                        let pool = SenderPool::new(
+                            std::sync::Arc::new(MemorySession::from(SessionData::default())),
+                            1,
+                        );
+                        // No runner is started: pending RPCs cannot reach Telegram.
+                        let transport = GrammersTransport {
+                            index_bodies: std::sync::Arc::default(),
+                            client: Client::new(pool.handle),
+                            peer: PeerRef {
+                                id: PeerId::channel(1).unwrap(),
+                                auth: PeerAuth::from_hash(1),
+                            },
+                            max_bytes: 1024,
+                            can_post: true,
+                            can_delete: true,
+                            channel_title: String::new(),
+                            preferred_message: None,
+                            new_delete_operation: None,
+                            bundle_heading: None,
+                            video_thumbnail: None,
+                            transfer_budget: crate::telegram_transfer_engine::Budget::account(
+                                "offline-stack-test",
+                            ),
+                            authorization: std::sync::Arc::default(),
+                        };
+                        drop(pool.runner);
+                        let target = Target {
+                            scope: crate::backup::provider::Scope {
+                                space_id: uuid::Uuid::new_v4().to_string(),
+                                library_id: uuid::Uuid::new_v4().to_string(),
+                                provider_type: crate::backup::provider::ProviderType::Telegram,
+                                protocol: 2,
+                            },
+                            account_id: "1".into(),
+                            channel_id: "1".into(),
+                        };
+                        let projected =
+                            crate::backup::telegram_replay::replay(&target, 0, vec![], None)
+                                .unwrap();
+                        let (_stop, rx) = tokio::sync::watch::channel(false);
+                        let io = Io::new(rx.clone(), rx, None);
+                        let result = crate::backup::telegram_lifecycle::reconcile_deleted_messages(
+                            &transport,
+                            &target,
+                            &[],
+                            &io,
+                            &projected,
+                            vec![],
+                            vec![(1, vec![])],
+                        )
+                        .await;
+                        assert!(
+                            result.is_err(),
+                            "offline RPC must fail without aborting the process"
+                        );
+                    });
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn deletion_futures_fit_worker_stack() {
+        use crate::backup::telegram_lifecycle::OwnedMessageRemoval;
+        fn future_size<A, F>(_: impl FnOnce(A) -> F) -> usize {
+            std::mem::size_of::<F>()
+        }
+        let read = future_size(
+            |(transport, groups, io): (
+                &'static GrammersTransport,
+                &'static [(i32, Vec<RemoteDocument>)],
+                &'static Io,
+            )| transport.read_owned_ids(groups, io),
+        );
+        let cleanup = future_size(
+            |(transport, target, io, projected): (
+                &'static GrammersTransport,
+                &'static Target,
+                &'static Io,
+                &'static crate::backup::telegram_replay::Projection,
+            )| {
+                crate::backup::telegram_lifecycle::reconcile_deleted_messages(
+                    transport,
+                    target,
+                    &[],
+                    io,
+                    projected,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            },
+        );
+        println!("delete future bytes: read={read}, cleanup={cleanup}");
+        assert!(read < 16 * 1024, "owned-message future is {read} bytes");
+        assert!(cleanup < 16 * 1024, "deletion future is {cleanup} bytes");
+    }
     #[test]
     fn album_member_reconciliation_requires_matching_owner_and_complete_envelope() {
         let mut loaded = fixture();

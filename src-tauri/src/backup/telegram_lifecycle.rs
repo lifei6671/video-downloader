@@ -132,15 +132,16 @@ pub(super) async fn reconcile_deleted_messages(
     const BATCH_SIZE: usize = 100;
     for batch in groups.chunks(BATCH_SIZE) {
         let _read = super::delete_timing::setup_span("read_owned_message");
-        verified.extend(io.run(transport.read_owned_ids(batch, io)).await?);
+        // SDK futures are large; keep them out of the nested Io timeout frames.
+        verified.extend(io.run(Box::pin(transport.read_owned_ids(batch, io))).await?);
     }
     for batch in verified.chunks(BATCH_SIZE) {
         {
             let _delete = super::delete_timing::setup_span("delete_message");
-            io.run(transport.delete_verified_ids(batch)).await?;
+            io.run(Box::pin(transport.delete_verified_ids(batch))).await?;
         }
         let _confirm = super::delete_timing::setup_span("confirm_message_gone");
-        io.run(transport.confirm_ids_gone(batch)).await?;
+        io.run(Box::pin(transport.confirm_ids_gone(batch))).await?;
     }
     Ok(groups.len())
 }
