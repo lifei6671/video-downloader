@@ -18,7 +18,8 @@
 | 完整应用浏览器回归 | PASS，`tests/theme.browser.js`；隔离 IPC，1440×900、1280×800、1024×680 深浅两种模式；系统切换、手动覆盖、重新加载、保存失败、键盘、焦点恢复及其他设置更新 |
 | 任务与浮层渲染 | PASS，同一浏览器回归检查任务列表、失败提示、下载详情、Portal Dialog 和菜单；无 pageerror，截图人工复核 |
 | 文件类型标签对比 | PASS，MP4 / MP3 / WEBM / 图集在深浅两种主题下共 8 项 computed style 对比度断言，均不低于 4.5:1 |
-| Windows 原生运行 | NOT_RUN；已编译桌面代码，未启动应用或修改真实用户数据，原生主题变化未实测 |
+| Windows 原生运行 | PASS；Debug 构建完成，直接启动 `src-tauri/target/debug/yingqu.exe` 并核对进程路径、窗口响应和通用设置的三种主题选项；实际切换深色成功，随后恢复跟随系统。最初曾打开已安装旧版，已更正并确认新编译版本 |
+| 合入 v1.17.0 后集成检查 | PASS；重新运行前端构建、主题控制器、设置回归、迁移及 Clippy；macOS 布局脚本和模拟 macOS 外观的主题脚本均通过三档视口检查；发布版本及更新清单相关 14 项 Python 测试通过 |
 | macOS Intel / Apple Silicon | NOT_RUN，本机为 Windows |
 
-截图与日志位于忽略目录 `.local/dark-mode-20261203/`，Clippy 日志为 `.local/dark-mode-clippy.log`。浏览器使用合成任务和模拟设置，不证明真实平台下载或操作系统主题联动已完成原生验收。
+截图与日志位于忽略目录 `.local/dark-mode-20261203/`，合入 v1.17.0 后的检查日志以 `release-` 开头。浏览器使用合成任务和模拟设置，不替代真实平台下载、实际系统外观变化及 macOS 原生验收。
