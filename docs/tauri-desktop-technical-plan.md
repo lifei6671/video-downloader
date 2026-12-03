@@ -390,7 +390,7 @@ Telegram 原始视频通过 Rust grammers 直接读取消息与媒体，默认�
 
 ### 关于页手动检查更新
 
-通用设置新增 `general_preferences` 单行表，保存 `close_to_tray`（默认 true）和 `auto_update`（默认 false），旧数据库自动建表并使用默认值；不改变已有目录、并发、平台与下载偏好。`get_settings` 返回 `general`，`set_general_preferences` 支持按字段更新，持久化成功后才更新生效状态并通知调度器。开机启动使用 [Tauri 官方 autostart 插件](https://github.com/tauri-apps/plugins-workspace/tree/v2/plugins/autostart)，许可证 MIT / Apache-2.0，复用与当前 Tauri 2 配套的系统集成，不自研注册表或 LaunchAgent 写入；通过专用 Rust 命令读取、启用和禁用操作系统登记，不在 SQLite 重复保存状态。Windows 登记当前可执行文件，在用户登录时启动；macOS 使用 LaunchAgent。
+通用设置新增 `general_preferences` 单行表，保存 `close_to_tray`（默认 true）、`auto_update`（默认 false）和 `theme`（`system / light / dark`，默认 `system`），旧数据库自动建表并补充带枚举约束的 `theme` 列，保留已有值；不改变已有目录、并发、平台与下载偏好。`get_settings` 返回 `general`，`set_general_preferences` 支持按字段更新，持久化成功后才更新生效状态并通知调度器。主题保存成功后同步 Tauri 原生外观；前端统一映射 Radix 深浅色 token，跟随系统时监听 `prefers-color-scheme` 实时变化，手动选择保持覆盖。SQLite 是主题设置权威，`localStorage` 仅缓存模式供启动画面提前应用。开机启动使用 [Tauri 官方 autostart 插件](https://github.com/tauri-apps/plugins-workspace/tree/v2/plugins/autostart)，许可证 MIT / Apache-2.0，复用与当前 Tauri 2 配套的系统集成，不自研注册表或 LaunchAgent 写入；通过专用 Rust 命令读取、启用和禁用操作系统登记，不在 SQLite 重复保存状态。Windows 登记当前可执行文件，在用户登录时启动；macOS 使用 LaunchAgent。
 
 启用自动检查后，Rust 后台立即沿用同一 `UpdateDownloads::check` 检查，完成每次尝试后等待6小时。隐藏到托盘不影响调度；禁用时取消尚未完成的自动检查并停止定时，退出时中止并等待调度任务。自动失败记录诊断，继续等待原间隔，不自动重试或安装。`update_available` 事件发送新版本结果，`get_available_update` 提供最近发现的快照；前端先订阅再读取快照，避免界面启动期间丢失结果，并按发行标签在本次界面运行内去重。通知嵌入左侧栏底部、设置入口上方，采用与侧栏适配的浅色提示，不使用浮动Toast；侧栏收起保留查看和关闭图标。点击查看复用关于页更新弹窗，并消费本次打开请求，避免离开后再次进入关于页时重开旧弹窗；提醒本身只有手动关闭才移除。手动检查和安装包校验链路保持。
 

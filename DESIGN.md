@@ -1,10 +1,14 @@
 ---
-version: "4.2"
+version: "4.3"
 name: "映取"
-description: "映取的中性灰白工作区、内容层级与局部轻玻璃规范，后续 UI 开发必须遵守。"
-theme: light
+description: "映取的中性灰工作区、深浅主题、内容层级与局部轻玻璃规范，后续 UI 开发必须遵守。"
+theme: system
 palette:
   white: "#ffffff"
+  media-backdrop: "#202020"
+  shadow-a3: "#0000000f"
+  shadow-a4: "#00000017"
+  shadow-a6: "#00000026"
   gray-1: "#fcfcfc"
   gray-2: "#f9f9f9"
   gray-3: "#f0f0f0"
@@ -49,9 +53,65 @@ palette:
   cyan-12: "#0d3c48"
   orange-3: "#ffefd6"
   orange-12: "#582d1d"
+palette-dark:
+  gray-1: "#111111"
+  gray-2: "#191919"
+  gray-3: "#222222"
+  gray-4: "#2a2a2a"
+  gray-5: "#313131"
+  gray-6: "#3a3a3a"
+  gray-7: "#484848"
+  gray-8: "#606060"
+  gray-9: "#6e6e6e"
+  gray-10: "#7b7b7b"
+  gray-11: "#b4b4b4"
+  gray-12: "#eeeeee"
+  gray-a3: "#ffffff12"
+  gray-a4: "#ffffff1b"
+  gray-a6: "#ffffff2c"
+  gray-a9: "#ffffff64"
+  blue-3: "#0d2847"
+  blue-7: "#205d9e"
+  blue-9: "#0090ff"
+  blue-10: "#3b9eff"
+  blue-11: "#70b8ff"
+  blue-12: "#c2e6ff"
+  jade-3: "#0f2e22"
+  jade-9: "#29a383"
+  jade-11: "#1fd8a4"
+  jade-12: "#adf0d4"
+  amber-3: "#302008"
+  amber-9: "#ffc53d"
+  amber-11: "#ffca16"
+  amber-12: "#ffe7b3"
+  red-3: "#3b1219"
+  red-4: "#500f1c"
+  red-11: "#ff9592"
+  red-12: "#ffd1d9"
+  slate-3: "#212225"
+  slate-12: "#edeef0"
+  indigo-3: "#182449"
+  indigo-12: "#d6e1ff"
+  violet-3: "#291f43"
+  violet-12: "#e2ddfe"
+  cyan-3: "#082c36"
+  cyan-12: "#b6ecf7"
+  orange-3: "#331e0b"
+  orange-12: "#ffe0c2"
+colors-dark:
+  switch-thumb: "{palette.gray-12}"
+  background: "{palette.gray-1}"
+  surface: "{palette.gray-2}"
+  surface-raised: "{palette.gray-3}"
+  surface-input: "{palette.gray-2}"
+  sidebar: "{palette.gray-2}"
+  accent-text-hover: "{palette.blue-11}"
+  accent-text-on-control: "{palette.blue-11}"
+  backdrop: "color-mix(in srgb, {palette.media-backdrop} 70%, transparent)"
 colors:
+  switch-thumb: "{palette.white}"
   background: "{palette.gray-2}"
-  download-list-background: "color-mix(in srgb, {palette.gray-3} 60%, {palette.white})"
+  download-list-background: "color-mix(in srgb, {palette.gray-3} 60%, {colors.surface})"
   sidebar: "color-mix(in srgb, {palette.gray-3} 38%, {palette.gray-4})"
   sidebar-hover: "color-mix(in srgb, {palette.gray-a3} 76%, transparent)"
   sidebar-selected: "color-mix(in srgb, {palette.gray-a4} 72%, transparent)"
@@ -61,7 +121,7 @@ colors:
   surface-subtle: "{palette.gray-2}"
   surface-control: "{palette.gray-3}"
   task-problem-selected-background: "{palette.gray-5}"
-  settings-group: "color-mix(in srgb, {palette.gray-3} 80%, {palette.white})"
+  settings-group: "color-mix(in srgb, {palette.gray-3} 80%, {colors.surface})"
   surface-hover: "{palette.gray-4}"
   surface-pressed: "{palette.gray-5}"
   surface-selected: "{palette.gray-5}"
@@ -100,11 +160,11 @@ colors:
   progress-value: "{palette.blue-9}"
   progress-glass-background: "color-mix(in srgb, {colors.surface-raised} 78%, transparent)"
   progress-delete-glass-background: "color-mix(in srgb, {colors.surface-raised} 50%, transparent)"
-  glass: "color-mix(in srgb, {palette.white} 68%, transparent)"
+  glass: "color-mix(in srgb, {colors.surface-raised} 68%, transparent)"
   glass-main: "color-mix(in srgb, {colors.background} 74%, transparent)"
-  glass-strong: "color-mix(in srgb, {palette.white} 82%, transparent)"
-  glass-edge: "color-mix(in srgb, {palette.white} 95%, transparent)"
-  toast-bg: "color-mix(in srgb, {palette.gray-12} 82%, transparent)"
+  glass-strong: "color-mix(in srgb, {colors.surface-raised} 82%, transparent)"
+  glass-edge: "color-mix(in srgb, {colors.surface-raised} 95%, transparent)"
+  toast-bg: "color-mix(in srgb, {palette.media-backdrop} 82%, transparent)"
   toast-description: "color-mix(in srgb, {palette.white} 60%, transparent)"
   toast-edge: "color-mix(in srgb, {palette.white} 14%, transparent)"
   toast-action-bg: "color-mix(in srgb, {palette.white} 14%, transparent)"
@@ -169,13 +229,13 @@ borders:
 materials:
   glass-blur: 24px
   glass-saturate: 1.8
-  shadow-card: "0 1px 2px {palette.gray-a3}"
-  shadow-float: "0 4px 12px -2px {palette.gray-a3}, 0 18px 44px -16px {palette.gray-a6}"
-  shadow-toast: "inset 0 .5px 0 {colors.toast-edge}, 0 12px 30px -10px color-mix(in srgb, {palette.gray-12} 40%, transparent)"
-  shadow-menu: "0 8px 24px {palette.gray-a3}, 0 2px 6px {palette.gray-a4}"
-  shadow-task-menu: "0 12px 32px {palette.gray-a3}, 0 4px 12px {palette.gray-a4}"
-  shadow-selected-row: "0 4px 14px -6px {palette.gray-a6}, 0 1px 3px {palette.gray-a3}"
-  shadow-dialog: "0 24px 70px -16px {palette.gray-a6}, 0 8px 20px -8px {palette.gray-a4}"
+  shadow-card: "0 1px 2px {palette.shadow-a3}"
+  shadow-float: "0 4px 12px -2px {palette.shadow-a3}, 0 18px 44px -16px {palette.shadow-a6}"
+  shadow-toast: "inset 0 .5px 0 {colors.toast-edge}, 0 12px 30px -10px color-mix(in srgb, {palette.media-backdrop} 40%, transparent)"
+  shadow-menu: "0 8px 24px {palette.shadow-a3}, 0 2px 6px {palette.shadow-a4}"
+  shadow-task-menu: "0 12px 32px {palette.shadow-a3}, 0 4px 12px {palette.shadow-a4}"
+  shadow-selected-row: "0 4px 14px -6px {palette.shadow-a6}, 0 1px 3px {palette.shadow-a3}"
+  shadow-dialog: "0 24px 70px -16px {palette.shadow-a6}, 0 8px 20px -8px {palette.shadow-a4}"
 motion:
   duration: 250ms
   easing: ease-out
@@ -191,7 +251,7 @@ components:
   download-composer: { inputHeight: 42px, padding: 12px, gap: 8px, bottomInset: 16px, listGap: 16px, rounded: "{rounded.2xl}" }
   settings-group: { rounded: 14px, paddingInline: 16px, background: "{colors.settings-group}" }
   settings-control: { minHeight: 34px, rounded: 10px, background: "{colors.surface}", borderWidth: "{borders.width}" }
-  settings-switch: { width: 34px, height: 20px, thumbSize: 16px, padding: 2px, backgroundChecked: "{colors.primary}", backgroundUnchecked: "{palette.gray-6}" }
+  settings-switch: { width: 34px, height: 20px, thumbSize: 16px, thumbColor: "{colors.switch-thumb}", thumbColorChecked: "{colors.on-primary}", padding: 2px, backgroundChecked: "{colors.primary}", backgroundUnchecked: "{palette.gray-6}" }
   slider: { height: 32px, verticalMinHeight: 160px, trackHeight: 8px, thumbSize: 20px, rounded: "{rounded.full}" }
   button-primary:
     backgroundColor: "{colors.primary}"
@@ -270,7 +330,7 @@ components:
 
 ### 1.1 必须呈现的风格
 
-采用统一的**中性灰白工作区、近黑主动作、局部轻玻璃、封面优先、主从详情与行式设置**。视觉焦点是用户的真实作品，不是彩色控件或装饰背景。
+采用统一的**中性灰白工作区、近黑主动作、局部轻玻璃、封面优先、主从详情与行式设置**。视觉焦点是用户的真实作品，不是彩色控件或装饰背景。文中的白色、浅灰和近黑描述对应浅色模式；深色模式按 YAML 的 `palette-dark` 与 `colors-dark` 映射，保持同一布局、层级和交互。
 
 1. 不透明灰侧栏包围浅灰内嵌工作区，白色内容卡片与详情区只通过留白、细线及轻投影分层。
 2. 主动作使用近黑实底；蓝色只表示链接、焦点、进度及控件的选择标记。导航选中与普通列表选择使用中性描边，不把整行染蓝。
@@ -639,6 +699,14 @@ Toast复用Sonner的队列、定时、更新、滑动关闭及动效，默认底
 右侧留白24px × 28px，窄窗20px；分类和分组标题12px灰色，设置名称14px，必要说明12px。分组底色使用 `settings-group`，圆角14px、水平内边距16px；行最小68px、上下14px，列间24px，窄窗18px，相邻行0.5px分隔。白色输入与选择器最小34px、圆角10px；次要操作为白色胶囊，主操作近黑。开关34px × 20px，开启近黑。Cookie、UA及长凭据使用右侧宽编辑区，真实错误持续展示。1024 × 680仍保持两栏，仅右侧内容内部滚动，分类与顶部操作不随表单滚动。
 
 关闭或按Esc返回此前工作区，恢复有效入口焦点，入口已移除时回退到当前列表或设置入口。切换分类、关闭再打开保留未保存草稿和选中空间，不借关闭动作隐式保存。各表单继续显式保存，目录和并发仍即时保存。原位改名的Esc只取消改名，输入法组合时不关闭面板；嵌套弹窗先处理自己的Esc。隐藏时暂停页面内备份与Telegram账号轮询，返回保留内容并刷新状态，不影响后台下载与同步。
+
+#### 主题模式
+
+通用设置的“外观”提供“跟随系统 / 浅色 / 深色”，默认跟随系统。选择后沿用即时保存，成功后切换；保存失败保留原主题并显示错误。跟随系统在运行期间监听系统外观变化，手动选择不受系统变化影响。重启恢复保存的模式，启动画面使用本机缓存提前应用，读取 SQLite 后以数据库为准。
+
+浅色使用 `palette` 与 `colors`；深色以 `palette-dark` 替换同名色阶，并应用 `colors-dark` 覆盖，其余语义 token 继续复用。调色板来自 [Radix Colors](https://github.com/radix-ui/colors/blob/main/src/dark.ts)，遵循 [色阶用途](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale)。`white`、媒体覆盖底色及阴影保持固定；媒体、品牌素材不反色。开关关闭时使用 `switch-thumb`，开启时使用 `on-primary`。Toast 保持深灰底白字，工具提示随前景及背景 token 切换。
+
+详情文件类型标签使用同色系第 3 阶背景与第 12 阶文字：视频 blue、音频 orange、Web 视频 jade、图集 cyan；深浅两种模式均复核不低于 4.5:1 的文字对比度。
 
 #### 通用设置
 

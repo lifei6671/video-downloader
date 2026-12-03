@@ -772,16 +772,28 @@ async fn set_launch_at_startup(app: tauri::AppHandle, enabled: bool) -> Result<b
 }
 #[tauri::command]
 fn set_general_preferences(
+    app: tauri::AppHandle,
     core: State<AppCore>,
     downloads: State<Arc<UpdateDownloads>>,
     close_to_tray: Option<bool>,
     auto_update: Option<bool>,
+    theme: Option<yingqu_core::settings::ThemePreference>,
 ) -> Result<Settings, String> {
     let settings = core
-        .set_general_preferences(close_to_tray, auto_update)
+        .set_general_preferences(close_to_tray, auto_update, theme)
         .map_err(error)?;
     downloads.set_automatic(settings.general.auto_update);
+    apply_native_theme(&app, settings.general.theme);
     Ok(settings)
+}
+
+fn apply_native_theme(app: &tauri::AppHandle, theme: yingqu_core::settings::ThemePreference) {
+    use yingqu_core::settings::ThemePreference;
+    app.set_theme(match theme {
+        ThemePreference::System => None,
+        ThemePreference::Light => Some(tauri::Theme::Light),
+        ThemePreference::Dark => Some(tauri::Theme::Dark),
+    });
 }
 #[tauri::command]
 fn get_available_update(downloads: State<Arc<UpdateDownloads>>) -> Option<UpdateCheck> {
@@ -1407,6 +1419,7 @@ fn start_desktop(app: &tauri::AppHandle) {
             let lifecycle = handle.state::<DesktopLifecycle>();
             let status = match result {
                 Ok((core, updates)) => {
+                    apply_native_theme(&handle, core.settings().general.theme);
                     let focused = handle
                         .get_webview_window("main")
                         .is_some_and(|window| window.is_focused().unwrap_or(false));

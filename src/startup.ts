@@ -1,3 +1,7 @@
+import { initializeTheme } from './lib/theme';
+
+initializeTheme();
+
 window.addEventListener('load', () => {
   void import('./main').catch(() => {
     const screen = document.querySelector('.startup-screen');

@@ -3,6 +3,7 @@ import { api, errorText, type GeneralPreferences, type Settings } from '@/api';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { SettingsGroup, SettingsRow, SettingsSwitch } from '@/components/settings-group';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 
 export function GeneralSettings({ settings, saved, active }: { settings: Settings; saved: (settings: Settings) => void; active: boolean }) {
   const [launch, setLaunch] = useState<boolean | null>(null);
@@ -29,6 +30,17 @@ export function GeneralSettings({ settings, saved, active }: { settings: Setting
     finally { setBusy(false); }
   }
   return <div className="settings-category-scroll" aria-busy={busy}>
+    <SettingsGroup title="外观">
+      <SettingsRow label="主题" labelId="theme-label">
+        <ToggleGroup type="single" variant="outline" value={settings.general?.theme ?? 'system'} disabled={busy} aria-labelledby="theme-label" onValueChange={theme => {
+          if (theme === 'system' || theme === 'light' || theme === 'dark') void save({ theme });
+        }}>
+          <ToggleGroupItem value="system">跟随系统</ToggleGroupItem>
+          <ToggleGroupItem value="light">浅色</ToggleGroupItem>
+          <ToggleGroupItem value="dark">深色</ToggleGroupItem>
+        </ToggleGroup>
+      </SettingsRow>
+    </SettingsGroup>
     <SettingsGroup>
       <SettingsRow label="开机启动" htmlFor="launch-at-startup"><SettingsSwitch id="launch-at-startup" disabled={busy || launch === null} checked={launch ?? false} onCheckedChange={launch => void save({ launch })}/></SettingsRow>
       <SettingsRow label="关闭时最小化到托盘" htmlFor="close-to-tray"><SettingsSwitch id="close-to-tray" disabled={busy} checked={settings.general?.close_to_tray ?? true} onCheckedChange={close_to_tray => void save({ close_to_tray })}/></SettingsRow>

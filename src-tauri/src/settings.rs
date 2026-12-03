@@ -61,6 +61,27 @@ pub struct Settings {
 pub struct GeneralSettings {
     pub close_to_tray: bool,
     pub auto_update: bool,
+    #[serde(default)]
+    pub theme: ThemePreference,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
 }
 
 impl Default for GeneralSettings {
@@ -68,6 +89,7 @@ impl Default for GeneralSettings {
         Self {
             close_to_tray: true,
             auto_update: false,
+            theme: ThemePreference::System,
         }
     }
 }
@@ -267,14 +289,28 @@ pub fn load(db: &Connection, default_directory: PathBuf) -> Result<Settings> {
         auto_update INTEGER NOT NULL CHECK(auto_update IN (0,1)))",
     )
     .context("DATABASE_ERROR")?;
+    let general_columns = db
+        .prepare("PRAGMA table_info(general_preferences)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !general_columns.iter().any(|name| name == "theme") {
+        db.execute_batch("ALTER TABLE general_preferences ADD COLUMN theme TEXT NOT NULL DEFAULT 'system' CHECK(theme IN ('system','light','dark'))")
+            .context("DATABASE_ERROR")?;
+    }
     let general = db
         .query_row(
-            "SELECT close_to_tray,auto_update FROM general_preferences WHERE id=1",
+            "SELECT close_to_tray,auto_update,theme FROM general_preferences WHERE id=1",
             [],
             |row| {
                 Ok(GeneralSettings {
                     close_to_tray: row.get(0)?,
                     auto_update: row.get(1)?,
+                    theme: match row.get::<_, String>(2)?.as_str() {
+                        "system" => ThemePreference::System,
+                        "light" => ThemePreference::Light,
+                        "dark" => ThemePreference::Dark,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    },
                 })
             },
         )
@@ -782,6 +818,34 @@ pub fn save_profile(db: &Connection, settings: &mut Settings, update: ProfileUpd
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_migrates_legacy_preferences_and_rejects_invalid_values() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE general_preferences (
+            id INTEGER PRIMARY KEY, close_to_tray INTEGER NOT NULL, auto_update INTEGER NOT NULL);
+            INSERT INTO general_preferences VALUES(1,0,1)",
+        )
+        .unwrap();
+        let settings = load(&db, PathBuf::new()).unwrap();
+        assert!(!settings.general.close_to_tray);
+        assert!(settings.general.auto_update);
+        assert_eq!(settings.general.theme, ThemePreference::System);
+        for theme in [
+            ThemePreference::Light,
+            ThemePreference::Dark,
+            ThemePreference::System,
+        ] {
+            db.execute("UPDATE general_preferences SET theme=?1", [theme.as_str()])
+                .unwrap();
+            assert_eq!(load(&db, PathBuf::new()).unwrap().general.theme, theme);
+        }
+        assert!(db
+            .execute("UPDATE general_preferences SET theme='invalid'", [])
+            .is_err());
+        assert!(serde_json::from_str::<ThemePreference>("\"invalid\"").is_err());
+    }
+
     #[test]
     fn login_identity_is_atomic_persistent_isolated_and_separate_from_manual_cookie() {
         let root = tempfile::tempdir().unwrap();

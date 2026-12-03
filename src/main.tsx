@@ -73,6 +73,7 @@ import { PlaybackSession, type MediaSize, type PlaybackSubject } from '@/compone
 import { forgetPlaybackPositions } from '@/lib/playback-position';
 import { authorSearch, matchingAuthorRecords, type AuthorSearch } from '@/lib/author-search';
 import './style.css';
+import { setThemePreference } from './lib/theme';
 import { useTaskImage, forgetTaskImages, readTaskImageSize, albumImagesChanged, useAlbumRevision } from '@/lib/task-image-cache';
 
 const taskViewStorageKey = 'yingqu.task-view';
@@ -849,7 +850,7 @@ function DownloadProgress({ task, hideIndicator = false }: { task: Task; hideInd
 }
 type SettingsSection = 'general' | 'download' | 'accounts' | 'dependencies' | 'backup';
 const settingsSections: { id: SettingsSection; label: string; description: string; Icon: typeof Download }[] = [
-  { id: 'general', label: '通用设置', description: '开机启动、关闭窗口、最小化到托盘、自动更新。', Icon: SettingsIcon },
+  { id: 'general', label: '通用设置', description: '主题外观、跟随系统、浅色、深色、开机启动、关闭窗口、最小化到托盘、自动更新。', Icon: SettingsIcon },
   { id: 'download', label: '下载设置', description: '下载目录、保存位置、同时下载数量、并发、文件命名规则。', Icon: Download },
   { id: 'accounts', label: '平台账号', description: '按平台管理账号认证、Cookie、网络代理与 User-Agent。', Icon: KeyRound },
   { id: 'backup', label: '远端备份', description: 'R2、S3、Telegram、数据库备份、视频与文案同步。', Icon: HardDrive },
@@ -997,6 +998,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const previewAuthorRef = useRef<HTMLButtonElement>(null);
   const finishRemoval = useCallback((id: string) => setExitingTasks(old => old.filter(task => task.id !== id)), []);
   const [settings, setSettings] = useState(initialSettings);
+  useLayoutEffect(() => { setThemePreference(settings.general?.theme ?? 'system'); }, [settings.general?.theme]);
   const [authPending, setAuthPending] = useState<{ platform: string; mode: AccountAuth } | null>(null);
   const filenamePreviewCache = useRef<FilenamePreviewCache | null>(null);
   const [input, setInput] = useState('');
@@ -2003,6 +2005,7 @@ root.render(<React.StrictMode><DesktopFrame><StartupScreen/></DesktopFrame></Rea
 void (async () => {
   try {
     const settings = await api.settings();
+    setThemePreference(settings.general?.theme ?? 'system');
     root.render(<React.StrictMode><DesktopFrame><App initialSettings={settings}/></DesktopFrame></React.StrictMode>);
   } catch {
     root.render(<DesktopFrame><StartupScreen failed/></DesktopFrame>);

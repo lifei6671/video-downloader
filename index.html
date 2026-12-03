@@ -3,12 +3,17 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
+    <meta name="color-scheme" content="light dark">
     <title>映取</title>
     <style>
       /* Critical first-paint colors from DESIGN.md. */
-      html, body { margin: 0; background: #f9f9fb; }
-      .startup-screen { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 4px; color: #60646c; font: 14px/20px system-ui, sans-serif; }
+      :root { color-scheme: light; --startup-bg: #f9f9f9; --startup-text: #646464; }
+      :root[data-theme="dark"] { color-scheme: dark; --startup-bg: #111111; --startup-text: #b4b4b4; }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme]) { color-scheme: dark; --startup-bg: #111111; --startup-text: #b4b4b4; }
+      }
+      html, body { margin: 0; background: var(--startup-bg); }
+      .startup-screen { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 4px; color: var(--startup-text); font: 14px/20px system-ui, sans-serif; }
       .startup-mark { position: relative; isolation: isolate; display: grid; place-items: center; width: 92px; height: 76px; }
       .startup-mark img { display: block; width: 48px; height: 48px; }
       .startup-clip { display: none; }

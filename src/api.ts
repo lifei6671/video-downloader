@@ -63,7 +63,8 @@ export interface Task { local_removed_images?:number[]; source_url?:string|null;
 export type AccountAuth = 'login' | 'manual';
 export interface BrowserIdentity { user_agent: string; client_hints: Record<string, string>; environment?: { platform: string; language: string; timezone: string; screen_width: number; screen_height: number; hardware_concurrency: number | null; device_memory: number | null } }
 export interface Profile { http_chunk_size?: number | null; bypass_proxy?: boolean; platform: string; user_agent: string; proxy: string | null; cookie_configured: boolean; login_configured?: boolean; account_auth?: AccountAuth | null; login_device?: BrowserIdentity }
-export interface GeneralPreferences { close_to_tray: boolean; auto_update: boolean }
+export type ThemePreference = 'system' | 'light' | 'dark';
+export interface GeneralPreferences { close_to_tray: boolean; auto_update: boolean; theme: ThemePreference }
 export interface Settings { general?: GeneralPreferences; output_preset?:OutputPreset; clipboard_monitor?:boolean; download_directory: string; filename_template: string; max_downloads: number; profiles: Profile[] }
 export interface FilenamePreview { path: string; segments: { text: string; variable: string | null }[] }
 export type TelegramPurpose = 'download' | 'backup';
@@ -183,7 +184,7 @@ export const api = {
   subscribeAvailableUpdate: (callback: (update: UpdateCheck) => void) => listen<UpdateCheck>('update_available', event => callback(event.payload)),
   launchAtStartup: () => invoke<boolean>('get_launch_at_startup'),
   setLaunchAtStartup: (enabled: boolean) => invoke<boolean>('set_launch_at_startup', { enabled }),
-  generalPreferences: (preferences: Partial<GeneralPreferences>) => invoke<Settings>('set_general_preferences', { closeToTray: preferences.close_to_tray, autoUpdate: preferences.auto_update }),
+  generalPreferences: (preferences: Partial<GeneralPreferences>) => invoke<Settings>('set_general_preferences', { closeToTray: preferences.close_to_tray, autoUpdate: preferences.auto_update, theme: preferences.theme }),
   updateDownload: () => invoke<UpdateDownload | null>('get_update_download'),
   startUpdateDownload: (releaseTag: string) => invoke<UpdateDownload>('start_update_download', { releaseTag }),
   cancelUpdateDownload: (downloadId: string) => invoke<UpdateDownload>('cancel_update_download', { downloadId }),

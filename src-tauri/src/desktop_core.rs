@@ -2984,6 +2984,7 @@ impl Core {
         &self,
         close_to_tray: Option<bool>,
         auto_update: Option<bool>,
+        theme: Option<settings::ThemePreference>,
     ) -> Result<Settings> {
         let mut inner = self.inner.lock().unwrap();
         if inner.closing {
@@ -2992,10 +2993,11 @@ impl Core {
         let general = settings::GeneralSettings {
             close_to_tray: close_to_tray.unwrap_or(inner.settings.general.close_to_tray),
             auto_update: auto_update.unwrap_or(inner.settings.general.auto_update),
+            theme: theme.unwrap_or(inner.settings.general.theme),
         };
-        inner.db.execute("INSERT INTO general_preferences(id,close_to_tray,auto_update) VALUES(1,?1,?2)
-            ON CONFLICT(id) DO UPDATE SET close_to_tray=excluded.close_to_tray,auto_update=excluded.auto_update",
-            rusqlite::params![general.close_to_tray, general.auto_update]).context("DATABASE_ERROR")?;
+        inner.db.execute("INSERT INTO general_preferences(id,close_to_tray,auto_update,theme) VALUES(1,?1,?2,?3)
+            ON CONFLICT(id) DO UPDATE SET close_to_tray=excluded.close_to_tray,auto_update=excluded.auto_update,theme=excluded.theme",
+            rusqlite::params![general.close_to_tray, general.auto_update, general.theme.as_str()]).context("DATABASE_ERROR")?;
         inner.settings.general = general;
         Ok(inner.settings.clone())
     }
@@ -7138,8 +7140,14 @@ mod tests {
         app.set_filename_template("{platform}/{link_id}".into())
             .unwrap();
         let directory = app.settings().download_directory;
-        app.set_general_preferences(Some(false), None).unwrap();
-        let updated = app.set_general_preferences(None, Some(true)).unwrap();
+        let themed = app
+            .set_general_preferences(None, None, Some(settings::ThemePreference::Dark))
+            .unwrap();
+        assert_eq!(themed.general.theme, settings::ThemePreference::Dark);
+        app.set_general_preferences(Some(false), None, None)
+            .unwrap();
+        let updated = app.set_general_preferences(None, Some(true), None).unwrap();
+        assert_eq!(updated.general.theme, settings::ThemePreference::Dark);
         assert!(!updated.general.close_to_tray);
         assert!(updated.general.auto_update);
         app.shutdown().await;
@@ -7149,9 +7157,21 @@ mod tests {
         assert_eq!(restored.general, updated.general);
         assert_eq!(restored.download_directory, directory);
         assert_eq!(restored.filename_template, "{platform}/{link_id}");
+        for theme in [
+            settings::ThemePreference::Light,
+            settings::ThemePreference::System,
+        ] {
+            assert_eq!(
+                app.set_general_preferences(None, None, Some(theme))
+                    .unwrap()
+                    .general
+                    .theme,
+                theme
+            );
+        }
         app.shutdown().await;
         assert!(app
-            .set_general_preferences(Some(true), Some(false))
+            .set_general_preferences(Some(true), Some(false), None)
             .is_err());
     }
 
@@ -7163,7 +7183,11 @@ mod tests {
             "CREATE TRIGGER reject_general BEFORE INSERT ON general_preferences BEGIN SELECT RAISE(ABORT, 'fixture'); END;"
         ).unwrap();
         assert!(app
-            .set_general_preferences(Some(false), Some(true))
+            .set_general_preferences(
+                Some(false),
+                Some(true),
+                Some(settings::ThemePreference::Dark)
+            )
             .is_err());
         assert_eq!(app.settings().general, settings::GeneralSettings::default());
         app.shutdown().await;
