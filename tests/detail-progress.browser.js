@@ -68,7 +68,7 @@ async page=>{
     await update('run-a',{status:'failed',error:'NETWORK_ERROR'});
     check(await pane().isVisible(),'failure closed the detail');
     await update('run-a',{status:'downloading',error:null,completed_at:null});
-    await page.locator('#workspace-sidebar').getByRole('button',{name:/^素材库/}).click();
+    await page.locator('#workspace-sidebar').getByRole('button',{name:/^已下载/}).click();
     await page.locator('.workspace-detail-docked').waitFor();
     const selectedTitle=await pane().locator('.inspector-heading h2').innerText();
     await update('run-a',{status:'completed',bytes:65536,path:'C:\\TestVideos\\run-a.mp4',completed_at:22});

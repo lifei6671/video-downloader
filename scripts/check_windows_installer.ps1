@@ -21,20 +21,32 @@ try {
     # NSIS requires /D last, with the unquoted remainder as its literal directory.
     $process = Start-Process -FilePath $installerPath -ArgumentList @('/S', "/D=$destination") -WindowStyle Hidden -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "NSIS installation failed: $($process.ExitCode)" }
-    $python = Join-Path $workspace ('.venv\Scripts\python.exe')
-    & $python -X utf8 (Join-Path $PSScriptRoot 'check_packaged_mcp.py') $destination --main-binary $MainBinary --build-dir (Join-Path $workspace 'src-tauri\target\release')
-    if ($LASTEXITCODE -ne 0) { throw 'Installed MCP check failed' }
+    # Tauri patches the first bundle marker for NSIS and restores the build output.
+    $built = [IO.File]::ReadAllBytes((Join-Path $workspace "src-tauri\target\release\$MainBinary"))
+    $encoding = [Text.Encoding]::GetEncoding('ISO-8859-1')
+    $expected = $encoding.GetString($built)
+    $marker = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+    $offset = $expected.IndexOf($marker, [StringComparison]::Ordinal)
+    if ($offset -lt 0) { throw 'Missing Tauri build bundle marker' }
+    $expected = $expected.Substring(0, $offset) + '__TAURI_BUNDLE_TYPE_VAR_NSS' + $expected.Substring($offset + $marker.Length)
+    $installed = $encoding.GetString([IO.File]::ReadAllBytes((Join-Path $destination $MainBinary)))
+    if (![string]::Equals($installed, $expected, [StringComparison]::Ordinal)) { throw 'Installed binary differs beyond the NSIS marker' }
+    foreach ($notice in @('transcription-licenses.txt', 'telegram-storage-licenses.txt')) {
+        $sourceHash = (Get-FileHash -LiteralPath (Join-Path $workspace "vendor\$notice") -Algorithm SHA256).Hash
+        $installedHash = (Get-FileHash -LiteralPath (Join-Path $destination "licenses\$notice") -Algorithm SHA256).Hash
+        if ($sourceHash -ne $installedHash) { throw "Installed notice mismatch: $notice" }
+    }
     $hashes = @{}
     foreach ($binary in @($MainBinary)) {
         $installedHash = (Get-FileHash -LiteralPath (Join-Path $destination $binary) -Algorithm SHA256).Hash
         $hashes[$binary] = $installedHash
     }
     $record['binaries'] = $hashes
-    $record['comparison'] = 'main identical after the Tauri NSIS marker patch only; MCP HTTP integrated in desktop'
+    $record['comparison'] = 'main identical after the Tauri NSIS marker patch only; notices verified'
     $record['status'] = 'PASSED'
     $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'installation.json') -Encoding utf8
     $verified = $true
-    Write-Output "Installed MCP verified: $destination"
+    Write-Output "Installed application verified: $destination"
 } finally {
     if (!$KeepInstalled -or !$verified) {
         $uninstaller = Join-Path $destination 'uninstall.exe'

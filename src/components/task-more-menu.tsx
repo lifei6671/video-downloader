@@ -15,13 +15,11 @@ export type CoverMenuActions = {
   copy: () => void;
 };
 
-export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, removeLabel = '从列表移除', removeAction = 'menu', deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children, redownload, redownloadDisabled = false, collection, onOpenChange }: {
+export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial, openSource, copy, copyPath, remove, removeLabel = '从列表移除', removeAction = 'menu', deleteFile, deleteBackup, release, cancel, waitingCancel, transcript, backupActions, coverActions, children, redownload, redownloadDisabled = false }: {
   task: Task;
   children?: ReactNode;
-  onOpenChange?: (open: boolean) => void;
   transcript?: { label: string; open: (returnFocus: HTMLElement | null) => void };
   backupActions?: ReactNode;
-  collection?: { collected: boolean; toggle: () => void; open: () => void };
   cancel?: (returnFocus: HTMLElement | null) => void;
   waitingCancel?: () => void;
   coverActions?: CoverMenuActions;
@@ -61,7 +59,6 @@ export function TaskMoreMenu({ task, busy, play, stream, reveal, locateMaterial,
       {locateMaterial && <Item disabled={busy} onSelect={locateMaterial}><Library />在已下载查看</Item>}
       {canRedownload && <Item disabled={busy || redownloadDisabled} onSelect={redownload}><Download />重新下载</Item>}
       {(hasFile || locateMaterial || canRedownload) && hasLink && <Separator />}
-      {collection && <><Item disabled={busy} onSelect={collection.toggle}><FolderOpen />{collection.collected ? '移出素材库' : '加入素材库'}</Item>{collection.collected && <Item disabled={busy} onSelect={collection.open}><FolderOpen />打开素材详情</Item>}</>}
       {hasLink && <Item disabled={busy} onSelect={copy}><Copy />复制原链接</Item>}
       {hasLink && openSource && <Item disabled={busy} onSelect={openSource}><Globe />在浏览器中打开</Item>}
       {task.status === 'completed' && task.path && task.video?.kind !== 'image_album' && <Item disabled={busy} onSelect={copyPath}><Copy />复制本地地址</Item>}

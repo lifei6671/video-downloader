@@ -32,7 +32,7 @@ async page=>{
       const steps=pane.locator('.download-steps>li');check(await steps.count()===6,'failed flow was truncated');
       const states=await steps.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-state')));
       check(states.every((state,i)=>state===(i<failedIndex?'done':i===failedIndex?'failed':'pending')),'wrong current-attempt phase: '+id+' '+states);
-      check(await steps.nth(5).innerText().then(s=>s.includes('放进素材库')),'remaining library stage missing');
+      check(await steps.nth(5).innerText().then(s=>s.includes('放进已下载')),'remaining library stage missing');
       check(await pane.getByRole('button',{name:/^下载记录/}).getAttribute('aria-expanded')==='true','download history is not expanded by default');
       const log=pane.locator('.download-event-log');await log.waitFor();
       const marked=log.locator('[data-level=error]>span');check(await marked.count()>0,'failure log is not marked');

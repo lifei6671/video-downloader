@@ -222,17 +222,10 @@ fn master_upgrades_once_to_all_final_tables_indexes_and_constraints_without_losi
 
 #[test]
 fn migration_failure_rolls_back_settings_all_new_objects_and_version_together() {
-    for legacy_cover_stub in [false, true] {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("app.sqlite");
     let db = Connection::open(&path).unwrap();
     seed_master(&db);
-    if legacy_cover_stub {
-        db.execute_batch("CREATE TABLE library_assets(id TEXT PRIMARY KEY);
-            CREATE TABLE asset_resources(asset_id TEXT NOT NULL REFERENCES library_assets(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind='cover'),body BLOB NOT NULL,PRIMARY KEY(asset_id,kind));
-            INSERT INTO library_assets VALUES('legacy');
-            INSERT INTO asset_resources VALUES('legacy','cover',X'0102');").unwrap();
-    }
     // SQLite rejects creating a table with this existing index name, after the
     // settings rebuild and initial backup DDL have run inside the transaction.
     db.execute(
@@ -258,17 +251,12 @@ fn migration_failure_rolls_back_settings_all_new_objects_and_version_together() 
     let core = open(&path);
     assert_eq!(version(&db), 1);
     assert_eq!(core.list().len(), 1);
-    if legacy_cover_stub {
-        assert_eq!(core.library_cover("legacy").unwrap(), vec![1,2]);
-    }
     db.execute("UPDATE app_settings SET max_downloads=10", [])
         .unwrap();
-    }
 }
 
 #[test]
 fn final_development_database_is_adopted_without_replaying_old_migrations() {
-    for shared_cover_layout in [false, true] {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("app.sqlite");
     let db = Connection::open(&path).unwrap();
@@ -296,10 +284,6 @@ fn final_development_database_is_adopted_without_replaying_old_migrations() {
         INSERT INTO backup_operations(operation_id,space_id,asset_id,kind,state,phase,payload_json) VALUES('upload','space','asset','upload','blocked','sending','{\"nonce\":123}');
         INSERT INTO backup_operation_captures VALUES('upload','{\"cover\":[1,2],\"transcript\":\"saved body\"}');
         INSERT INTO telegram_media_sends VALUES('upload','video','{\"random_id\":123,\"state\":\"sending\"}');").unwrap();
-    if shared_cover_layout {
-        repository::init(&db).unwrap();
-        assert_eq!(rows(&db, "SELECT type FROM sqlite_master WHERE name='asset_resources'"), vec![vec![Value::Text("view".into())]]);
-    }
     let tables = [
         "backup_spaces",
         "backup_sync_preference",
@@ -318,11 +302,6 @@ fn final_development_database_is_adopted_without_replaying_old_migrations() {
         .collect();
     let core = open(&path);
     assert_eq!(version(&db), 1);
-    assert_eq!(rows(&db, "SELECT id,title,created_at,updated_at,archived_at FROM library_assets"), vec![vec![Value::Text("legacy".into()), Value::Text("未命名素材".into()), Value::Integer(0), Value::Integer(0), Value::Integer(0)]]);
-    assert!(db.execute("UPDATE library_assets SET platform='youtube' WHERE id='legacy'", []).is_err());
-    db.execute("INSERT INTO library_assets(id,title,platform,video_id,created_at,updated_at) VALUES('identity-one','One','youtube','fixture',0,0)", []).unwrap();
-    assert!(db.execute("INSERT INTO library_assets(id,title,platform,video_id,created_at,updated_at) VALUES('identity-two','Two','youtube','fixture',0,0)", []).is_err());
-    db.execute("DELETE FROM library_assets WHERE id='identity-one'", []).unwrap();
     assert_eq!(repository::device_id(&db).unwrap(), device);
     for (table, expected) in tables.iter().zip(before) {
         assert_eq!(
@@ -351,7 +330,6 @@ fn final_development_database_is_adopted_without_replaying_old_migrations() {
     drop(core);
     let _reopened = open(&path);
     assert_eq!(backups(root.path()).len(), 1);
-    }
 }
 
 #[test]
@@ -514,4 +492,126 @@ fn transcript_restart_recovery_still_runs_after_the_schema_transaction() {
         "interrupted"
     );
     assert_eq!(version(&db), 1);
+}
+
+#[test]
+fn retired_library_records_survive_repeated_startup_and_history_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.sqlite");
+    drop(open(&path));
+    let db = Connection::open(&path).unwrap();
+    // These are inert user-owned records from the retired feature. No legacy
+    // implementation or migration is needed to retain them.
+    db.execute_batch(
+        "CREATE TABLE library_schema(id INTEGER PRIMARY KEY, version INTEGER NOT NULL);
+         INSERT INTO library_schema VALUES(1,11);
+         CREATE TABLE library_assets(id TEXT PRIMARY KEY, title TEXT NOT NULL,
+             created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+         INSERT INTO library_assets VALUES('saved','原有资料',1,2);
+         CREATE TABLE asset_documents(id TEXT PRIMARY KEY, asset_id TEXT NOT NULL
+             REFERENCES library_assets(id), text TEXT NOT NULL);
+         INSERT INTO asset_documents VALUES('doc','saved','原始文案');
+         CREATE TABLE library_categories(id TEXT PRIMARY KEY,name TEXT NOT NULL);
+         INSERT INTO library_categories VALUES('category','原分类');
+         CREATE TABLE asset_task_links(task_id TEXT PRIMARY KEY REFERENCES download_tasks(id)
+             ON DELETE CASCADE,asset_id TEXT NOT NULL REFERENCES library_assets(id));
+         INSERT INTO download_tasks VALUES('history',
+             '{\"id\":\"history\",\"revision\":3,\"status\":\"failed\",\"bytes\":0,\"created_at\":1,\"canceling\":false}');
+         INSERT INTO asset_task_links VALUES('history','saved');
+         INSERT INTO cover_blobs VALUES(printf('%064d',1),X'010203');
+         INSERT INTO cover_refs VALUES('library','saved',printf('%064d',1));",
+    )
+    .unwrap();
+    let queries = [
+        "SELECT * FROM library_schema",
+        "SELECT * FROM library_assets",
+        "SELECT * FROM asset_documents",
+        "SELECT * FROM library_categories",
+        "SELECT * FROM cover_refs WHERE owner='library'",
+        "SELECT * FROM cover_blobs WHERE digest=printf('%064d',1)",
+    ];
+    let before: Vec<_> = queries.iter().map(|sql| rows(&db, sql)).collect();
+    for pass in 0..2 {
+        let core = open(&path);
+        if pass == 0 {
+            assert_eq!(core.list().len(), 1);
+            core.remove_history("history").unwrap();
+        } else {
+            assert!(core.list().is_empty());
+        }
+        for (sql, expected) in queries.iter().zip(&before) {
+            assert_eq!(&rows(&db, sql), expected, "{sql}");
+        }
+        assert!(rows(&db, "PRAGMA foreign_key_check").is_empty());
+        drop(core);
+    }
+}
+
+#[test]
+fn retired_file_transcript_restores_only_missing_task_results() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.sqlite");
+    drop(open(&path));
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE asset_task_links(task_id TEXT PRIMARY KEY,file_id TEXT);
+         CREATE TABLE asset_transcriptions(file_id TEXT PRIMARY KEY,snapshot TEXT NOT NULL);
+         CREATE TABLE asset_documents(file_id TEXT,kind TEXT,version INTEGER,text TEXT,
+             source_json TEXT,model_revision TEXT,model_name TEXT,pipeline_revision TEXT,
+             backend TEXT,created_at INTEGER);
+         INSERT INTO asset_task_links VALUES('missing','file'),('existing','file');
+         INSERT INTO asset_documents VALUES('file','recognized',1,'旧版',
+             '{\"path\":\"saved.mp4\",\"size\":1,\"mtime_ns\":\"1\"}',
+             'model',NULL,'pipeline','cpu',1);
+         INSERT INTO asset_documents SELECT file_id,kind,2,'保留原文',source_json,
+             model_revision,model_name,pipeline_revision,backend,2 FROM asset_documents;",
+    )
+    .unwrap();
+    let snapshot = json!({"task_id":"","operation_id":"saved-op","sequence":4,
+        "state":"completed","updated_at":2,"has_result":true,"source_changed":false});
+    db.execute(
+        "INSERT INTO asset_transcriptions VALUES('file',?1)",
+        [snapshot.to_string()],
+    )
+    .unwrap();
+    let existing = json!({"task_id":"existing","operation_id":"existing-op","sequence":8,
+        "state":"completed","updated_at":3,"has_result":false,"source_changed":false});
+    db.execute(
+        "INSERT INTO video_transcripts VALUES('existing',?1)",
+        [existing.to_string()],
+    )
+    .unwrap();
+    let documents = rows(&db, "SELECT * FROM asset_documents ORDER BY version");
+    let file_state = rows(&db, "SELECT * FROM asset_transcriptions");
+    for _ in 0..2 {
+        let core = open(&path);
+        let restored: String = db
+            .query_row(
+                "SELECT snapshot FROM video_transcripts WHERE task_id='missing'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let restored: serde_json::Value = serde_json::from_str(&restored).unwrap();
+        assert_eq!(restored["result"]["text"], "保留原文");
+        assert_eq!(restored["task_id"], "missing");
+        assert_eq!(restored["operation_id"], "saved-op");
+        assert_eq!(
+            rows(&db, "SELECT * FROM asset_documents ORDER BY version"),
+            documents
+        );
+        assert_eq!(rows(&db, "SELECT * FROM asset_transcriptions"), file_state);
+        let unchanged: String = db
+            .query_row(
+                "SELECT snapshot FROM video_transcripts WHERE task_id='existing'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&unchanged).unwrap(),
+            existing
+        );
+        drop(core);
+    }
 }

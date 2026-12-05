@@ -102,13 +102,13 @@ async page => {
     await page.getByRole('button', {name: '已下载', exact: true}).click();
     const listToggle = page.getByRole('button', {name: '切换为列表', exact: true});
     if (await listToggle.isVisible()) await listToggle.click();
-    await inspect(row.locator('.task-row-title'), '素材库列表长标题', {scroll: true});
+    await inspect(row.locator('.task-row-title'), '已下载列表长标题', {scroll: true});
     await page.getByRole('button', {name: '切换为卡片', exact: true}).click();
-    await inspect(row.locator('.task-row-title'), '素材库卡片长标题', {scroll: true});
+    await inspect(row.locator('.task-row-title'), '已下载卡片长标题', {scroll: true});
     await row.locator('.task-row-title').click();
     await detail.waitFor();
-    await inspect(detail.getByLabel('作者简介', {exact: true}), '素材库作者简介', {scroll: true});
-    await inspect(detail.locator('.inspector-location'), '素材库本地位置', {scroll: true});
+    await inspect(detail.getByLabel('作者简介', {exact: true}), '已下载作者简介', {scroll: true});
+    await inspect(detail.locator('.inspector-location'), '已下载本地位置', {scroll: true});
     await row.locator('..').click({button: 'right'});
     await page.getByRole('menuitem', {name: '流式播放', exact: true}).click();
     const stream = page.locator('.stream-playback-dialog');

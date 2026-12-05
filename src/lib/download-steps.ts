@@ -3,7 +3,7 @@ import type { Task } from '../api';
 export type DownloadStepState = 'done' | 'current' | 'pending' | 'failed' | 'canceled' | 'canceling';
 const flow = [
   ['read', '读取作品信息'], ['format', '选择下载规格'], ['queue', '等待下载'],
-  ['download', '下载文件'], ['organize', '整理下载文件'], ['library', '放进素材库'],
+  ['download', '下载文件'], ['organize', '整理下载文件'], ['library', '放进已下载'],
 ] as const;
 const phases: Record<string, number> = { reading: 0, ready: 1, queued: 2, downloading: 3, merging: 4, processing: 4 };
 
