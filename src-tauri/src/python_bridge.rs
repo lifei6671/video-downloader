@@ -684,7 +684,7 @@ mod tests {
             &[project.join("tests/fixtures/desktop_engine.py").to_string_lossy().into_owned()],
             "cancel-descendants", "transcribe_video",
             json!({"source":root.path().join("hold-mcp.mp4"), "staging_dir":stage,
-                   "runtime_directory":root.path().join("runtime")}),
+                   "runtime_directory":root.path().join("runtime"), "runtime_fallback_directories":[]}),
             |_| {},
             async {
                 timeout(Duration::from_secs(5), async {
