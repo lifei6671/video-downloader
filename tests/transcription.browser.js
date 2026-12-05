@@ -8,7 +8,7 @@ async page => {
   const calls=()=>page.evaluate(()=>window.backgroundTest.calls);
   const load=async scenario=>{
     await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
-    await page.getByRole('button',{name:'素材库',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.locator('.library-workspace [role=list]').getByText('单个视频文案',{exact:true}).waitFor();
   };
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) {

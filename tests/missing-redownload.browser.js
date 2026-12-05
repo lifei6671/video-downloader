@@ -10,7 +10,7 @@ async page => {
   const reopen=async(origin='download',variant='')=>{
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=missing-redownload'+variant);
     await page.waitForFunction(()=>window.backgroundTest?.loaded);
-    if(origin==='library')await page.getByRole('button',{name:'素材库',exact:true}).click();
+    if(origin==='library')await page.getByRole('button',{name:'已下载',exact:true}).click();
     else await tab('已完成').click();
     await row('98101',origin).waitFor();
   };
@@ -56,7 +56,7 @@ async page => {
       await tab('已完成').click();await row('98101').waitFor();
       check(await row('98101').count()===1,'completed task duplicated');
       check(await page.evaluate(()=>window.backgroundTest.snapshot().filter(t=>t.video?.video_id==='98101').length)===1,'snapshot contains duplicate work');
-      await page.getByRole('button',{name:'素材库',exact:true}).click();await row('98101','library').waitFor();
+      await page.getByRole('button',{name:'已下载',exact:true}).click();await row('98101','library').waitFor();
       check(await row('98101','library').count()===1,'library duplicated completed material');
       results.push({width,origin,keyboard:true,canonicalWork:true,pendingGuard:true,reusedTask:true,oneCompletedMaterial:true});
     }

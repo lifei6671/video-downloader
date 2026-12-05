@@ -7,7 +7,7 @@ async page => {
   const image=dialog.getByRole('img',{name:'封面大图',exact:true});
   const menu=page.getByRole('menu',{name:'封面预览操作',exact:true});
   const trigger=id=>page.locator('[data-slot="card"]').filter({has:page.getByText(new RegExp('^'+id+' cover'))}).locator('[data-cover-context-menu]');
-  const load=async(fit=false)=>{await page.goto(base+'/tests/fixtures/cover-save.html'+(fit?'?preview-fit=1':''));await page.getByRole('button',{name:'下载任务',exact:true}).click();await page.waitForFunction(()=>[...document.querySelectorAll('[data-cover-context-menu] img')].filter(image=>image.complete&&image.naturalWidth).length===6)};
+  const load=async(fit=false)=>{await page.goto(base+'/tests/fixtures/cover-save.html'+(fit?'?preview-fit=1':''));await page.getByRole('button',{name:'已下载',exact:true}).click();await page.waitForFunction(()=>[...document.querySelectorAll('[data-cover-context-menu] img')].filter(image=>image.complete&&image.naturalWidth).length===6)};
   const preview=async id=>{await trigger(id).click();await dialog.waitFor();await image.evaluate(image=>image.decode());await dialog.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished)))};
   const open=async()=>{await image.click({button:'right'});await menu.waitFor()};
   // Modal menu exit temporarily hides the parent dialog from accessibility queries.

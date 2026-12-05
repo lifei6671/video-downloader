@@ -6,7 +6,7 @@ async page => {
   const cases = [];
   for (const [scenario, label] of [['transcript-legacy-cuda','SenseVoiceSmall CUDA 加速识别'], ['transcript-legacy-cpu','SenseVoiceSmall CPU 本地识别'], ['transcript','Fun-ASR-Nano CPU 本地识别'], ['transcript-legacy-cuda-failed','SenseVoiceSmall CUDA 加速识别'], ['transcript-legacy-cuda-unavailable','SenseVoiceSmall CUDA 加速识别']]) {
     await page.goto(base + '/tests/fixtures/background-download.html?scenario=' + scenario);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.locator('[data-task-id=speech]').click({button:'right',position:{x:200,y:30}});
     await page.getByRole('menuitem',{name:scenario==='transcript'?'提取文案':'查看文案',exact:true}).click();
     if (scenario !== 'transcript') {

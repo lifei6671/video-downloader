@@ -12,7 +12,7 @@ async page => {
     await preview.getByLabel('作者简介', {exact: true}).waitFor();
     check((await preview.innerText()).includes('B站作者的简介'), 'preview biography missing');
     await preview.getByRole('img', {name: 'B站作者的头像', exact: true}).evaluate(img => img.decode());
-    await page.getByRole('button', {name: '下载任务', exact: true}).click();
+    await page.getByRole('button', {name: '已下载', exact: true}).click();
     const row = page.locator('[data-task-id="author-list"]');
     await row.getByLabel('作者简介', {exact: true}).waitFor();
     await row.getByRole('img', {name: 'B站作者的头像', exact: true}).evaluate(img => img.decode());

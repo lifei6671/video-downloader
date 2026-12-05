@@ -8,7 +8,7 @@ async page => {
   const snapshot=()=>page.evaluate(()=>window.platformSettingsTest.snapshot());
   const stored=async()=>(await snapshot()).settings.profiles.find(p=>p.platform==='youtube').http_chunk_size;
   const accounts=async(loaded=true)=>{
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await page.getByRole('button',{name:'平台账号',exact:true}).click();
     await page.getByRole('tab',{name:'YouTube',exact:true}).click();
     if(loaded)await page.waitForFunction(()=>!document.querySelector('#youtube-clear')?.disabled);

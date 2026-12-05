@@ -9,7 +9,7 @@ async page => {
   const load=async()=>{
     await page.evaluate(()=>localStorage.setItem('yingqu.task-view','feed'));
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=unified-card-status');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await label('retry','等待重试');
   };
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){

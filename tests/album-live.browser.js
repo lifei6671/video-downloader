@@ -6,7 +6,7 @@ async page => {
   const results = [];
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-live');
-  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await page.getByRole('button', { name: '已下载', exact: true }).click();
   const trigger = page.locator('[data-task-id="visual-0"]').getByRole('button', { name: '查看图集', exact: true });
   const dialog = page.locator('.album-dialog');
   const open = async () => { await trigger.click(); await dialog.waitFor(); };
@@ -59,7 +59,7 @@ async page => {
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-live');
-  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await page.getByRole('button', { name: '已下载', exact: true }).click();
   await open();
   await playing();
   await dialog.locator('video[aria-label="第 2 张实况视频"]').waitFor();

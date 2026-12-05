@@ -8,7 +8,7 @@ async page => {
   const load=async()=>{
     await page.evaluate(()=>localStorage.removeItem('yingqu.task-view'));
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.getByRole('button',{name:'切换为信息流',exact:true}).click();
   };
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){

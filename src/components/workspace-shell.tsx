@@ -1,5 +1,5 @@
 import type { Task, UpdateCheck } from '@/api';
-import { Download, Images, Settings, Info, Search, LoaderCircle, PanelLeft, CircleArrowUp, X } from 'lucide-react';
+import { Download, Images, Library, Settings, Info, Search, LoaderCircle, PanelLeft, CircleArrowUp, X } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 
@@ -17,7 +17,7 @@ export function WorkspaceSidebar({ page, brand, version, tasks, materialCount, n
       {!window.__YINGQU_CUSTOM_TITLEBAR__&&<Tooltip><TooltipTrigger asChild><button className="shell-icon sidebar-toggle" aria-label={collapsed?'展开侧栏':'收起侧栏'} aria-expanded={!collapsed} onClick={toggleSidebar}><PanelLeft/></button></TooltipTrigger><TooltipContent side="right">{collapsed?'展开侧栏':'收起侧栏'}</TooltipContent></Tooltip>}
     </div>
     <nav className="workspace-primary-nav" data-slot="sidebar-menu">
-      {[{id:'download',label:'下载',Icon:Download,count:ongoing.length},{id:'tasks',label:'素材库',Icon:Images,count:materialCount}].map(({id,label,Icon,count}) =>
+      {[{id:'download',label:'下载',Icon:Download,count:ongoing.length},{id:'tasks',label:'已下载',Icon:Images,count:materialCount},{id:'library',label:'素材库',Icon:Library,count:0}].map(({id,label,Icon,count}) =>
         <Tooltip key={id}><TooltipTrigger asChild><button aria-label={label} aria-current={page===id?'page':undefined} onClick={()=>navigate(id)}><Icon /><span>{label}</span>{count>0&&<span className="nav-count" aria-hidden="true">{count}</span>}</button></TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>)}
     </nav>
     <div className="workspace-sidebar-scroll">

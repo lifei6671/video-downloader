@@ -11,7 +11,7 @@ async page => {
     await page.evaluate(()=>localStorage.removeItem('yingqu.task-view'));
     await page.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.startsWith('yingqu.playback-position.'))localStorage.removeItem(key)});
     await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
   };
   const open=async(id=3)=>{await row(id).locator('.task-play').click();await dialog().waitFor()};
   const close=async()=>{await page.keyboard.press('Escape');await dialog().waitFor({state:'detached'})};

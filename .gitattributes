@@ -1,2 +1,6 @@
 # DTK source and patches are verified by byte-level SHA-256 hashes.
 vendor/dtk/** text eol=lf
+
+# Preserve whitespace in complete upstream license notices.
+vendor/keyframes-licenses.txt whitespace=-blank-at-eol,-blank-at-eof
+vendor/mcp-licenses.txt whitespace=-blank-at-eol,-blank-at-eof

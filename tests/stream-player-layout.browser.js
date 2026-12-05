@@ -70,7 +70,7 @@ async page => {
       api.playbackSource = async id => id === 'visual-3' ? '/tests/fixtures/media/player-portrait.webm' : '/tests/fixtures/media/player.webm';
       api.assetPlaybackSource = async () => ({path: 'C:\\TestVideos\\square.webm', source: '/tests/fixtures/media/player-square.webm'});
     });
-    await page.getByRole('button', {name: '素材库', exact: true}).click();
+    await page.getByRole('button', {name: '已下载', exact: true}).click();
     await page.getByRole('textbox', {name: '搜索作品标题或作者'}).fill('连播');
     const toggle = page.getByRole('button', {name: cards ? '切换为卡片' : '切换为列表', exact: true});
     if (await toggle.isVisible()) await toggle.click();

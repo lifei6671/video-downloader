@@ -9,7 +9,7 @@ async page => {
   const nav = name => page.getByRole('button', { name, exact: true });
   const load = async scenario => {
     await page.goto(`${base}/tests/fixtures/background-download.html?scenario=${scenario}`);
-    await nav('素材库').waitFor();
+    await nav('已下载').waitFor();
   };
   for (const [width, height] of [[1440, 900], [1280, 800], [1024, 680]]) {
     await page.setViewportSize({ width, height });
@@ -39,7 +39,7 @@ async page => {
     const search = page.getByRole('textbox', { name: '搜索作品标题或作者' });
     await search.fill('山间');
     assert(await rows().count() === 1, 'download search did not intersect active category');
-    await nav('素材库').click();
+    await nav('已下载').click();
     await workspace().locator('[data-task-id]').first().waitFor();
     const statuses = await rows().evaluateAll(nodes => nodes.map(node => node.dataset.status));
     assert(statuses.length > 0 && statuses.every(status => status === 'completed'), 'unfinished records leaked into material library');
@@ -71,7 +71,7 @@ async page => {
   await page.evaluate(() => window.backgroundTest.complete('original'));
   await page.getByRole('radio', { name: '已完成', exact: true }).click();
   await rows().first().locator('.task-row-title').click();
-  await page.getByRole('button', { name: '在素材库查看', exact: true }).click();
+  await page.getByRole('button', { name: '在已下载查看', exact: true }).click();
   await workspace().locator('[data-task-id="original"][data-selected="true"]').waitFor();
   assert(await page.evaluate(() => window.backgroundTest.calls.filter(call => call.type === 'download').length) === 1, 'one download click submitted more than once');
   results.push('single download, completion event and exact cross-page material location');

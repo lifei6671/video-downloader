@@ -48,7 +48,7 @@ async (page) => {
       });
       for (let repeat = 0; repeat < 3; repeat++) {
         if(await target.getByRole('button',{name:'关闭设置',exact:true}).isVisible())await target.getByRole('button',{name:'关闭设置',exact:true}).click();
-        for (const name of ['下载', '素材库', '关于软件', '设置']) {
+        for (const name of ['下载', '已下载', '关于软件', '设置']) {
           await target.getByRole('button', { name, exact: true }).click();
           await target.getByRole('heading', { name, exact: true, level: 1, includeHidden: name === '下载' }).waitFor({state:name==='下载'?'attached':'visible'});
         }

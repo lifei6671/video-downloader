@@ -28,12 +28,12 @@ async page => {
     } else {
       check(await group.getByRole('img').count() === 0, 'fallback should not load remote image');
     }
-    for (const pageName of ['下载', '素材库']) {
+    for (const pageName of ['下载', '已下载']) {
       await page.setViewportSize({width:1440,height:900});
       await settleDetail(1440);
       await page.locator('[data-slot=sidebar-menu]').getByRole('button', {name: pageName, exact: true}).click();
       await page.locator('.media-workspace:visible [data-task-id] .task-row-title').first().click();
-      if (pageName === '素材库') {
+      if (pageName === '已下载') {
         await group.getByText(platform === 'telegram' ? 'channel_name' : '作者昵称', {exact: true}).waitFor();
         if (hasAvatar) {
           const image = group.getByRole('img');
@@ -58,7 +58,7 @@ async page => {
       }
       await page.setViewportSize({width:1440,height:900});
       await settleDetail(1440);
-      if (pageName === '素材库' && platform !== 'telegram') {
+      if (pageName === '已下载' && platform !== 'telegram') {
         const search = page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true});
         for (const query of ['作者昵称', 'MS4w.author-id']) {
           await search.fill(query);
@@ -106,7 +106,7 @@ async page => {
     window.backgroundTest.setSnapshot(tasks);
     window.dispatchEvent(new Event('focus'));
   });
-  await page.getByRole('button', {name: '素材库', exact: true}).click();
+  await page.getByRole('button', {name: '已下载', exact: true}).click();
   await page.locator('.library-workspace [data-task-id] .task-row-title').first().click();
   const cached = page.locator('.workspace-detail:visible').getByRole('img', {name: '作者昵称的头像', exact: true});
   await cached.waitFor();
@@ -117,7 +117,7 @@ async page => {
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-results`);
   await page.evaluate(() => localStorage.removeItem('yingqu.task-view'));
   await page.reload();
-  await page.getByRole('button', {name: '素材库', exact: true}).click();
+  await page.getByRole('button', {name: '已下载', exact: true}).click();
   const search = page.getByRole('textbox', {name: '搜索作品标题或作者', exact: true});
   await search.fill('原作品');
   await page.getByRole('button',{name:'筛选素材',exact:true}).click();await page.getByRole('radio',{name:'抖音',exact:true}).click();await page.getByRole('button',{name:'关闭筛选',exact:true}).click();
@@ -170,7 +170,7 @@ async page => {
   });
   await profile.getByText('1.3万', {exact: true}).waitFor();
   check(await profile.getByText('年龄', {exact: true}).count() === 0, 'older work event did not clear the previously visible age');
-  await page.getByRole('button', {name: '返回素材库', exact: true}).click();
+  await page.getByRole('button', {name: '返回已下载', exact: true}).click();
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '查看作者昵称的作品');
   check(await search.inputValue() === '原作品', 'return lost task search');
   await page.getByRole('button',{name:'筛选素材',exact:true}).click();check(await page.getByRole('radio',{name:'抖音',exact:true}).isChecked(), 'return lost platform filter');await page.getByRole('button',{name:'关闭筛选',exact:true}).click();
@@ -178,7 +178,7 @@ async page => {
 
   await authorLink.click();
   await profile.waitFor();
-  await page.getByRole('button', {name: '素材库', exact: true}).click();
+  await page.getByRole('button', {name: '已下载', exact: true}).click();
   check(await search.inputValue() === '原作品', 'sidebar return lost task search');
   results.push('author-home');
 
@@ -224,7 +224,7 @@ async page => {
   results.push('preview-only-author-keeps-profile-with-empty-records');
 
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-telegram`);
-  await page.getByRole('button', {name: '素材库', exact: true}).click();
+  await page.getByRole('button', {name: '已下载', exact: true}).click();
   await page.locator('.library-workspace [role=list]').getByRole('button', {name: '查看channel_name的作品', exact: true}).click();
   const channel = page.getByRole('region', {name: 'channel_name', exact: true});
   await channel.waitFor();
@@ -233,7 +233,7 @@ async page => {
   results.push('channel-home');
 
   await page.goto(`${base}/tests/fixtures/background-download.html?scenario=author-results`);
-  await page.getByRole('button', {name: '素材库', exact: true}).click();
+  await page.getByRole('button', {name: '已下载', exact: true}).click();
   await page.locator('[data-task-id="different"]').waitFor();
   await page.evaluate(() => {
     const task = window.backgroundTest.snapshot().find(task => task.id === 'different');

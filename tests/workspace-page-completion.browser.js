@@ -11,10 +11,10 @@ async page => {
   await load('visual-list-completed');
   await page.getByRole('radio',{name:'已完成',exact:true}).click();
   await page.locator('.download-task-card').first().locator('.task-row-title').click();
-  await detail().getByRole('button',{name:'在素材库查看',exact:true}).waitFor();
+  await detail().getByRole('button',{name:'在已下载查看',exact:true}).waitFor();
   const box=await detail().boundingBox(),main=await page.locator('.workspace-main').boundingBox();
   check(box.y+box.height<main.y+main.height-50,'short completed inspector still stretches to the bottom');
-  const primary=await detail().getByRole('button',{name:'在素材库查看',exact:true}).boundingBox();
+  const primary=await detail().getByRole('button',{name:'在已下载查看',exact:true}).boundingBox();
   const steps=await detail().getByRole('heading',{name:'进行到哪一步',exact:true}).boundingBox();
   check(primary.y<steps.y,'material location is still below detail sections');
   await page.evaluate(()=>{navigator.clipboard.writeText=async text=>{window.backgroundTest.calls.push({type:'copy-source',text});};});
@@ -64,7 +64,7 @@ async page => {
   await page.locator('.download-task-card [role=alert]').waitFor();
   await page.screenshot({path:'.local/ui-page-audit/download-failed.png'});
 
-  await load('visual-media-wheel');await nav('素材库').click();
+  await load('visual-media-wheel');await nav('已下载').click();
   await page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true}).fill('远端');
   await page.locator('[data-asset-id="wheel-cloud"] .task-row-title').click();
   await detail().getByRole('button',{name:'在这里播放',exact:true}).click();

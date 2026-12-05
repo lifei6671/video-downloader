@@ -3,14 +3,14 @@ use crate::{
         finalize_album, finalize_album_with, finalize_to, finalize_to_with, validate_album,
         AlbumFile, Video,
     },
-    parse_cache,
+    library, parse_cache,
     python_bridge::PythonBridge,
     resolve_progress::{ResolvePhase, ResolveProgress},
     settings::{self, Settings},
     telegram_download,
 };
 use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -21,18 +21,36 @@ use std::{
 };
 use tokio::sync::watch;
 use uuid::Uuid;
+#[path = "album_actions.rs"]
+mod album_actions;
 #[path = "authors.rs"]
 mod authors;
 #[path = "douyin_author.rs"]
 pub mod douyin_author;
+#[path = "keyframes.rs"]
+pub mod keyframes;
+#[path = "library_api.rs"]
+pub mod library_api;
+#[path = "library_import.rs"]
+mod library_import;
+#[path = "library_transfer.rs"]
+mod library_transfer;
+#[path = "library_transfer_operation.rs"]
+pub mod library_transfer_operation;
+#[path = "mcp_audio_api.rs"]
+mod mcp_audio_api;
+#[path = "mcp_ipc_api.rs"]
+mod mcp_ipc_api;
+#[path = "mcp_operations_api.rs"]
+mod mcp_operations_api;
 #[path = "redownload.rs"]
 mod redownload;
 #[path = "task_actions.rs"]
 pub mod task_actions;
-#[path = "album_actions.rs"]
-mod album_actions;
 #[path = "transcription.rs"]
 pub mod transcription;
+#[path = "workbench.rs"]
+pub mod workbench;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -251,6 +269,10 @@ pub enum TaskEvent {
     Removed(String),
     RemovedFromSpace { id: String, space_id: String },
     Transcription(Box<transcription::Snapshot>),
+    AssetTranscription(Box<transcription::Snapshot>),
+    LibraryChanged(library_api::LibraryChange),
+    LibraryTransfer(library_transfer_operation::TransferSnapshot),
+    Keyframes(Box<keyframes::KeyframeSnapshot>),
 }
 
 struct Active {
@@ -305,8 +327,13 @@ struct Inner {
     downloads: HashSet<String>,
     workers: Vec<tokio::task::JoinHandle<()>>,
     closing: bool,
+    mcp_write_enabled: bool,
     dependency_cancel: Option<watch::Sender<bool>>,
     transcription: Option<transcription::ActiveTranscription>,
+    video_import: Option<library_import::ActiveImport>,
+    keyframe_run: Option<keyframes::KeyframeRun>,
+    last_import_failure: Option<workbench::WorkbenchOperation>,
+    library_transfer: Option<library_transfer_operation::LibraryTransfer>,
     transcription_unsaved: HashMap<String, transcription::Snapshot>,
 }
 pub struct Core {
@@ -334,6 +361,11 @@ pub struct Core {
     pub(crate) backup_write_lock: tokio::sync::RwLock<()>,
     pub(crate) telegram_map_refresh: tokio::sync::Mutex<()>,
     _instance_lock: std::fs::File,
+    ipc_profile: PathBuf,
+    mcp_ipc: tokio::sync::Mutex<Option<crate::core_ipc::Server>>,
+    #[cfg(feature = "mcp")]
+    mcp_http: tokio::sync::Mutex<Option<crate::mcp_http::Server>>,
+    audio_slots: tokio::sync::Semaphore,
     inner: Mutex<Inner>,
     douyin_page_reader: Mutex<Option<crate::douyin_browser::Reader>>,
     program: String,
@@ -474,13 +506,67 @@ fn persist_published(tx: &Connection, task: &mut Task, diagnostic: Option<&str>)
     Ok(())
 }
 fn emit_published(inner: &mut Inner, task: Task, emit: &dyn Fn(TaskEvent)) {
+    emit_published_file(inner, task, emit, false);
+}
+fn emit_committed(inner: &mut Inner, task: Task, emit: &dyn Fn(TaskEvent)) {
+    emit_published_file(inner, task, emit, true);
+}
+fn emit_published_file(inner: &mut Inner, mut task: Task, emit: &dyn Fn(TaskEvent), committed: bool) {
+    let mut library_changed = None;
     if task.status == Status::Completed {
         inner.backup_wake.notify_waiters();
+        // A library failure must not undo an already committed media download.
+        let saved = (|| -> Result<Option<String>> {
+            let tx = inner.db.transaction()?;
+            if committed {
+                library::preserve_committed_task(&tx, &task)?;
+            } else {
+                library::preserve_task(&tx, &task)?;
+            }
+            let asset_id = library::asset_for_task(&tx, &task.id)?;
+            tx.commit()?;
+            Ok(asset_id)
+        })();
+        if let Ok(asset_id) = &saved {
+            library_changed = asset_id.clone();
+        }
+        if let Err(error) = saved {
+            // Keep actionable error classes without logging media metadata,
+            // file paths or SQL parameters from the user's library.
+            let sqlite = error
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(|error| error.sqlite_error())
+                .map(|error| (error.code, error.extended_code));
+            let io = error
+                .downcast_ref::<std::io::Error>()
+                .map(|error| error.kind());
+            let json = error
+                .downcast_ref::<serde_json::Error>()
+                .map(|error| error.classify());
+            eprintln!("library registration failed: sqlite={sqlite:?}, io={io:?}, json={json:?}");
+            task.error = Some("LIBRARY_SAVE_FAILED".into());
+            // The completed task is already durable. Failure to save an extra
+            // warning (for example SQLITE_FULL) must not turn it into a failed
+            // download or leave the in-memory task running.
+            if let Err(warning_error) = persist(&inner.db, &task) {
+                let sqlite = warning_error
+                    .downcast_ref::<rusqlite::Error>()
+                    .and_then(|error| error.sqlite_error())
+                    .map(|error| (error.code, error.extended_code));
+                eprintln!("library warning persistence failed: sqlite={sqlite:?}; completed download retained");
+            }
+        }
     }
     if let Some(old) = inner.tasks.iter_mut().find(|t| t.id == task.id) {
         *old = task.clone();
     } else {
         inner.tasks.insert(0, task.clone());
+    }
+    if let Some(asset_id) = library_changed {
+        emit(TaskEvent::LibraryChanged(library_api::LibraryChange {
+            scope: library_api::LibraryScope::Assets,
+            asset_ids: vec![asset_id],
+        }));
     }
     emit_task(&inner.db, task, emit);
 }
@@ -555,6 +641,9 @@ impl Core {
             backup_migration.snapshot_created
                 || !matches!(author_migration, authors::Migration::Current),
         )?;
+        let library_migration = library::prepare_schema(
+            &db, db_path, backup_migration.snapshot_created || !matches!(author_migration, authors::Migration::Current),
+        )?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         let schema_tx = db.unchecked_transaction()?;
         schema_tx.execute_batch(
@@ -575,6 +664,7 @@ impl Core {
         if !has_manifest {
             schema_tx.execute("ALTER TABLE commit_intents ADD COLUMN manifest TEXT", [])?;
         }
+        library::apply_schema(&schema_tx, library_migration)?;
         let migrate_cache = parse_cache::init(&schema_tx)?;
         transcription::init(&schema_tx)?;
         settings::init(&schema_tx)?;
@@ -800,6 +890,11 @@ impl Core {
                 let tx = db.transaction()?;
                 crate::task_history::capture(&tx, task)?;
                 crate::backup::repository::associate(&tx, task)?;
+                if task.status == Status::Completed {
+                    // Only the verified commit-intent branch above can recover
+                    // an interrupted task to Completed.
+                    library::preserve_committed_task(&tx, task)?;
+                }
                 persist(&tx, task)?;
                 tx.commit()?;
             }
@@ -818,6 +913,14 @@ impl Core {
                         persist(&db, task)?;
                     }
                 }
+            }
+        }
+        library::backfill(&mut db, &tasks)?;
+        for task in &mut tasks {
+            if task.error.as_deref() == Some("LIBRARY_SAVE_FAILED") {
+                task.error = None;
+                task.revision += 1;
+                persist(&db, task)?;
             }
         }
         // Clean only recorded task-owned directories; never sweep downloads.
@@ -862,6 +965,11 @@ impl Core {
             backup_write_lock: tokio::sync::RwLock::new(()),
             telegram_map_refresh: tokio::sync::Mutex::new(()),
             _instance_lock: instance_lock,
+            ipc_profile: db_path.canonicalize().context("IO_ERROR")?,
+            mcp_ipc: tokio::sync::Mutex::new(None),
+            #[cfg(feature = "mcp")]
+            mcp_http: tokio::sync::Mutex::new(None),
+            audio_slots: tokio::sync::Semaphore::new(2),
             inner: Mutex::new(Inner {
                 author_detail: None,
                 author_scan: None,
@@ -879,8 +987,13 @@ impl Core {
                 downloads: HashSet::new(),
                 workers: Vec::new(),
                 closing: false,
+                mcp_write_enabled: false,
                 dependency_cancel: None,
                 transcription: None,
+                video_import: None,
+                keyframe_run: None,
+                last_import_failure: None,
+                library_transfer: None,
                 transcription_unsaved: HashMap::new(),
             }),
             douyin_page_reader: Mutex::new(None),
@@ -927,35 +1040,61 @@ impl Core {
         *self.douyin_page_reader.lock().unwrap() = Some(reader);
     }
 
-    async fn prepare_douyin_page(&self, id: &str, params: &mut Value, mut cancel: watch::Receiver<bool>) -> Result<()> {
+    async fn prepare_douyin_page(
+        &self,
+        id: &str,
+        params: &mut Value,
+        mut cancel: watch::Receiver<bool>,
+    ) -> Result<()> {
         let reader = self.douyin_page_reader.lock().unwrap().clone();
-        let Some(reader) = reader else { return Ok(()); };
+        let Some(reader) = reader else {
+            return Ok(());
+        };
         if !crate::douyin_browser::anonymous(&params["profiles"])
             || !matches!(params["resolver"].as_str(), Some("auto" | "yt-dlp"))
             || !crate::clipboard_links::candidate(params["input"].as_str().unwrap_or(""))
                 .is_some_and(|link| link.platform == "douyin")
-        { return Ok(()); }
-        if *cancel.borrow() { bail!("CANCELED"); }
+        {
+            return Ok(());
+        }
+        if *cancel.borrow() {
+            bail!("CANCELED");
+        }
         let identified = PythonBridge::operation_cancellable(
             &self.program, &self.args, id, "identify_input",
             self.runtime_params(json!({"input":params["input"],"profiles":params["profiles"],"resolver":params["resolver"]})),
             |_| {}, async { let _ = cancel.wait_for(|value| *value).await; },
         ).await?;
-        let identity: Video = serde_json::from_value(identified["result"].clone()).context("INVALID_ENGINE_RESULT")?;
+        let identity: Video = serde_json::from_value(identified["result"].clone())
+            .context("INVALID_ENGINE_RESULT")?;
         identity.validate()?;
-        if identity.platform != "douyin" || identity.kind != "video" || identity.resolver != "yt-dlp" { return Ok(()); }
-        let capture = crate::douyin_browser::read(&reader, crate::douyin_browser::Request {
-            video_id: identity.video_id.clone(),
-            proxy: params["profiles"]["douyin"]["proxy"].as_str().map(str::to_owned),
-            cancel: cancel.clone(),
-        }).await?;
-        if *cancel.borrow() { bail!("CANCELED"); }
+        if identity.platform != "douyin"
+            || identity.kind != "video"
+            || identity.resolver != "yt-dlp"
+        {
+            return Ok(());
+        }
+        let capture = crate::douyin_browser::read(
+            &reader,
+            crate::douyin_browser::Request {
+                video_id: identity.video_id.clone(),
+                proxy: params["profiles"]["douyin"]["proxy"]
+                    .as_str()
+                    .map(str::to_owned),
+                cancel: cancel.clone(),
+            },
+        )
+        .await?;
+        if *cancel.borrow() {
+            bail!("CANCELED");
+        }
         capture.validate(&identity.video_id)?;
         params["input"] = identity.canonical_url.into();
         params["douyin_web_detail"] = capture.detail;
         params["profiles"]["douyin"]["user_agent"] = capture.user_agent.into();
         if let Some(profile) = params["profiles"]["douyin"].as_object_mut() {
-            profile.remove("client_hints"); profile.remove("browser_environment");
+            profile.remove("client_hints");
+            profile.remove("browser_environment");
         }
         Ok(())
     }
@@ -1099,7 +1238,12 @@ impl Core {
             registered.insert(space.to_owned(), (generation, None));
             return Ok(0);
         }
-        tasks.sort_by_key(|task| (task.completed_at.unwrap_or(task.created_at), task.insertion_id));
+        tasks.sort_by_key(|task| {
+            (
+                task.completed_at.unwrap_or(task.created_at),
+                task.insertion_id,
+            )
+        });
         let tx = inner.db.unchecked_transaction()?;
         let mut updated = vec![];
         let mut missing_file = false;
@@ -1568,21 +1712,36 @@ impl Core {
         Ok(())
     }
     pub async fn cancel_asset_transcription(&self, id: &str) -> Result<()> {
-        let operation = {
+        let done = {
             let inner = self.inner.lock().unwrap();
+            let source: Option<String> = inner
+                .db
+                .query_row(
+                    "SELECT path FROM asset_local_files WHERE asset_id=?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
             inner
                 .transcription
                 .as_ref()
-                .filter(|a| {
-                    a.snapshot.task_id == id
-                        || inner.tasks.iter().any(|t| {
-                            t.id == a.snapshot.task_id && t.asset_id.as_deref() == Some(id)
+                .filter(|active| {
+                    active.snapshot.task_id == id
+                        || inner.tasks.iter().any(|task| {
+                            task.asset_id.as_deref() == Some(id) && active.uses_task(task)
+                        })
+                        || source.as_ref().is_some_and(|path| {
+                            same_file::is_same_file(path, &active.source.path).unwrap_or(false)
                         })
                 })
-                .map(|a| (a.snapshot.task_id.clone(), a.snapshot.operation_id.clone()))
+                .map(|active| {
+                    let _ = active.cancel.send(true);
+                    active.done.clone()
+                })
         };
-        if let Some((task, operation)) = operation {
-            self.cancel_transcription(&task, &operation).await?;
+        if let Some(mut done) = done {
+            let _ = done.wait_for(|value| *value).await;
         }
         Ok(())
     }
@@ -1737,7 +1896,14 @@ impl Core {
             if inner.dependency_cancel.is_some() {
                 bail!("DEPENDENCY_BUSY");
             }
-            if tool.is_some() && inner.transcription.is_some() {
+            if tool.is_some()
+                && (inner.transcription.is_some()
+                    || inner.video_import.is_some()
+                    || inner
+                        .keyframe_run
+                        .as_ref()
+                        .is_some_and(|run| run.snapshot.state == "running"))
+            {
                 bail!("TRANSCRIPTION_BUSY");
             }
             inner.dependency_cancel = Some(cancel);
@@ -2164,7 +2330,7 @@ impl Core {
             || inner
                 .transcription
                 .as_ref()
-                .is_some_and(|a| a.snapshot.task_id == id)
+                .is_some_and(|a| a.uses_task(task))
             || inner.active.contains_key(id)
             || inner.downloads.contains(id)
         {
@@ -2221,7 +2387,9 @@ impl Core {
                     && selection
                         .as_ref()
                         .is_none_or(|(status, _)| task.status == *status)
-                    && selected_ids.as_ref().is_none_or(|ids| ids.contains(&task.id))
+                    && selected_ids
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&task.id))
                     && platform.is_none_or(|p| {
                         task.video
                             .as_ref()
@@ -2239,7 +2407,7 @@ impl Core {
                     && !inner
                         .transcription
                         .as_ref()
-                        .is_some_and(|a| a.snapshot.task_id == task.id)
+                        .is_some_and(|a| a.uses_task(task))
             })
             .map(|task| task.id.clone())
             .collect();
@@ -2269,7 +2437,7 @@ impl Core {
                 || inner
                     .transcription
                     .as_ref()
-                    .is_some_and(|active| active.snapshot.task_id == task.id)
+                    .is_some_and(|active| active.uses_task(task))
         }) {
             bail!("TASK_BUSY");
         }
@@ -2331,6 +2499,7 @@ impl Core {
             .cloned()
             .collect();
         let tx = inner.db.transaction().context("DATABASE_ERROR")?;
+        let mut changed_assets = HashSet::new();
         for id in &ids {
             if tx
                 .query_row(
@@ -2345,6 +2514,16 @@ impl Core {
             tx.execute("INSERT OR IGNORE INTO asset_hidden_history SELECT asset_id FROM media_assets WHERE task_id=?",[id]).context("DATABASE_ERROR")?;
             tx.execute("UPDATE media_assets SET task_id=NULL WHERE task_id=?", [id])
                 .context("DATABASE_ERROR")?;
+            if let Some(task) = inner.tasks.iter().find(|task| task.id == *id) {
+                // Refuse record removal if its only durable learning material
+                // cannot be retained. This transaction also detaches task links.
+                library::preserve_task(&tx, task).context("LIBRARY_SAVE_FAILED")?;
+                if let Some(asset_id) =
+                    library::asset_for_task(&tx, id).context("DATABASE_ERROR")?
+                {
+                    changed_assets.insert(asset_id);
+                }
+            }
             tx.execute("DELETE FROM video_transcripts WHERE task_id=?", [id])
                 .context("DATABASE_ERROR")?;
             tx.execute("DELETE FROM commit_intents WHERE task_id=?", [id])
@@ -2363,9 +2542,6 @@ impl Core {
         // Staging records, if cleanup previously failed, remain available for
         // startup cleanup. Removing history never touches a completed video.
         inner.tasks.retain(|t| !removing.contains(t.id.as_str()));
-        inner
-            .transcription_unsaved
-            .retain(|id, _| !removing.contains(id.as_str()));
         for id in &ids {
             (self.emit)(match space {
                 Some(space) => TaskEvent::RemovedFromSpace {
@@ -2374,6 +2550,14 @@ impl Core {
                 },
                 None => TaskEvent::Removed(id.clone()),
             });
+        }
+        if !changed_assets.is_empty() {
+            let mut asset_ids: Vec<_> = changed_assets.into_iter().collect();
+            asset_ids.sort();
+            (self.emit)(TaskEvent::LibraryChanged(library_api::LibraryChange {
+                scope: library_api::LibraryScope::Assets,
+                asset_ids,
+            }));
         }
         Ok(ids)
     }
@@ -2458,10 +2642,13 @@ impl Core {
         let mut inner = self.inner.lock().unwrap();
         if inner.active.contains_key(id)
             || inner.downloads.contains(id)
-            || inner
-                .transcription
-                .as_ref()
-                .is_some_and(|a| a.snapshot.task_id == id)
+            || inner.transcription.as_ref().is_some_and(|a| {
+                inner
+                    .tasks
+                    .iter()
+                    .find(|task| task.id == id)
+                    .is_some_and(|task| a.uses_task(task))
+            })
         {
             bail!("TASK_BUSY");
         }
@@ -2726,7 +2913,12 @@ impl Core {
             let displayed = authors::display_task(&inner.db, task.clone());
             drop(inner);
             if download_after_resolve {
-                self.finish(&task.id, Ok(task.video.clone().unwrap()), false, requested_format.as_deref());
+                self.finish(
+                    &task.id,
+                    Ok(task.video.clone().unwrap()),
+                    false,
+                    requested_format.as_deref(),
+                );
             }
             return Ok(displayed);
         }
@@ -2885,7 +3077,9 @@ impl Core {
         } else {
             result
         };
-        let diagnostic = result.as_ref().err()
+        let diagnostic = result
+            .as_ref()
+            .err()
             .and_then(|error| error.downcast_ref::<crate::python_bridge::EngineFailure>())
             .and_then(|error| error.diagnostic.clone());
         if result
@@ -2958,25 +3152,45 @@ impl Core {
             && matches!(task.status, Status::Failed | Status::Canceled)
             && task.error.as_deref() != Some("REDOWNLOAD_RESTORE_FAILED")
         {
-            restore_original_task(&mut inner, &task, &*self.emit, diagnostic.as_deref()).and_then(|restored| {
-                if restored {
-                    Ok(())
-                } else {
-                    publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
-                }
-            })
+            restore_original_task(&mut inner, &task, &*self.emit, diagnostic.as_deref()).and_then(
+                |restored| {
+                    if restored {
+                        Ok(())
+                    } else {
+                        publish_with_diagnostic(
+                            &mut inner,
+                            task.clone(),
+                            &*self.emit,
+                            diagnostic.as_deref(),
+                        )
+                    }
+                },
+            )
         } else if task.status == Status::Queued && !downloading {
             if let Some(original) = missing_download(&inner.tasks, &task) {
-                self.queue_replacement(&mut inner, task.clone(), &original, false).map(|_| ())
+                self.queue_replacement(&mut inner, task.clone(), &original, false)
+                    .map(|_| ())
             } else {
-                publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
+                publish_with_diagnostic(
+                    &mut inner,
+                    task.clone(),
+                    &*self.emit,
+                    diagnostic.as_deref(),
+                )
             }
         } else {
             publish_with_diagnostic(&mut inner, task.clone(), &*self.emit, diagnostic.as_deref())
         };
         if let Err(error) = saved {
             task.status = Status::Failed;
-            task.error = Some(error.to_string().split(':').next().unwrap_or("DATABASE_ERROR").into());
+            task.error = Some(
+                error
+                    .to_string()
+                    .split(':')
+                    .next()
+                    .unwrap_or("DATABASE_ERROR")
+                    .into(),
+            );
             let previous = inner.tasks.iter_mut().find(|t| t.id == id).unwrap();
             task.resolve_progress = previous.resolve_progress.clone();
             *previous = task.clone();
@@ -3225,7 +3439,7 @@ impl Core {
         let preview_id = task.id.clone();
         if inner.active.contains_key(&original.id)
             || inner.transcription.as_ref().is_some_and(|active| {
-                active.snapshot.task_id == original.id
+                active.uses_task(original)
                     || original.asset_id.as_deref() == Some(active.snapshot.task_id.as_str())
             })
         {
@@ -3943,7 +4157,7 @@ impl Core {
                         redownload::forget(&tx, &id)?;
                     }
                     tx.commit().context("DATABASE_ERROR")?;
-                    emit_published(&mut inner, task, &*core.emit);
+                    emit_committed(&mut inner, task, &*core.emit);
                     Ok(Value::Null)
                 });
                 if let Some(original) = replacement.as_ref().filter(|_| committed.is_err()) {
@@ -4055,7 +4269,16 @@ impl Core {
             let mut inner = self.inner.lock().unwrap();
             inner.closing = true;
             inner.backup_cancel.send_replace(true);
+            if let Some(active) = &inner.library_transfer {
+                let _ = active.cancel.send(true);
+            }
             if let Some(active) = &inner.transcription {
+                let _ = active.cancel.send(true);
+            }
+            if let Some(active) = &inner.video_import {
+                let _ = active.cancel.send(true);
+            }
+            if let Some(active) = &inner.keyframe_run {
                 let _ = active.cancel.send(true);
             }
             if let Some(cancel) = &inner.dependency_cancel {
@@ -4102,6 +4325,13 @@ impl Core {
             }
             (active, std::mem::take(&mut inner.workers))
         };
+        #[cfg(feature = "mcp")]
+        if let Err(error) = self.set_mcp_service_enabled(false).await {
+            eprintln!("MCP HTTP shutdown failed: {}", error.root_cause());
+        }
+        if let Err(error) = self.set_mcp_ipc_enabled(false).await {
+            eprintln!("MCP IPC shutdown failed: {}", error.root_cause());
+        }
         self.telegram_accounts.shutdown().await;
         for (_, mut done) in active {
             let _ = done.wait_for(|v| *v).await;
@@ -4289,6 +4519,100 @@ mod tests {
         );
     }
 
+    fn library_fixture(app: &Core, id: &str, path: &Path) -> Task {
+        let task: Task = serde_json::from_value(json!({
+            "id":id,"revision":1,"status":"completed",
+            "video":{"platform":"douyin","video_id":id,"kind":"video","resolver":"yt-dlp","title":"知识库测试","canonical_url":format!("https://www.douyin.com/video/{id}")},
+            "bytes":4,"total_bytes":4,"speed_bps":null,"error":null,"path":path,
+            "created_at":1,"completed_at":2,"canceling":false,"download_requested":true
+        })).unwrap();
+        publish(&mut app.inner.lock().unwrap(), task.clone(), &*app.emit).unwrap();
+        task
+    }
+
+    #[test]
+    fn library_completed_task_is_registered_and_history_clear_preserves_material() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let file = root.path().join("video.mp4");
+        std::fs::write(&file, b"1234").unwrap();
+        let task = library_fixture(&app, "100", &file);
+        assert!(
+            !app.task_collection_states(std::slice::from_ref(&task.id))
+                .unwrap()[0]
+                .collected
+        );
+        app.set_task_collected(&task.id, true).unwrap();
+        let asset_id = library::asset_for_task(&app.inner.lock().unwrap().db, &task.id)
+            .unwrap()
+            .unwrap();
+        {
+            let inner = app.inner.lock().unwrap();
+            let category = library::create_category(&inner.db, None, "职场").unwrap();
+            library::set_category_membership(
+                &inner.db,
+                std::slice::from_ref(&asset_id),
+                &category,
+                true,
+            )
+            .unwrap();
+            library::create_note(
+                &inner.db,
+                &asset_id,
+                library::NewNote {
+                    kind: "note",
+                    body: "我的学习笔记",
+                    origin: library::NoteOrigin::Human,
+                    model_name: None,
+                    citations: &[],
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(app.clear_history(None).unwrap(), [task.id]);
+        assert!(app.list().is_empty());
+        assert!(file.is_file());
+        drop(app);
+        let app = core(root.path());
+        let inner = app.inner.lock().unwrap();
+        assert_eq!(
+            library::list_assets(&inner.db, false, 0, 20).unwrap()[0].id,
+            asset_id
+        );
+        assert_eq!(
+            library::notes(&inner.db, &asset_id).unwrap()[0].body,
+            "我的学习笔记"
+        );
+        assert_eq!(library::categories(&inner.db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn library_failure_keeps_download_completed_and_restart_reconciles_it() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let file = root.path().join("video.mp4");
+        std::fs::write(&file,b"1234").unwrap();
+        app.inner.lock().unwrap().db.execute_batch("CREATE TRIGGER reject_library BEFORE INSERT ON library_assets BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;
+            CREATE TRIGGER reject_library_warning BEFORE UPDATE ON download_tasks WHEN instr(NEW.snapshot,'LIBRARY_SAVE_FAILED')>0 BEGIN SELECT RAISE(ABORT,'warning write failed'); END;").unwrap();
+        let task = library_fixture(&app,"100",&file);
+        let completed = &app.list()[0];
+        assert_eq!(completed.status,Status::Completed);
+        assert_eq!(completed.error.as_deref(),Some("LIBRARY_SAVE_FAILED"));
+        assert_eq!(app.remove_history(&task.id).unwrap_err().to_string(),"LIBRARY_SAVE_FAILED");
+        assert_eq!(app.list().len(),1);
+        app.inner.lock().unwrap().db.execute_batch("DROP TRIGGER reject_library; DROP TRIGGER reject_library_warning;").unwrap();
+        drop(app);
+        let app = core(root.path());
+        assert!(app.list()[0].error.is_none());
+        assert!(library::asset_for_task(&app.inner.lock().unwrap().db,&task.id).unwrap().is_some());
+        app.delete_local_file(&task.id).unwrap();
+        assert!(!file.exists());
+        let inner = app.inner.lock().unwrap();
+        let assets = library::list_assets(&inner.db,true,0,20).unwrap();
+        assert_eq!(assets.len(),1);
+        assert!(library::asset_files(&inner.db,&assets[0].id).unwrap()[0].missing);
+    }
+
     #[test]
     fn youtube_speed_samples_aggregate_bytes_instead_of_resetting_hook_rates() {
         let mut rate = YoutubeTransferRate::default();
@@ -4434,6 +4758,15 @@ mod tests {
         std::fs::rename(task.path.as_ref().unwrap(), &path).unwrap();
         task.path = Some(path);
         let mut inner = app.inner.lock().unwrap();
+        let file_id: String = inner
+            .db
+            .query_row(
+                "SELECT file_id FROM asset_task_links WHERE task_id=?1",
+                [&task.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        library::relink_file(&inner.db, &file_id, task.path.as_ref().unwrap()).unwrap();
         persist(&inner.db, &task).unwrap();
         *inner.tasks.iter_mut().find(|t| t.id == task.id).unwrap() = task.clone();
         task
@@ -4443,6 +4776,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app = core(root.path());
         let task = transcript_video(&app, "speech.mp4").await;
+        app.set_task_collected(&task.id, true).unwrap();
         let original = std::fs::read(task.path.as_ref().unwrap()).unwrap();
         app.start_transcription(&task.id, false).unwrap();
         let result = transcript_done(&app, &task.id).await;
@@ -4481,6 +4815,12 @@ mod tests {
             .await
             .unwrap();
         assert!(app.transcripts().unwrap().is_empty());
+        {
+            let inner = app.inner.lock().unwrap();
+            let assets = library::list_assets(&inner.db,false,0,20).unwrap();
+            assert_eq!(assets.len(),1);
+            assert!(!library::documents(&inner.db,&assets[0].id).unwrap().is_empty());
+        }
         assert!(exported.is_file() && task.path.unwrap().is_file());
         app.shutdown().await;
     }
@@ -4488,7 +4828,7 @@ mod tests {
     fn transcription_export_cannot_recreate_a_missing_video_as_text() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().canonicalize().unwrap().join("video.mp4");
-        let result = transcription::TranscriptResult {
+        let result = transcription::TranscriptResult { timing: None,
             text: "文案".into(),
             source: transcription::Source {
                 path: source.clone(),
@@ -4542,7 +4882,7 @@ mod tests {
         );
         assert_eq!(
             result.pipeline_revision,
-            "fun-asr-nano-audiocpp-50749561-fsmn-v1"
+            "fun-asr-nano-audiocpp-50749561-media-zero-v2"
         );
         app.shutdown().await;
         drop(app);
@@ -4610,7 +4950,10 @@ mod tests {
             result.model_revision,
             "46e849502a867080d66d351b8dfb1018b607e509"
         );
-        assert_eq!(result.pipeline_revision, "fun-asr-nano-cpu-fbbfe018-v1");
+        assert_eq!(
+            result.pipeline_revision,
+            "fun-asr-nano-cpu-fbbfe018-media-zero-v2"
+        );
         app.shutdown().await;
         drop(app);
         let app = core(root.path());
@@ -4650,6 +4993,12 @@ mod tests {
         transcript_done(&app, &task.id).await;
         for (name, expected) in [
             ("fail.mp4", "failed"),
+            ("timing-overlap.mp4", "failed"),
+            ("timing-version.mp4", "failed"),
+            ("timing-text.mp4", "failed"),
+            ("timing-duration.mp4", "failed"),
+            ("timing-path.mp4", "failed"),
+            ("timing-size.mp4", "failed"),
             ("silent.mp4", "no_speech"),
             ("hold.mp4", "canceled"),
         ] {
@@ -4658,6 +5007,15 @@ mod tests {
             task.path = Some(path);
             {
                 let mut inner = app.inner.lock().unwrap();
+                let file_id: String = inner
+                    .db
+                    .query_row(
+                        "SELECT file_id FROM asset_task_links WHERE task_id=?1",
+                        [&task.id],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                library::relink_file(&inner.db, &file_id, task.path.as_ref().unwrap()).unwrap();
                 *inner.tasks.iter_mut().find(|t| t.id == task.id).unwrap() = task.clone();
             }
             let started = app.start_transcription(&task.id, true).unwrap();
@@ -4671,6 +5029,15 @@ mod tests {
             assert_eq!(
                 app.transcript_text(&task.id).unwrap().text,
                 "欢迎体验。\nEnglish text."
+            );
+            assert_eq!(
+                app.transcript_text(&task.id)
+                    .unwrap()
+                    .timing
+                    .unwrap()
+                    .segments
+                    .len(),
+                2
             );
         }
         assert!(
@@ -4722,7 +5089,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app = core(root.path());
         let task = transcript_video(&app, "speech.mp4").await;
-        app.inner.lock().unwrap().db.execute_batch("CREATE TRIGGER reject_transcript_end BEFORE UPDATE ON video_transcripts WHEN json_extract(NEW.snapshot,'$.state') != 'running' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+        app.inner.lock().unwrap().db.execute_batch("CREATE TRIGGER reject_transcript_end BEFORE UPDATE ON asset_transcriptions WHEN json_extract(NEW.snapshot,'$.state') != 'running' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
         app.start_transcription(&task.id, false).unwrap();
         let result = transcript_done(&app, &task.id).await;
         assert_eq!(result.state, "failed");
@@ -4738,7 +5105,7 @@ mod tests {
             .unwrap();
         app.start_transcription(&task.id, true).unwrap();
         assert_eq!(transcript_done(&app, &task.id).await.state, "completed");
-        app.inner.lock().unwrap().db.execute_batch("CREATE TRIGGER reject_transcript_end BEFORE UPDATE ON video_transcripts WHEN json_extract(NEW.snapshot,'$.state') != 'running' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+        app.inner.lock().unwrap().db.execute_batch("CREATE TRIGGER reject_transcript_end BEFORE UPDATE ON asset_transcriptions WHEN json_extract(NEW.snapshot,'$.state') != 'running' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
         app.start_transcription(&task.id, true).unwrap();
         let result = transcript_done(&app, &task.id).await;
         assert_eq!(result.state, "failed");
@@ -6015,9 +6382,13 @@ mod tests {
         use crate::download_options::OutputPreset;
         for preset in [OutputPreset::Mp3, OutputPreset::Aac, OutputPreset::Flac] {
             let root = tempfile::tempdir().unwrap();
-            let ffmpeg = crate::local_media::tool("ffmpeg", &[root.path().to_owned()], std::future::pending())
-                .await
-                .unwrap();
+            let ffmpeg = crate::local_media::tool(
+                "ffmpeg",
+                &[root.path().to_owned()],
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
             let mut args: Vec<std::ffi::OsString> = [
                 "-nostdin",
                 "-v",
@@ -8977,18 +9348,32 @@ mod tests {
 
     #[tokio::test]
     async fn anonymous_douyin_gate_preserves_auth_albums_and_explicit_dtk() {
-        let root=tempfile::tempdir().unwrap(); let app=core(root.path());
-        app.set_douyin_page_reader(Arc::new(|_| Box::pin(async { panic!("must retain existing extractor") })));
-        let (_sender,cancel)=watch::channel(false);
-        for (input,resolver,profile) in [
-            ("https://www.douyin.com/video/123","auto",json!({"cookie":"UIFID=fixture"})),
-            ("https://www.douyin.com/video/123","auto",json!({"login_session":true})),
-            ("https://www.douyin.com/video/123","dtk",json!({})),
-            ("https://www.douyin.com/note/601","auto",json!({})),
-            ("https://v.douyin.com/share-album","auto",json!({})),
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        app.set_douyin_page_reader(Arc::new(|_| {
+            Box::pin(async { panic!("must retain existing extractor") })
+        }));
+        let (_sender, cancel) = watch::channel(false);
+        for (input, resolver, profile) in [
+            (
+                "https://www.douyin.com/video/123",
+                "auto",
+                json!({"cookie":"UIFID=fixture"}),
+            ),
+            (
+                "https://www.douyin.com/video/123",
+                "auto",
+                json!({"login_session":true}),
+            ),
+            ("https://www.douyin.com/video/123", "dtk", json!({})),
+            ("https://www.douyin.com/note/601", "auto", json!({})),
+            ("https://v.douyin.com/share-album", "auto", json!({})),
         ] {
-            let mut params=json!({"input":input,"resolver":resolver,"profiles":{"douyin":profile}});
-            app.prepare_douyin_page("fixture",&mut params,cancel.clone()).await.unwrap();
+            let mut params =
+                json!({"input":input,"resolver":resolver,"profiles":{"douyin":profile}});
+            app.prepare_douyin_page("fixture", &mut params, cancel.clone())
+                .await
+                .unwrap();
             assert!(params.get("douyin_web_detail").is_none());
         }
         app.shutdown().await;
@@ -9012,17 +9397,39 @@ mod tests {
 
     #[tokio::test]
     async fn local_asset_location_uses_registered_file_without_restoring() {
-        let root=tempfile::tempdir().unwrap();let app=core(root.path());
-        assert_eq!(app.local_asset_path("unknown").unwrap_err().to_string(),"BACKUP_ASSET_NOT_FOUND");
-        let task=app.resolve("https://www.douyin.com/video/123".into()).unwrap();
-        wait(&app,&task.id,Status::Ready).await;app.download(&task.id,false).unwrap();
-        let completed=wait(&app,&task.id,Status::Completed).await;
-        let asset=completed.asset_id.as_deref().unwrap();let path=completed.path.unwrap();
-        assert_eq!(app.local_asset_path(asset).unwrap().canonicalize().unwrap(),path.canonicalize().unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        assert_eq!(
+            app.local_asset_path("unknown").unwrap_err().to_string(),
+            "BACKUP_ASSET_NOT_FOUND"
+        );
+        let task = app
+            .resolve("https://www.douyin.com/video/123".into())
+            .unwrap();
+        wait(&app, &task.id, Status::Ready).await;
+        app.download(&task.id, false).unwrap();
+        let completed = wait(&app, &task.id, Status::Completed).await;
+        let asset = completed.asset_id.as_deref().unwrap();
+        let path = completed.path.unwrap();
+        assert_eq!(
+            app.local_asset_path(asset).unwrap().canonicalize().unwrap(),
+            path.canonicalize().unwrap()
+        );
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(app.local_asset_path(asset).unwrap_err().to_string(),"FILE_MISSING");
-        let restores:i64=app.backup_db(|db|Ok(db.query_row("SELECT count(*) FROM backup_operations WHERE kind='restore'",[],|row|row.get(0))?)).unwrap();
-        assert_eq!(restores,0);app.shutdown().await;
+        assert_eq!(
+            app.local_asset_path(asset).unwrap_err().to_string(),
+            "FILE_MISSING"
+        );
+        let restores: i64 = app
+            .backup_db(|db| {
+                Ok(db.query_row(
+                    "SELECT count(*) FROM backup_operations WHERE kind='restore'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(restores, 0);
+        app.shutdown().await;
     }
-
 }

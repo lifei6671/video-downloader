@@ -8,7 +8,7 @@ async page => {
   const results=[];
   const load=async(scenario='actions')=>{
     await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await row('可播放视频').waitFor();
   };
   const open=async target=>{await target.click({button:'right',position:{x:200,y:30}});const menu=page.getByRole('menu',{name:'任务操作'});await menu.waitFor();return menu};

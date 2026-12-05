@@ -15,7 +15,7 @@ async page=>{
     const url='data:audio/wav;base64,'+btoa(String.fromCharCode(...new Uint8Array(buffer)));
     qa.api.playbackSource=async()=>url;return url;
   });
-  await page.locator('.workspace-sidebar').getByRole('button',{name:'素材库',exact:true}).click();
+  await page.locator('.workspace-sidebar').getByRole('button',{name:'已下载',exact:true}).click();
   await page.getByRole('radio',{name:'音频',exact:true}).click();
   const row=page.locator('[data-task-id]').filter({hasText:'音频输出测试'});await row.waitFor();
   check(await page.locator('[data-task-id]').count()===1,'audio filter did not isolate audio');
@@ -31,7 +31,7 @@ async page=>{
   await page.goto('http://127.0.0.1:1420/tests/fixtures/background-download.html?scenario=visual-media-wheel-audio');
   await page.waitForFunction(()=>window.backgroundTest.loaded);
   await page.evaluate(source=>{window.backgroundTest.api.assetPlaybackSource=async()=>({path:null,source});},audioUrl);
-  await page.locator('.workspace-sidebar').getByRole('button',{name:'素材库',exact:true}).click();
+  await page.locator('.workspace-sidebar').getByRole('button',{name:'已下载',exact:true}).click();
   await page.getByRole('radio',{name:'音频',exact:true}).click();
   const remote=page.locator('[data-asset-id="wheel-cloud"]');await remote.waitFor();
   check(await page.locator('.library-workspace [data-task-id]').count()===0,'video remained in remote audio filter');

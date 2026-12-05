@@ -19,7 +19,7 @@ async page => {
   },name);
   const load=async()=>{
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await row('visual-3').waitFor();
   };
   const cases=[];

@@ -115,7 +115,7 @@ Telegram 视频属性的 MIME 推断复用锁文件中已有的 `mime_guess`，�
 
 用户明确授权运行依赖页下载缺失工具，替代此前“只检测、不下载”的约束。仅作为应用专属外部工具，不更新内置解析引擎。
 
-- FFmpeg/FFprobe：采用 [eugeneware/ffmpeg-static b6.1.1](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 的 Windows x64 / macOS x64、arm64 gzip 静态构建。SHA-256、压缩大小直接核对该 Release 的公开资产元数据。下载保留各平台 LICENSE、README（包含构建/源码说明），二者亦校验 SHA-256。许可依实际构建的 LGPL/GPL 声明，不将静态构建统一描述为 MIT。资产来源及校验值见 `python-engine/runtime_assets.py`。
+- FFmpeg/FFprobe：采用 [eugeneware/ffmpeg-static b6.1.1](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 的 Windows x64 / macOS x64、arm64 gzip 静态构建。Release 标签与二进制版本分别记录：Windows x64 / macOS x64 为 6.1.1，arm64 为 6.0，安装器按平台验证。SHA-256、压缩大小直接核对该 Release 的公开资产元数据，与 Downvid 固定 manifest 对照一致；没有复用其源码。下载保留各平台 LICENSE、README（包含构建/源码说明），二者亦校验 SHA-256。许可依实际构建的 LGPL/GPL 声明，不将静态构建统一描述为 MIT。资产来源及校验值见 `python-engine/runtime_assets.py`。
 - Deno：采用官方 [denoland/deno v2.9.7](https://github.com/denoland/deno/releases/tag/v2.9.7)，按三目标下载 zip，仅提取 deno/deno.exe；固定 Release 资产 digest 和大小。安装时保留同 tag 的 LICENSE.md（MIT，原作者声明），同样固定 SHA-256；SOURCE.txt 记录下载 URL。
 - 下载源只有上述固定 GitHub Release/官方源码地址，无执行远程安装脚本、镜像降级或 PATH 改写。新增工具版本升级须重新核验产物哈希、许可、平台实际执行和本项目媒体接入，不能只更改版本文案。
 
@@ -170,3 +170,7 @@ The material filter uses six pinned SVG paths from [Simple Icons](https://github
 Windows 桌面将已由 Tauri 使用并锁定的 `webview2-com 0.39.1`（MIT，来源 [wravery/webview2-rs](https://github.com/wravery/webview2-rs)）和 `windows 0.62.2`（MIT OR Apache-2.0，来源 [microsoft/windows-rs](https://github.com/microsoft/windows-rs)）作为 Windows/desktop 可选直接依赖。没有新增解析到的包或升级版本；核心/probe 与其他系统不引入此适配。
 
 原生调用流程使用异步读取和原对象删除，依据 [Microsoft CookieManager API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2cookiemanager) 和 [WebView2 线程约束](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model) 为本项目实现。所有 COM 调用在所属 UI 线程，删除保留原生域名/路径并回读确认；不上送或记录真实 Cookie。升级 Tauri/Wry/WebView2 相关依赖时运行 [原生回归](../docs/2026-11-29-windows-session-cleanup-validation.md)，不能仅凭单元谓词测试或编译证明清理成功。
+
+## 关键帧 PNG 校验
+
+WB-304 直接复用锁文件已有的 [image-rs/png 0.18.1](https://github.com/image-rs/image-png)，在现有 8 MiB / 1280 像素边界内验证 PNG 能实际解码并读至文件结束，避免只凭签名接收截断图片。`png = "0.18"` 沿用现有解析版本，不升级其他依赖；PNG 及其依赖许可全文见 `keyframes-licenses.txt`，随安装包放入 `licenses/keyframes-licenses.txt`。源码未复制，上游 Apache-2.0 / MIT 许可适配本项目。抽帧仍调用已有 FFmpeg，不分发新的媒体工具。

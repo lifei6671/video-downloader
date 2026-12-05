@@ -9,6 +9,9 @@
 目标技术栈：**Tauri 2 + React + TypeScript + Rust 应用核心 + Python/yt-dlp + DTK sidecar + SQLite**。界面名称“映取”，视觉与交互以 `DESIGN.md` 为准。
 
 抖音在未启用 Cookie 或内置登录、使用自动或 yt-dlp 引擎时，先由独立匿名隐藏 WebView 读取公开视频详情，再交给 yt-dlp 解析格式与下载；已启用认证、DTK、图集和作者批量沿用原有路径，见[匿名抖音解析](douyin-public-webview.md)。TikTok 默认由 yt-dlp 解析视频、DTK 底层切片解析图集。小红书的单视频和图集使用 yt-dlp 适配。B 站视频使用固定 yt-dlp 提取器，支持单分 P、音视频无转码合并、手动 Cookie 与内置登录后自动保存，见[B 站接入说明](bilibili-integration.md)。表单允许选择适用引擎，失败时保持所选引擎。yt-dlp 承担共用详情/媒体请求及 HTTP 下载；Rust 负责任务管理与文件最终提交。DTK 仅使用已固定的底层切片。
+现有工作台与知识库界面已收敛为个人本地素材库，下载后由用户主动收藏。MCP 通过桌面进程的[仅本机 Streamable HTTP](mcp-streamable-http.md)提供检索、文本、视听取样和受控写回，默认关闭，授权由当前桌面开关控制；不再提供命令启动。独立资产、分类文案、来源链、历史迁移和备份恢复仍复用既有库，当前实现与验收见[素材库记录](material-library-validation.md)及[HTTP MCP 记录](mcp-http-validation.md)。以下下载器契约继续作为现有功能基线。
+
+默认视频由 yt-dlp 解析、图集由 DTK 底层切片解析，表单允许明确选择引擎；自动选择按作品类型决定，失败不切换引擎。yt-dlp 承担共用详情/媒体请求及 HTTP 下载；Rust 只管理任务与文件最终提交，不接收签名媒体 URL 发起另一条 HTTP 链路。DTK 不包含上游 UI、服务端、身份池或浏览器服务。
 
 | 能力 | 首版行为 |
 | --- | --- |
@@ -23,7 +26,7 @@
 | 持久化 | 重启恢复任务记录与已完成列表，已提交的中断下载按原队列自动重新开始 |
 | 分发 | Windows 11 x64 优先，随后 macOS Intel / Apple Silicon；用户无需安装 Python |
 
-不做作者批量采集、评论、平台内容搜索、直播、身份池、游客身份池、云同步、开放 API 或 MCP。不提供暂停、断点续传、退出后后台下载、自动重试或转码。历史列表搜索不等于平台内容搜索。
+不做评论、平台内容搜索、直播、身份池、自动游客身份或通用开放 API。MCP 仅提供上述本机素材访问，不扩展为通用或远程服务。下载不提供暂停、断点续传、退出后后台下载、自动重试或转码。历史列表搜索不等于平台内容搜索。
 
 图集每张优先平台明确提供的原图，缺原图或原图 HTTP 404/410 时使用高清；其他网络、身份、风控错误不降级。保留原响应格式，不转码，实际来源逐张展示。抖音/TikTok 仍选择单文件直接 HTTP(S) 格式。YouTube 由 yt-dlp 解析单视频，支持兼容容器的分离音视频 HTTP(S) 规格，使用本机 FFmpeg stream copy 合并，不转码。仅分段流且无直接下载规格时返回 `UNSUPPORTED_CONTENT`。YouTube 使用本机 Node.js 22+ / Deno 2.3+ 及锁定的 yt-dlp-ejs；FFmpeg 与 JS runtime 不随安装包分发；用户可在系统设置的运行依赖中按需下载到应用专属目录。抖音、小红书、TikTok、YouTube、B 站和微信视频号可在隔离的官方登录小窗建立会话，也可手动保存 Cookie。平台设置只启用一种来源，清除生效凭据后恢复匿名访问。YouTube 登录允许必要的 Google 账号跳转，返回 YouTube 后仅保存该站会话并绑定浏览器身份；手动 Cookie 页保留系统浏览器入口。工具检测和验收见 [YouTube 说明](youtube-validation.md)。
 
@@ -105,7 +108,7 @@ flowchart TD
 
 ## 5. 协议与进程生命周期
 
-当前为 **协议 v3**，引擎 0.5.0。Rust 与 sidecar 同步升级，不兼容旧 v1/v2，不增加旧协议 fallback。DTK 版本及 commit 以 vendor manifest 为准。
+当前为 **协议 v3**，引擎 0.18.5。Rust 与 sidecar 同步升级，不兼容旧 v1/v2，不增加旧协议 fallback。DTK 版本及 commit 以 vendor manifest 为准。
 
 ### 5.1 进程模型
 
@@ -493,3 +496,40 @@ Rust 使用 reqwest（系统 TLS 与系统代理支持）读取固定静态清�
 Rust/Python 的媒体操作、原生 FFmpeg/FFprobe 与语音转录共用目录顺序。内部 JSONL 参数继续传 `runtime_directory`，另带可选的 `runtime_fallback_directories`；Python 在入口校验目录类型和绝对路径，缺失列表时沿用旧的单目录契约。安装与 Rust 回滚只使用当前主目录，旧目录只参与读取；模型选择优先当前目录已有选择，否则读取旧目录选择。位置选择不触碰 Cookie、平台代理、正式数据或系统 PATH。
 
 整库换机恢复时，依赖目录属于目标设备本机设置：恢复事务清除备份中的源设备路径，并写入目标设备当前的目录及旧目录列表。旧备份没有该设置表时先初始化；不因源设备是另一操作系统或另一应用标识而把无效路径带入启动流程。
+
+### 可追溯文案时间（WB-302）
+
+转录输入按媒体 PTS 零点生成 PCM16：保留 copyts，使用 aresample 的 first_pts=0 填补延迟 / 裁去负时间，不减掉容器起点。引擎 0.18.5 / 协议 v3 增加固定时间文件描述符，CPU SRT 和 CUDA VAD 提供语音段范围；Rust 校验后绑定文档 / 文件 / Source / 操作并事务保存。schema v4 和备份 writer v2、reader v1/v2 已接入，旧文案无时间，未增加同步 UI 或逐字对齐。Windows 与两种 macOS 边界见 [段落契约](transcript-segments.md)及对应实施记录。
+
+
+### 片段收藏与范围播放（WB-303）
+
+schema v5 的收藏固定文件 ID / Source 及可选文案 ID / version / 原句，不产生裁剪文件。四项 Tauri 命令复用 Core，HTML 视频播放器根据实际 seek 落点和动态 duration / seekable 检查完整范围，不能用转录长度替代可播放范围。备份 writer v3 / reader v1、v2、v3 保留绑定；历史源在恢复及再次备份时保持共同身份。Windows / macOS 边界、界面和错误语义见[片段契约](asset-clips.md)。同步阅读、关键帧及 MCP 片段能力仍按后续任务交付。
+
+## WB-304 关键帧资源
+
+当前 engine 0.17.0 / JSONL v3，Core 使用现有 worker / PythonBridge 管理 `extract_keyframes`，Tauri 启动命令异步执行，退出和取消等待实际进程树回收。schema v6 保存 Source 绑定的 PNG BLOB 和可追溯采样时间；逻辑包 v4 保留图片，兼容读取 v1～v4。界面提供当前位置取帧、片段 3 / 5 / 9 帧采样、预览 / 删除及来源状态。细节见[关键帧契约](asset-keyframes.md)，Windows 证据见[第二十二批记录](workbench-knowledge-base-validation.md#第二十二批wb-304-关键帧提取与资源管理)；两种 macOS 继续待验收。
+
+## WB-305 视频与文案同步阅读
+
+前端通过现有文档 timing 与播放器本地事件实现段落跳转、当前段跟随、自动滚动开关、局部键盘和连续段落选取；片段预填后调用现有 Core 服务保存。文件 ID / Source 不匹配时禁用同步但保留全文，语音段精度不变。没有后端、协议、模型、schema 或备份格式变化。细节见[同步阅读契约](transcript-sync-reading.md)，Windows 验证见[第二十三批](workbench-knowledge-base-validation.md#第二十三批wb-305-视频与文案同步阅读)；两种 macOS 继续待办。
+
+## WB-306 结构化文案与制作观察
+
+schema v7 以 `note_analyses` 关联原笔记，保留六字段文案拆解、四维度制作观察、原片段 / 图片引用及人工修订标识；正文投影与结构在同一事务提交。创建来源 / 模型不可改，AI 手动录入有明确界面，声音不能仅据图片。逻辑包 writer v5、reader v1～v5，迁移前一致性备份及恢复图校验沿用现有服务。两个 Tauri 命令通过 Core notes 事件接入，MCP 仍只读，engine / JSONL 不变。Windows 验收和 macOS 待办见[拆解契约](structured-analysis.md)及[第二十四批](workbench-knowledge-base-validation.md#第二十四批wb-306-结构化文案和制作手法拆解)。
+
+### 跨视频对比工作区（WB-307）
+
+知识库多选 2～4 个资产进入对照，原文首段 / 六字段结构 / 片段 / 制作拆解按资产隔离，空维度显示未知。比较笔记的每条结论固定来源 pin 和内容快照，保存时 Rust 校验身份与修订，旧记录仅修订结论而不改变来源。schema v8 / 逻辑包 v6 的兼容、恢复和 MCP 只读投影见[比较契约](video-comparison.md)，实际验证见工作台实施记录。
+
+### 研究专题（WB-308）
+
+研究专题在现有知识库组合视频 / 片段 / 笔记的引用，不复制或接管来源；成员增删 / 全排列排序和修订在单一 SQLite 事务保存。缺失 / 归档仍可见，移除仅解除关系。WB-308 交付时 schema v9 / writer v7 / reader v1～v7 的领域、桌面命令、迁移和恢复边界见[专题契约](research-topics.md)，此前各批 schema / 包版本属于历史交付时契约。
+
+### 自己的选题与草稿（WB-309）
+
+自己的标题、观点和正文独立存储，参考仅关联视频 / 片段 / 研究专题，不改写或复制来源；保存与引用同事务 CAS 提交。工作台、三类灵感入口和来源返回沿用现有导航保护及播放器。当前 schema v11 / writer v9 / reader v1～v9，详见[选题契约](ideas-and-drafts.md)。WB-310 已接入[六项受控 MCP 写入](mcp-write-tools.md)，独立授权默认关闭，保留 AI 来源及精确引用；引擎与 JSONL 协议不变。
+
+### WB-311 MCP 转录控制
+
+已接入 start_transcription / get_operation / cancel_operation，复用单转录 worker、当前文件操作摘要和实际进程回收；开始 / 取消受独立写权限控制，get只读。启动立即返回ID、取消running+cancel_requested表示仍在回收，断连 / 请求超时不取消后台工作。当前schema11 / writer9 / engine0.17.0 / JSONL v3不变，范围及Windows与macOS边界见[转录长操作](mcp-transcription-operations.md)。

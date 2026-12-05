@@ -25,6 +25,9 @@ from douyin import DouyinIE, video_id as douyin_video_id
 from local_tools import installed_tool, javascript_runtime
 import runtime_dependencies
 import local_cover
+import local_video
+import keyframes
+import audio_excerpt
 import transcription
 import author_profile
 import douyin_cover
@@ -508,6 +511,15 @@ def operate(method, params, emit):
         return
     try:
         runtime_dependencies.configure(params.get('runtime_directory'), params.get('runtime_fallback_directories'))
+        if method == 'get_audio_excerpt':
+            emit('audio_excerpt', **audio_excerpt.extract(params))
+            return
+        if method == 'extract_keyframes':
+            emit('keyframes_extracted', **keyframes.extract(params, emit))
+            return
+        if method == 'probe_local_video':
+            emit('local_video_probed', **local_video.probe(params))
+            return
         if method == 'transcribe_video':
             emit('transcribed', **transcription.transcribe(params, emit))
             return
@@ -528,6 +540,12 @@ def operate(method, params, emit):
             return
     except transcription.TranscriptionError as error:
         raise EngineError(str(error), 'transcription') from None
+    except keyframes.KeyframeError as error:
+        raise EngineError(str(error), 'keyframes') from None
+    except audio_excerpt.AudioError as error:
+        raise EngineError(str(error), 'audio') from None
+    except local_video.ProbeError as error:
+        raise EngineError(str(error), 'local_video') from None
     except runtime_dependencies.DependencyError as error:
         raise EngineError(str(error), 'dependencies') from None
     platform, url, short = parse_input(params.get('input'))

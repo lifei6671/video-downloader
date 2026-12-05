@@ -65,7 +65,7 @@ async page => {
     const first=page.locator('.download-workspace [data-task-id="upload"]');
     await first.focus();await page.keyboard.press('ArrowDown');
     check(await page.locator('.download-workspace [data-task-id="confirm"]').evaluate(n=>n===document.activeElement),'keyboard order differs from visual order');
-    await page.getByRole('button',{name:'素材库',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.getByRole('button',{name:'筛选素材',exact:true}).click();
     await page.getByRole('checkbox',{name:'仅显示同步中素材',exact:true}).check();
     await page.keyboard.press('Escape');

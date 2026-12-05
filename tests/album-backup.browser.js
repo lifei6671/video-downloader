@@ -8,7 +8,7 @@ async page => {
   for (const [width, height] of [[1440,900],[1280,800],[1024,680]]) {
     await page.setViewportSize({width,height});
     await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-backup');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     const trigger = page.getByRole('button',{name:'查看图集',exact:true});
     await trigger.click();
     const dialog = page.locator('.album-dialog'); await dialog.waitFor();
@@ -34,7 +34,7 @@ async page => {
   check(await dialog.locator('video').count()===0,'failed restore opened video');
   results.push('restore failure remains visible');
   await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-backup-task');
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   const feed=page.getByRole('button',{name:'切换为信息流',exact:true});
   if(await feed.count())await feed.click();
   await page.getByRole('button',{name:'重试下载',exact:true}).click();

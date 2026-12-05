@@ -43,7 +43,7 @@ async page=>{
     check((await location.textContent()).trim()===String.raw`F:\Albums\旅行`,'album directory was treated as a filename');
     await update({task:{path:null,status:'downloading'},video:{kind:'video'}});
     check((await value('位置').textContent()).includes('尚未保存')&&await value('位置').getByRole('button').count()===0,'pending item has a false location action');
-    await page.locator('.workspace-sidebar').getByRole('button',{name:'素材库',exact:true}).click();
+    await page.locator('.workspace-sidebar').getByRole('button',{name:'已下载',exact:true}).click();
     await page.locator('[data-asset-id=history-cloud]').click();
     await value('发布时间').getByText('2024年2月29日',{exact:true}).waitFor();
     check((await value('位置').textContent()).trim()==='仅远端','remote-only location is misleading');

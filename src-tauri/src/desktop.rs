@@ -128,6 +128,68 @@ async fn telegram_storage_channels(
         .await
         .map_err(|e| e.to_string())
 }
+#[tauri::command]
+async fn get_mcp_connection(
+    core: State<'_, AppCore>,
+) -> Result<yingqu_core::mcp_connection::ConnectionInfo, String> {
+    Ok(yingqu_core::mcp_connection::connection_info(core.mcp_service_status().await, core.mcp_write_enabled()))
+}
+
+#[tauri::command]
+async fn set_mcp_write_enabled(core: State<'_, AppCore>, enabled: bool) -> Result<yingqu_core::mcp_connection::ConnectionInfo, String> {
+    core.set_mcp_write_enabled(enabled).await.map_err(error)?;
+    get_mcp_connection(core).await
+}
+#[tauri::command]
+async fn set_mcp_service_enabled(
+    core: State<'_, AppCore>,
+    enabled: bool,
+) -> Result<yingqu_core::mcp_connection::ConnectionInfo, String> {
+    core.inner().set_mcp_service_enabled(enabled).await.map_err(error)?;
+    get_mcp_connection(core).await
+}
+#[tauri::command]
+async fn copy_mcp_connection_url(
+    app: tauri::AppHandle,
+    core: State<'_, AppCore>,
+) -> Result<(), String> {
+    let info = get_mcp_connection(core).await?;
+    app.clipboard().write_text(info.url().map_err(error)?).map_err(|_| "CLIPBOARD_WRITE_FAILED".into())
+}
+mod library_commands;
+mod library_transfer_commands;
+#[tauri::command]
+async fn import_library_video(app: tauri::AppHandle, core: State<'_, AppCore>) -> Result<Option<yingqu_core::library::ImportedVideo>, String> {
+    let (tx,rx)=tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("导入视频").add_filter("视频文件", &["mp4","mov","mkv","webm"]).pick_file(move |file| { let _=tx.send(file); });
+    let Some(file)=rx.await.map_err(|_|"IO_ERROR")? else { return Ok(None); };
+    let path=file.into_path().map_err(|_|"IO_ERROR")?;
+    core.import_local_video(path).await.map(Some).map_err(error)
+}
+#[tauri::command]
+async fn cancel_library_import(core: State<'_, AppCore>) -> Result<(), String> {
+    core.cancel_local_import().await;
+    Ok(())
+}
+#[tauri::command]
+async fn relink_library_file(app: tauri::AppHandle,core:State<'_,AppCore>,asset_id:String,file_id:String)->Result<Option<yingqu_core::library::ImportedVideo>,String> {
+    let (tx,rx)=tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("重新关联视频").add_filter("视频文件", &["mp4","mov","mkv","webm"]).pick_file(move |file| {let _=tx.send(file);});
+    let Some(file)=rx.await.map_err(|_|"IO_ERROR")? else {return Ok(None);};
+    core.relink_local_video(asset_id,file_id,file.into_path().map_err(|_|"IO_ERROR")?).await.map(Some).map_err(error)
+}
+#[tauri::command(async)]
+fn get_library_asset_transcript(core: State<AppCore>, asset_id: String, file_id: String) -> Result<Option<yingqu_core::desktop_core::transcription::Snapshot>,String> {
+    core.file_transcript(&asset_id,&file_id).map_err(error)
+}
+#[tauri::command]
+async fn start_library_asset_transcription(core: State<'_, AppCore>, asset_id: String, file_id: String, force: Option<bool>) -> Result<yingqu_core::desktop_core::transcription::Snapshot,String> {
+    core.start_asset_transcription(&asset_id,&file_id,force.unwrap_or(false)).map_err(error)
+}
+#[tauri::command]
+async fn cancel_library_asset_transcription(core: State<'_, AppCore>, file_id: String, operation_id: String) -> Result<(),String> {
+    core.cancel_file_transcription(&file_id,&operation_id).await.map_err(error)
+}
 fn error(error: anyhow::Error) -> String {
     error
         .to_string()
@@ -249,7 +311,7 @@ async fn export_asset_transcript(
         return Ok(None);
     };
     let path = file.into_path().map_err(|_| "IO_ERROR")?;
-    yingqu_core::desktop_core::transcription::export_text(&text.text, source.as_deref(), &path)
+    yingqu_core::desktop_core::transcription::export_legacy_text(&text.text, source.as_deref(), &path)
         .map_err(error)?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }
@@ -1417,6 +1479,10 @@ fn initialize_desktop(app: &tauri::AppHandle) -> anyhow::Result<(AppCore, Arc<Up
                     serde_json::json!({ "id": id, "space_id": space_id }),
                 );
             }
+            TaskEvent::AssetTranscription(snapshot) => { let _ = handle.emit("asset_transcription_updated", snapshot); }
+            TaskEvent::Keyframes(snapshot) => { let _ = handle.emit("library_keyframes_updated", snapshot); }
+            TaskEvent::LibraryTransfer(snapshot) => { let _ = handle.emit("library_transfer_updated", snapshot); }
+            TaskEvent::LibraryChanged(change) => { let _ = handle.emit("library_changed", change); }
             TaskEvent::Transcription(snapshot) => {
                 let _ = handle.emit("transcription_updated", snapshot);
             }
@@ -1522,7 +1588,18 @@ fn request_exit(app: &tauri::AppHandle) {
 }
 
 fn main() {
-    tauri::Builder::default()
+    run(tauri::Builder::default(), context());
+}
+
+// Share one macro expansion with the isolated acceptance entry point. On macOS
+// each expansion embeds an Info.plist symbol, so two expansions cannot link.
+pub fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
+pub(crate) fn run(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri::Wry>) {
+    builder
+        .manage(AtomicBool::new(false))
         .manage(DesktopLifecycle::default())
         .manage(platform_login::Login::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1659,6 +1736,78 @@ fn main() {
             get_backup_conflict,
             resolve_backup_conflict,
             export_backup_local_data,
+            get_mcp_connection,
+            set_mcp_service_enabled,
+            set_mcp_write_enabled,
+            copy_mcp_connection_url,
+            library_commands::search_library_assets,
+            library_commands::get_workbench,
+            library_transfer_commands::get_library_backup_info,
+            library_transfer_commands::get_library_transfer,
+            library_transfer_commands::start_library_backup,
+            library_transfer_commands::start_library_restore,
+            library_transfer_commands::cancel_library_transfer,
+            library_transfer_commands::export_library_content,
+            library_commands::record_library_visit,
+            library_commands::get_library_asset,
+            library_commands::archive_library_asset,
+            library_commands::get_task_collection_states,
+            library_commands::set_task_collected,
+            library_commands::list_library_categories,
+            library_commands::create_library_category,
+            library_commands::update_library_category,
+            library_commands::delete_library_category,
+            library_commands::set_library_categories,
+            library_commands::list_library_tags,
+            library_commands::create_library_tag,
+            library_commands::rename_library_tag,
+            library_commands::delete_library_tag,
+            library_commands::set_library_tags,
+            library_commands::list_library_documents,
+            library_commands::list_library_keyframes,
+            library_commands::get_library_keyframe_image,
+            library_commands::delete_library_keyframe,
+            library_commands::get_library_keyframe_operation,
+            library_commands::start_library_keyframes,
+            library_commands::cancel_library_keyframes,
+            library_commands::list_library_clips,
+            library_commands::create_library_clip,
+            library_commands::delete_library_clip,
+            library_commands::prepare_library_clip,
+            library_commands::get_library_document,
+            library_commands::save_library_document,
+            library_commands::list_library_ideas,
+            library_commands::get_library_idea,
+            library_commands::prepare_library_idea_reference,
+            library_commands::create_library_idea,
+            library_commands::edit_library_idea,
+            library_commands::list_library_topics,
+            library_commands::get_library_topic,
+            library_commands::create_library_topic,
+            library_commands::edit_library_topic,
+            library_commands::add_library_topic_member,
+            library_commands::remove_library_topic_member,
+            library_commands::reorder_library_topic_members,
+            library_commands::list_library_notes,
+            library_commands::get_library_note,
+            library_commands::create_library_note,
+            library_commands::get_library_comparison_source,
+            library_commands::create_library_comparison,
+            library_commands::edit_library_comparison,
+            library_commands::create_library_analysis,
+            library_commands::edit_library_analysis,
+            library_commands::edit_library_note,
+            library_commands::get_library_cover,
+            library_commands::prepare_library_playback,
+            library_commands::reveal_library_file,
+            library_commands::open_library_file,
+            library_commands::export_library_document,
+            import_library_video,
+            cancel_library_import,
+            relink_library_file,
+            get_library_asset_transcript,
+            start_library_asset_transcription,
+            cancel_library_asset_transcription,
             list_video_transcripts,
             get_video_transcript,
             start_video_transcription,
@@ -1722,7 +1871,7 @@ fn main() {
             install_runtime_dependency,
             cancel_runtime_dependency
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("无法启动映取")
         .run(|app, event| match event {
             tauri::RunEvent::WindowEvent {
@@ -1759,6 +1908,15 @@ fn main() {
             tauri::RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
                 api.prevent_exit();
                 request_exit(app);
+            }
+            // Cocoa's native Quit / Cmd-Q emits Exit without ExitRequested.
+            // Finish the same cleanup before the native termination returns.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Exit if !app.state::<AtomicBool>().swap(true, Ordering::SeqCst) => {
+                tauri::async_runtime::block_on(async {
+                    app.state::<Arc<UpdateDownloads>>().shutdown().await;
+                    app.state::<AppCore>().shutdown().await;
+                });
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => show_main_window(app),

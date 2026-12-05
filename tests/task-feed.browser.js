@@ -12,7 +12,7 @@ async page => {
   const load=async scenario=>{
     await page.evaluate(()=>localStorage.removeItem('yingqu.task-view'));
     await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await list().waitFor();
   };
   const results=[];
@@ -194,8 +194,8 @@ async page => {
     check(await list().getAttribute('data-view')==='list' && Math.abs((await row('visual-3').boundingBox()).height-80)<1,'list did not restore');
     await search.fill('no-matches-fixture');await page.getByText('没有匹配的下载任务',{exact:true}).waitFor();
     await toggle(true).click();check(await toggle(false).isVisible(),'empty state lost view switch');
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     check(await list().getAttribute('data-view')==='feed','navigation lost current session view');
     results.push(width+': default/toggle/identity/order/grid/covers/hover/translucency/smooth and reduced motion/progress/errors/details/play/menu/fixed toolbar/filters/empty/navigation');
   }
@@ -214,7 +214,7 @@ async page => {
   check(await ready.locator('.task-row-footer').count()===0,'author-ready retained footer');
   check(await ready.getByRole('button',{name:'下载视频',exact:true}).evaluate(node=>{const inner=node.getBoundingClientRect(),cover=node.closest('[data-task-id]').querySelector('.task-row-cover').getBoundingClientRect();return Math.abs(inner.right-cover.right+8)<1 && Math.abs(inner.top-cover.top-8)<1}),'author-ready download is not in the corner');
   results.push('author results and ready actions retain behavior');
-  await page.reload();await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.reload();await page.getByRole('button',{name:'已下载',exact:true}).click();
   check(await list().getAttribute('data-view')==='feed','new application session did not restore saved feed preference');
   results.push('new session restores saved feed view');
   return {passed:results.length,cases:results};

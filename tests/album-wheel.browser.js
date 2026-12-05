@@ -13,7 +13,7 @@ async page => {
   const idle = () => page.waitForTimeout(450);
   const open = async scenario => {
     await page.goto(base + '/tests/fixtures/background-download.html?scenario=' + scenario);
-    await page.getByRole('button', { name: '下载任务', exact: true }).click();
+    await page.getByRole('button', { name: '已下载', exact: true }).click();
     await page.getByRole('textbox', { name: '搜索作品标题或作者' }).fill('图集');
     await page.locator('[data-task-id="visual-0"]').getByRole('button', { name: '查看图集', exact: true }).click();
     await dialog().waitFor();
@@ -150,7 +150,7 @@ async page => {
   for (const [width, height, feed] of [[1440, 900, false], [1280, 800, true], [1024, 680, false]]) {
     await page.setViewportSize({ width, height });
     await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-media-wheel');
-    await page.getByRole('button', { name: '下载任务', exact: true }).click();
+    await page.getByRole('button', { name: '已下载', exact: true }).click();
     await page.getByRole('textbox', { name: '搜索作品标题或作者' }).fill('连播');
     const remote = page.locator('[data-asset-id="wheel-cloud"]');
     await remote.waitFor();

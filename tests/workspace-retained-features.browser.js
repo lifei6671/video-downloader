@@ -25,7 +25,7 @@ async page=>{
  const text=await formats.innerText();
  for(const part of ['MP4','WEBM','H264','VP9','30 fps','60 fps','4.00 Mbps','6.00 Mbps','需合并'])check(text.includes(part),'candidate format distinction lost: '+part);
  await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
- await page.getByRole('button',{name:'素材库',exact:true}).click();
+ await page.getByRole('button',{name:'已下载',exact:true}).click();
  await page.locator('[data-task-id="visual-6"] .task-row-title').click();
  const preview=detail.locator('.inspector-preview.is-album');
  await preview.getByRole('button',{name:'查看第 2 张图片',exact:true}).click();

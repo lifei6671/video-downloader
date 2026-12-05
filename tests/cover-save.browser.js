@@ -6,7 +6,7 @@ async page => {
   const menu=page.getByRole('menu',{name:'封面操作',exact:true});
   const save=menu.getByRole('menuitem',{name:'保存封面',exact:true});
   const trigger=id=>page.locator('[data-slot="card"]').filter({has:page.getByText(id+' cover',{exact:true})}).locator('[data-cover-context-menu]');
-  const load=async()=>{await page.goto(base+'/tests/fixtures/cover-save.html');await page.getByRole('button',{name:'下载任务',exact:true}).click();await page.waitForFunction(()=>[...document.querySelectorAll('[data-cover-context-menu] img')].length===6)};
+  const load=async()=>{await page.goto(base+'/tests/fixtures/cover-save.html');await page.getByRole('button',{name:'已下载',exact:true}).click();await page.waitForFunction(()=>[...document.querySelectorAll('[data-cover-context-menu] img')].length===6)};
   const open=async id=>{await trigger(id).click({button:'right',force:true});await menu.waitFor()};
   const results=[];
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) {

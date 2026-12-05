@@ -7,7 +7,7 @@ async page => {
   for (const [width, height] of [[1440, 900], [1280, 800], [1024, 680]]) {
     await page.setViewportSize({ width, height });
     await page.goto(base + '/tests/fixtures/task-platforms.html?empty=telegram');
-    await page.getByRole('button', { name: '下载任务', exact: true }).click();
+    await page.getByRole('button', { name: '已下载', exact: true }).click();
     const platforms = page.getByRole('tablist', { name: '按平台筛选下载任务' });
     await platforms.getByRole('tab', { name: 'Telegram', exact: true }).click();
     await page.getByText('该平台暂无下载任务', { exact: true }).waitFor();
@@ -18,7 +18,7 @@ async page => {
     check(await empty.evaluate(n => ['Top', 'Right', 'Bottom', 'Left'].every(side => getComputedStyle(n)['border' + side + 'Width'] === '0px') && getComputedStyle(n).boxShadow === 'none'), 'empty state has card border or shadow');
     check(!await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), 'horizontal overflow');
     await page.screenshot({ path: `output/task-ui-v5/empty-${width}.png` });
-    await page.getByRole('button', { name: '下载作品', exact: true }).click();
+    await page.getByRole('button', { name: '下载', exact: true }).click();
     await page.evaluate(async () => {
       const { api } = await import('/src/api');
       api.resolve = async () => { window.unexpectedResolve = true; throw Error('empty input reached IPC'); };

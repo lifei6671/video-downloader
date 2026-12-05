@@ -10,7 +10,7 @@ async page => {
       await page.getByRole('button',{name:'后台下载',exact:true}).click();
       await page.evaluate(()=>window.backgroundTest.completeCached('original'));
     }
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     const cover=page.getByRole('img',{name:'作品封面',exact:true});
     await cover.waitFor();
     await cover.evaluate(image=>image.decode());

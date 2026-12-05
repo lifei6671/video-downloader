@@ -6,7 +6,8 @@ publish = false
 default-run = "yingqu"
 
 [features]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-clipboard-manager", "dep:tauri-plugin-autostart", "dep:webview2-com", "dep:windows"]
+mcp = ["dep:rmcp", "dep:percent-encoding", "dep:axum", "dep:tokio-util"]
+desktop = ["mcp", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-opener", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-clipboard-manager", "dep:tauri-plugin-autostart", "dep:webview2-com", "dep:windows"]
 probe = []
 
 [build-dependencies]
@@ -28,6 +29,10 @@ grammers-client = { version = "0.11.0", default-features = false, features = ["p
 grammers-session = { version = "0.11.0", default-features = false, features = ["serde"] }
 aws-sdk-s3 = { version = "1.156", default-features = false, features = ["rt-tokio", "rustls", "default-https-client"] }
 http-body-util = "0.1"
+rmcp = { version = "=3.8.0", optional = true, default-features = false, features = ["server", "macros", "transport-streamable-http-server", "transport-streamable-http-server-session"] }
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "tokio"] }
+tokio-util = { version = "0.7", optional = true, features = ["rt"] }
+percent-encoding = { version = "2", optional = true }
 chrono = "0.4.45"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -42,6 +47,7 @@ rusqlite = { version = "0.38", features = ["bundled", "backup"] }
 uuid = { version = "1", features = ["v4"] }
 url = "2"
 sha2 = "0.10"
+png = "0.18"
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
 tauri = { version = "2", optional = true, features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-dialog = { version = "2", optional = true }
@@ -64,6 +70,15 @@ required-features = ["desktop"]
 name = "douyin-page-probe"
 path = "src/douyin_page_probe.rs"
 required-features = ["desktop", "probe"]
+[[example]]
+name = "mcp-ipc-fixture"
+path = "examples/mcp-ipc-fixture.rs"
+required-features = ["mcp"]
+
+[[example]]
+name = "p1a-acceptance"
+path = "examples/p1a_acceptance.rs"
+required-features = ["desktop"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -71,7 +86,7 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 webview2-com = { version = "0.39", optional = true }
 windows = { version = "0.62", optional = true, features = ["Win32_Foundation"] }
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_Security"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading", "Win32_Security", "Win32_Security_Authorization"] }
 
 [patch.crates-io]
 grammers-mtsender = { path = "../vendor/grammers-mtsender" }

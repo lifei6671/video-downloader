@@ -7,7 +7,7 @@ async page => {
   const stored=()=>page.evaluate(()=>window.filenameSettingsTest.snapshot().max_downloads);
   const calls=()=>page.evaluate(()=>window.filenameSettingsTest.concurrencyCalls.length);
   const open=async()=>{
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await page.getByRole('button',{name:'下载设置',exact:true}).click();
     await slider().waitFor();
   };

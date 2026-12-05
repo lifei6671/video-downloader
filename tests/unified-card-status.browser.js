@@ -13,7 +13,7 @@ async page => {
   const load=async(mode='')=>{
     await page.evaluate(()=>localStorage.setItem('yingqu.task-view','feed'));
     await page.goto(`${base}/tests/fixtures/background-download.html?scenario=unified-card-status${mode?'-'+mode:''}`);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await waitLabel('pending',mode==='off'?'已完成':'待备份');
   };
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){

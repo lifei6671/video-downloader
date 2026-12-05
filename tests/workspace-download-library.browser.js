@@ -26,7 +26,7 @@ async page=>{
     check(await search().evaluate(el=>el===document.activeElement),'Ctrl+F missed current download search');
     await first.locator('.task-row-title').click();
     const actions=detail().locator('.inspector-download-actions');
-    const boxes=await Promise.all(['在素材库查看','打开文件夹','更多操作'].map(name=>actions.getByRole('button',{name,exact:true}).boundingBox()));
+    const boxes=await Promise.all(['在已下载查看','打开文件夹','更多操作'].map(name=>actions.getByRole('button',{name,exact:true}).boundingBox()));
     check(boxes.every(box=>box&&Math.abs(box.y-boxes[0].y)<1),'completed inspector actions wrapped');
     check(await actions.evaluate(el=>el.scrollWidth<=el.clientWidth),'completed inspector actions overflow');
     await actions.getByRole('button',{name:'更多操作',exact:true}).click();
@@ -36,7 +36,7 @@ async page=>{
     await closeSheet();
     await page.screenshot({path:'.local/ui-final-pass/verified-download-'+width+'.png'});
 
-    await nav('素材库').click();
+    await nav('已下载').click();
     await search().fill('__no_matching_material__');
     check(/^0 \/ \d+ 项$/.test(await page.locator('.header-total').innerText()),'filtered material count is not actual matches / total');
     await page.getByRole('button',{name:'清除筛选和搜索',exact:true}).click();
@@ -128,7 +128,7 @@ async page=>{
   await page.evaluate(()=>{const task=window.backgroundTest.snapshot()[0];window.backgroundTest.emit({...task,revision:4,status:'canceled',video:null,canceling:false,download_requested:true});});
   await detail().locator('.download-steps [data-result=canceled]').waitFor();
   await closeSheet();
-  await load('visual-media-wheel');await nav('素材库').click();
+  await load('visual-media-wheel');await nav('已下载').click();
   if(await page.getByRole('button',{name:'切换为卡片',exact:true}).count())await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
   const remote=page.locator('.library-workspace [data-asset-id="wheel-cloud"]');
   await remote.locator('.task-thumbnail-caption').waitFor();
@@ -140,7 +140,7 @@ async page=>{
   await remote.focus();await page.keyboard.press('ArrowLeft');
   check(await page.locator('.library-workspace .task-row').nth(index-1).getAttribute('data-selected')==='true','mixed local/remote grid keyboard selection stuck on remote material');
   await closeSheet();
-  await load('empty');await nav('素材库').click();
+  await load('empty');await nav('已下载').click();
   await page.getByRole('button',{name:'去下载',exact:true}).click();
   await page.waitForFunction(()=>document.activeElement?.id==='video-input');
   await page.screenshot({path:'.local/ui-final-pass/verified-empty.png'});

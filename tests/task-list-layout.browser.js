@@ -10,7 +10,7 @@ async page => {
   const load = async scenario => {
     await page.goto(`${base}/tests/fixtures/background-download.html?scenario=${scenario}`);
     await page.waitForFunction(() => window.backgroundTest?.loaded);
-    await page.getByRole('button', {name:'下载任务', exact:true}).click();
+    await page.getByRole('button', {name:'已下载', exact:true}).click();
     await page.getByRole('list', {name:'媒体任务列表'}).waitFor();
     await row(3).locator('.media-cover-image').evaluate(image => image.decode());
   };

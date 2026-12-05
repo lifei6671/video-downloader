@@ -36,7 +36,7 @@ async page => {
     for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) {
       await p.setViewportSize({width,height});
       await p.goto(base+'/');
-      await p.getByRole('button',{name:'系统设置',exact:true}).click();
+      await p.getByRole('button',{name:'设置',exact:true}).click();
       await p.getByRole('button',{name:'远端备份',exact:true}).click();
       await note().first().waitFor();
       await p.getByText('隔离测试账号',{exact:true}).waitFor();

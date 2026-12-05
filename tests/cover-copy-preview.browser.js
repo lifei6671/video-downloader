@@ -7,7 +7,7 @@ async page => {
   const copy=menu.getByRole('menuitem',{name:'复制封面',exact:true});
   const dialog=page.getByRole('dialog',{name:'任务详情',exact:true});
   const trigger=id=>page.locator('[data-slot="card"]').filter({has:page.getByText(id+' cover',{exact:true})}).locator('[data-cover-context-menu]');
-  const load=async()=>{await page.goto(base+'/tests/fixtures/cover-save.html',{waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'下载任务',exact:true}).click();await page.waitForFunction(()=>[...document.querySelectorAll('[data-cover-context-menu] img')].filter(image=>image.complete&&image.naturalWidth).length===6)};
+  const load=async()=>{await page.goto(base+'/tests/fixtures/cover-save.html',{waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'已下载',exact:true}).click();await page.waitForFunction(()=>[...document.querySelectorAll('[data-cover-context-menu] img')].filter(image=>image.complete&&image.naturalWidth).length===6)};
   const open=async id=>{await trigger(id).click({button:'right',force:true});await menu.waitFor();check(await dialog.count()===0,'right click opened the preview')};
   const results=[];
   for(const id of ['douyin','tiktok','youtube','telegram','legacy','album']) {

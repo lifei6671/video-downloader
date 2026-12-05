@@ -8,9 +8,9 @@ async page => {
   for (const [width, height] of [[1440,900], [1280,800], [1024,680]]) {
     await page.setViewportSize({width, height});
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
-    await page.getByRole('button', {name:'下载任务', exact:true}).click();
+    await page.getByRole('button', {name:'已下载', exact:true}).click();
     await row(3).waitFor();
-    check(await page.getByRole('heading', {name:'下载任务', exact:true}).isVisible(), 'visible page title lost');
+    check(await page.getByRole('heading', {name:'已下载', exact:true}).isVisible(), 'visible page title lost');
     check((await row(2).boundingBox()).height===84, 'queued row height');
     const info = await row(3).evaluate(n=>{
       const title=n.querySelector('.task-row-heading').getBoundingClientRect();
@@ -29,7 +29,7 @@ async page => {
     await page.waitForFunction(()=>document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')==='75');
     await page.getByRole('button', {name:'关于软件', exact:true}).click();
     await page.evaluate(()=>window.backgroundTest.complete('visual-1'));
-    await page.getByRole('button', {name:'下载任务', exact:true}).click();
+    await page.getByRole('button', {name:'已下载', exact:true}).click();
     check(await row(1).count()===0, 'completed event still shown in downloading filter');
     await choose('已完成');
     await row(1).getByRole('button', {name:'播放视频', exact:true}).waitFor();

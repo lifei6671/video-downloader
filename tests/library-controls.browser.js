@@ -37,7 +37,7 @@ async page => {
     await filter.getByRole('button',{name:'重置筛选',exact:true}).click();
     await filter.getByRole('button',{name:'关闭筛选',exact:true}).click();
     await page.waitForFunction(n=>document.querySelectorAll('.download-workspace [data-task-id]').length===n,count);
-    await nav('素材库').click();
+    await nav('已下载').click();
     if(await page.getByRole('button',{name:'切换为列表',exact:true}).count())await page.getByRole('button',{name:'切换为列表',exact:true}).click();
     const library=page.locator('.library-workspace [data-task-id]');
     const total=await library.count();
@@ -45,33 +45,33 @@ async page => {
     const target=library.nth(1),id=await target.getAttribute('data-task-id');
     await target.click({button:'right'});
     check(await page.locator('.library-workspace [data-task-id][data-selected=true]').getAttribute('data-task-id')===selected,'right click selected another material');
-    await page.getByRole('menuitem',{name:'从素材库移除',exact:true}).click();
+    await page.getByRole('menuitem',{name:'从下载列表移除',exact:true}).click();
     await page.waitForFunction(id=>!document.querySelector(`.library-workspace [data-task-id="${id}"]`),id);
     check(await library.count()===total-1,'library count wrong after removal');
     await nav('下载').click();
     check(await page.locator(`.download-workspace [data-task-id="${id}"]`).count()===1,'library removal deleted download row');
     check(await page.evaluate(()=>window.backgroundTest.calls.every(c=>!['remove','delete','hide-asset'].includes(c.type))),'wrong destructive API called');
-    await page.reload();await page.waitForFunction(()=>window.backgroundTest.loaded);await nav('素材库').click();
+    await page.reload();await page.waitForFunction(()=>window.backgroundTest.loaded);await nav('已下载').click();
     check(await page.locator(`.library-workspace [data-task-id="${id}"]`).count()===0,'removed material returned after restart');
     await nav('下载').click();await page.getByRole('radio',{name:/^已完成/}).click();
     await page.locator(`.download-workspace [data-task-id="${id}"]`).click({button:'right'});
-    await page.getByRole('menuitem',{name:'在素材库查看',exact:true}).click();
+    await page.getByRole('menuitem',{name:'在已下载查看',exact:true}).click();
     await page.locator(`.library-workspace [data-task-id="${id}"]`).waitFor();
     check(await page.evaluate(key=>window.backgroundTest.calls.some(c=>c.type==='library-hidden'&&c.key===key&&c.hidden===false),`task:${id}`),'explicit library navigation did not restore visibility');
     await page.locator(`.library-workspace [data-task-id="${id}"]`).click({button:'right'});
     check(await page.getByRole('menuitem',{name:'从列表移除',exact:true}).count()===0,'library still offers download-history removal');
-    await page.getByRole('menuitem',{name:'从素材库移除',exact:true}).click();
+    await page.getByRole('menuitem',{name:'从下载列表移除',exact:true}).click();
     await page.waitForFunction(id=>!document.querySelector(`.library-workspace [data-task-id="${id}"]`),id);
 
     await page.evaluate(()=>{window.backgroundTest.failLibraryRemoval=true;});
     const failed=library.first(),failedId=await failed.getAttribute('data-task-id');
-    await failed.click({button:'right'});await page.getByRole('menuitem',{name:'从素材库移除',exact:true}).click();
+    await failed.click({button:'right'});await page.getByRole('menuitem',{name:'从下载列表移除',exact:true}).click();
     await page.getByText('操作失败',{exact:true}).waitFor();
     check(await page.locator(`.library-workspace [data-task-id="${failedId}"]`).count()===1,'failed removal hid material');
     await page.evaluate(()=>{window.backgroundTest.failLibraryRemoval=false;});
     await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
     const card=library.first(),cardId=await card.getAttribute('data-task-id');
-    await card.click({button:'right'});await page.getByRole('menuitem',{name:'从素材库移除',exact:true}).click();
+    await card.click({button:'right'});await page.getByRole('menuitem',{name:'从下载列表移除',exact:true}).click();
     await page.waitForFunction(id=>!document.querySelector(`.library-workspace [data-task-id="${id}"]`),cardId);
     await nav('关于软件').click();
     const links=page.locator('.project-support-link');
@@ -84,7 +84,7 @@ async page => {
     results.push({width,height,sharedFilter:true,facets:true,time:true,listRemoval:true,cardRemoval:true,historyRetained:true,persistent:true,explicitRestore:true,failureRetained:true,supportSpacing:true});
   }
 
-  await load('visual-list-library-controls');await nav('素材库').click();
+  await load('visual-list-library-controls');await nav('已下载').click();
   const toastTask=await page.evaluate(()=>{
     const task=window.backgroundTest.snapshot()[0];
     window.backgroundTest.emit({...task,revision:task.revision+1,status:'downloading',completed_at:null});
@@ -95,16 +95,16 @@ async page => {
   const completeToast=page.locator('[data-sonner-toast]').filter({hasText:'下载完成'});
   await completeToast.waitFor();
   await page.locator(`.library-workspace [data-task-id="${toastTask.id}"]`).click({button:'right'});
-  await page.getByRole('menuitem',{name:'从素材库移除',exact:true}).click();
+  await page.getByRole('menuitem',{name:'从下载列表移除',exact:true}).click();
   await page.waitForFunction(id=>!document.querySelector(`.library-workspace [data-task-id="${id}"]`),toastTask.id);
   await completeToast.getByRole('button',{name:'查看',exact:true}).click();
   await page.locator(`.library-workspace [data-task-id="${toastTask.id}"]`).waitFor();
   check(await page.evaluate(key=>window.backgroundTest.calls.some(c=>c.type==='library-hidden'&&c.key===key&&!c.hidden),`task:${toastTask.id}`),'old completion toast failed to restore hidden material');
-  await load('visual-media-wheel');await nav('素材库').click();
+  await load('visual-media-wheel');await nav('已下载').click();
   const remote=page.locator('.library-workspace [data-asset-id="wheel-cloud"]');
   await remote.waitFor();await remote.click({button:'right'});
-  await page.getByRole('menuitem',{name:'从素材库移除',exact:true}).click();await remote.waitFor({state:'hidden'});
-  await page.reload();await page.waitForFunction(()=>window.backgroundTest.loaded);await nav('素材库').click();
+  await page.getByRole('menuitem',{name:'从下载列表移除',exact:true}).click();await remote.waitFor({state:'hidden'});
+  await page.reload();await page.waitForFunction(()=>window.backgroundTest.loaded);await nav('已下载').click();
   check(await remote.count()===0,'remote material returned after restart');
   check(await page.evaluate(async()=>!!(await window.backgroundTest.api.backupAssets('wheel-space')).find(a=>a.asset_id==='wheel-cloud')),'remote backup was deleted');
   check(errors.length===0,errors.join('\n'));

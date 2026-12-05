@@ -6,7 +6,7 @@ async page => {
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) {
     await page.setViewportSize({width,height});
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list-completed');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     const row=page.locator('[data-task-id="visual-3"]');
     await row.locator('.media-cover-image').evaluate(n=>n.decode());
     await row.hover({position:{x:200,y:30}});
@@ -70,7 +70,7 @@ async page => {
   await page.emulateMedia({reducedMotion:'no-preference'});
   results.push('reduced motion disables menu animation');
   await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   await page.evaluate(()=>window.backgroundTest.progress({video:null,telegram_link:null,status:'parsing'}));
   const unavailable=page.locator('[data-task-id="visual-1"]').locator('..');
   await page.waitForFunction(()=>document.querySelector('[data-task-id="visual-1"]')?.parentElement.hasAttribute('data-disabled'));

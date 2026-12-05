@@ -11,7 +11,7 @@ async page => {
   const load=async()=>{
     await page.evaluate(()=>localStorage.setItem('yingqu.task-view','feed'));
     await page.goto(base+'/tests/fixtures/cover-save.html');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-media-cover] img')].filter(image=>image.complete&&image.naturalWidth).length===6);
   };
   const results=[];
@@ -54,7 +54,7 @@ async page => {
   await close();await page.evaluate(()=>window.coverSaveTest.releaseCopy());await page.getByText('封面已复制到剪贴板',{exact:true}).waitFor();
   results.push('video/album copy, unavailable covers, shared pending state');
   await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   check(await cover('visual-1').isDisabled(),'download cover became clickable');
   await open(cover('visual-1'));
   check(await menu().getByRole('menuitem',{name:'保存封面',exact:true}).isVisible(),'disabled download cover lost merged menu');

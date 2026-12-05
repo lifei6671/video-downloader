@@ -99,7 +99,7 @@ async page => {
     await inspect(detail.locator('.inspector-location'), '下载详情文件路径', {scroll: true, screenshot: width === 1024 ? 'download-path-1024' : undefined});
     await detail.getByRole('button', {name: '关闭详情', exact: true}).click();
     await detail.waitFor({state: 'hidden'});
-    await page.getByRole('button', {name: '素材库', exact: true}).click();
+    await page.getByRole('button', {name: '已下载', exact: true}).click();
     const listToggle = page.getByRole('button', {name: '切换为列表', exact: true});
     if (await listToggle.isVisible()) await listToggle.click();
     await inspect(row.locator('.task-row-title'), '素材库列表长标题', {scroll: true});

@@ -59,12 +59,12 @@ async page=>{
     const menuStyle=await menu.evaluate(el=>{const s=getComputedStyle(el);return{radius:s.borderRadius,shadow:s.boxShadow,blur:s.backdropFilter,z:Number(s.zIndex),box:el.getBoundingClientRect().toJSON()}});
     check(menuStyle.radius==='20px'&&menuStyle.shadow!=='none'&&menuStyle.blur.includes('blur'),'menu differs from reference surface');
     check(menuStyle.z>60&&menuStyle.box.top>=40&&menuStyle.box.bottom<=height,'menu collides with titlebar or viewport');
-    for(const name of ['在文件资源管理器中显示','在素材库查看','复制原链接','在浏览器中打开','播放视频','提取文案','从列表移除'])await page.getByRole('menuitem',{name,exact:true}).waitFor();
+    for(const name of ['在文件资源管理器中显示','在已下载查看','复制原链接','在浏览器中打开','播放视频','提取文案','从列表移除'])await page.getByRole('menuitem',{name,exact:true}).waitFor();
     await page.screenshot({path:'.local/ui-overlays/download-menu-'+width+'.png'});
     await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});check(await detail.count()===0,'right-click opened inspector');
     await page.waitForFunction(()=>document.activeElement?.classList.contains('task-context-target'));
     await rows.first().locator('.task-row-title').click();
-    await detail.getByRole('button',{name:'更多操作',exact:true}).click();await page.getByRole('menuitem',{name:'在素材库查看',exact:true}).click();
+    await detail.getByRole('button',{name:'更多操作',exact:true}).click();await page.getByRole('menuitem',{name:'在已下载查看',exact:true}).click();
     await page.locator('.library-workspace:visible').waitFor();await detail.waitFor();
     const library=await page.locator('.library-workspace .workspace-list-column').boundingBox(),main=await page.locator('.task-page-body').boundingBox();
     check(library.width>main.width-50,'library detail squeezed content');
@@ -82,7 +82,7 @@ async page=>{
     await toggle.hover();if(customTitlebar)check(await toggle.evaluate(el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'),'collapse button lacks hover feedback');
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-media-wheel');
     await page.waitForFunction(()=>window.backgroundTest.loaded);
-    await page.locator('.workspace-sidebar').getByRole('button',{name:'素材库',exact:true}).click();
+    await page.locator('.workspace-sidebar').getByRole('button',{name:'已下载',exact:true}).click();
     const local=page.locator('.library-workspace [data-task-id]').first();
     const remote=page.locator('.library-workspace [data-asset-id="wheel-cloud"]');
     await contextOnly(local.locator('..'));

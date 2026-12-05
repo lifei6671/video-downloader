@@ -25,7 +25,7 @@ async page => {
     check(await canceled.getByRole('button',{name:'重试',exact:true}).getAttribute('data-variant')==='ghost','retry style differs');
     await canceled.getByRole('button',{name:'删除下载任务',exact:true}).click();await canceled.waitFor({state:'detached'});
     check(await page.evaluate(()=>!window.backgroundTest.snapshot().some(task=>task.id.startsWith('action-'))),'discard left canceled history');
-    await nav('素材库').click();
+    await nav('已下载').click();
     if(await page.getByRole('button',{name:'切换为卡片',exact:true}).count())await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
     const movie=row('movie-local').locator('[data-media-cover="thumbnail"]');
     await movie.click();await detail().getByText('视频操作回归',{exact:true}).first().waitFor();
@@ -49,7 +49,7 @@ async page => {
     await detail().locator('.album-stage').dblclick();await page.locator('.album-dialog').waitFor();
     await page.keyboard.press('Escape');await page.locator('.album-dialog').waitFor({state:'detached'});
     const actions=detail().locator('.inspector-actions');
-    for(const name of ['从素材库移除','删除本地图集'])check(await actions.getByRole('button',{name,exact:true}).count()===1,'missing direct '+name);
+    for(const name of ['从下载列表移除','删除本地图集'])check(await actions.getByRole('button',{name,exact:true}).count()===1,'missing direct '+name);
     check(await actions.locator('.backup-sync-button').count()===0,'backup badge still in actions');
     const buttons=await actions.locator('button[data-size="icon"]').evaluateAll(nodes=>nodes.map(node=>{const s=getComputedStyle(node);return [s.width,s.height,s.borderRadius,s.borderWidth,s.backgroundColor].join('|');}));
     check(new Set(buttons).size===1,'detail action buttons differ: '+buttons);

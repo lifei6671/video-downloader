@@ -11,7 +11,7 @@ async page => {
         throw Error('unexpected IPC: '+command);
       }};
   });
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   const row = page.locator('[data-asset-id="cloud-only"]');
   const video = page.locator('.video-player-dialog video');
   for (const [width,height] of [[1440,900],[1280,800],[1024,680]]) {

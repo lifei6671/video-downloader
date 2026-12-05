@@ -52,7 +52,7 @@ async page=>{
   check(await page.locator('[data-slot=page-content] [data-slot=alert]').filter({hasText:'网络连接失败'}).count()===0,'request failure left duplicate inline message');
   await page.goto(base+'/tests/fixtures/background-download.html?scenario=telegram');await page.waitForFunction(()=>window.backgroundTest.loaded);await page.locator('[data-download-task]').first().click();await page.evaluate(()=>window.backgroundTest.fail('original'));
   const failed=notices.filter({hasText:'下载失败'});await failed.waitFor();await close(failed);await page.evaluate(()=>window.backgroundTest.fail('original'));
-  await page.locator('.workspace-sidebar').getByRole('button',{name:'素材库',exact:true}).click();check(await failed.count()===0,'repeated failed task replayed notification');
+  await page.locator('.workspace-sidebar').getByRole('button',{name:'已下载',exact:true}).click();check(await failed.count()===0,'repeated failed task replayed notification');
   results.push('request error has no duplicate inline message, failed task replay stays deduplicated');
   return{passed:results};
 }

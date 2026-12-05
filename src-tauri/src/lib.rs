@@ -5,6 +5,16 @@ mod cover_store;
 pub mod desktop_core;
 pub mod files;
 mod local_media;
+pub mod core_ipc;
+pub mod library;
+#[cfg(feature = "mcp")]
+pub mod mcp_adapter;
+#[cfg(feature = "mcp")]
+pub mod mcp_http;
+pub mod mcp_read;
+pub mod mcp_write;
+pub mod mcp_operations;
+pub mod mcp_connection;
 pub mod naming;
 pub mod parse_cache;
 pub mod python_bridge;

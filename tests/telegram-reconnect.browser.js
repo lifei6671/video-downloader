@@ -7,7 +7,7 @@ async page => {
       await page.setViewportSize({width,height});
       await page.evaluate(view => localStorage.setItem('yingqu.task-view',view),view);
       await page.goto(base+'/tests/fixtures/background-download.html?scenario=unified-card-status');
-      await page.getByRole('button',{name:'下载任务',exact:true}).click();
+      await page.getByRole('button',{name:'已下载',exact:true}).click();
       const row = page.locator('[data-task-id="reconnecting"]');
       await row.getByText('正在重连 Telegram，连接恢复后自动继续',{exact:true}).waitFor();
       if (await row.locator('[role="alert"]').count()) throw Error('reconnect displayed as an error');

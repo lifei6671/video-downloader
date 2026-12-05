@@ -29,7 +29,7 @@ async page => {
         'visual-10':'/tests/fixtures/media/player-square.webm',
       })[id];
     });
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     const sizes={};
     for(const [id,label,ratio] of [[3,'portrait',9/16],[9,'landscape',16/9],[10,'square',1]]) {
       await page.locator(`[data-task-id="visual-${id}"] .task-play`).click();

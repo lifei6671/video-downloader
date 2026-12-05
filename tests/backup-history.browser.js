@@ -18,7 +18,7 @@ async page=>{
       window.historyTestEvents=events.map((event,index)=>({operation_id:'history-operation',id:index+1,at:1796013000+index,kind:'upload',error:null,snapshot:false,...event})).reverse();
       api.backupOperationEvents=async()=>structuredClone(window.historyTestEvents);
     });
-    await page.getByRole('button',{name:'素材库',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.locator('.library-workspace [data-task-id=album-local] .task-row-title').click();
     const detail=page.locator('.workspace-detail-docked'),steps=detail.getByRole('list',{name:'备份与同步步骤',exact:true}),history=detail.getByRole('list',{name:'备份与同步历史',exact:true});
     await history.getByText(/当时需等待 3 秒/).waitFor();

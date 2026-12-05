@@ -4,7 +4,10 @@
     "resources": {
       "../python-engine/dist/video-engine/": "video-engine/",
       "../vendor/transcription-licenses.txt": "licenses/transcription-licenses.txt",
-      "../vendor/telegram-storage-licenses.txt": "licenses/telegram-storage-licenses.txt"
+      "../vendor/telegram-storage-licenses.txt": "licenses/telegram-storage-licenses.txt",
+      "../vendor/tdl-ui-licenses.txt": "licenses/tdl-ui-licenses.txt",
+      "../vendor/mcp-licenses.txt": "licenses/mcp-licenses.txt",
+      "../vendor/keyframes-licenses.txt": "licenses/keyframes-licenses.txt"
     }
   }
 }

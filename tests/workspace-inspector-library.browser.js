@@ -9,7 +9,7 @@ async page=>{
   const close=async()=>{await page.keyboard.press('Escape');if(await page.locator('.library-workspace:visible').count())check(await detail().isVisible(),'Escape collapsed the fixed library pane');else await page.locator('.workspace-detail').waitFor({state:'hidden'});};
   const checks=[];
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){
-    await page.setViewportSize({width,height});await load('visual-list-completed');await nav('素材库').click();
+    await page.setViewportSize({width,height});await load('visual-list-completed');await nav('已下载').click();
     if(await page.getByRole('button',{name:'切换为列表',exact:true}).count())await page.getByRole('button',{name:'切换为列表',exact:true}).click();
     const rows=page.locator('.library-workspace [data-task-id]');await rows.first().locator('.task-row-title').click();await detail().waitFor();
     const title=await detail().locator('.inspector-heading h2').innerText();
@@ -87,7 +87,7 @@ async page=>{
     await page.screenshot({path:'.local/ui-inspector-library/cards-'+width+'.png'});
 
     // Controlled completion dates distinguish source facets from filtered rows.
-    await load('visual-list-completed&filter-dates=1');await nav('素材库').click();
+    await load('visual-list-completed&filter-dates=1');await nav('已下载').click();
     await page.waitForFunction(()=>document.querySelectorAll('.library-workspace [data-task-id]').length===4);
     await page.getByRole('button',{name:'筛选素材',exact:true}).click();const panel=page.getByRole('dialog',{name:'素材筛选',exact:true});
     const source=panel.getByRole('radio',{name:'YouTube',exact:true});
@@ -102,7 +102,7 @@ async page=>{
     await page.screenshot({path:'.local/ui-inspector-library/filters-'+width+'.png'});await page.keyboard.press('Escape');
     checks.push(width+': fixed right pane, persistent selection, circular/glass actions, inline playback cleanup, accordion transitions, original cards without overlap, source counts and date intersections');
   }
-  await load('visual-media-wheel');await nav('素材库').click();
+  await load('visual-media-wheel');await nav('已下载').click();
   if(await page.getByRole('button',{name:'切换为卡片',exact:true}).count())await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
   await page.getByRole('textbox',{name:'搜索作品标题或作者',exact:true}).fill('远端');await page.locator('[data-asset-id="wheel-cloud"] .task-row-cover .media-thumbnail').click();
   await detail().waitFor();check(await page.locator('.task-media-dialog').count()===0&&await detail().locator('video').count()===0,'remote card cover did not open inspector');
@@ -119,7 +119,7 @@ async page=>{
   await page.evaluate(()=>window.inspectorVideo=document.querySelector('.inspector-inline-media video'));
   await nav('下载').click();
   await page.waitForFunction(()=>window.inspectorVideo.paused&&!window.inspectorVideo.hasAttribute('src'));
-  await nav('素材库').click();
+  await nav('已下载').click();
   check(await detail().locator('video').count()===0,'returning resumed the previous remote player');
   await page.getByRole('button',{name:'筛选素材',exact:true}).click();
   await page.getByRole('radio',{name:'今天',exact:true}).click();

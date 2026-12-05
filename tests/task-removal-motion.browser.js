@@ -11,7 +11,7 @@ async page => {
   const results=[];
   const load=async scenario=>{
     await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await tabs.waitFor();
     await page.evaluate(()=>{
       window.motion=[];
@@ -89,7 +89,7 @@ async page => {
   results.push('failed deletion preserves row without animation');
   await load('actions');await act('done','删除本地视频');
   await page.waitForFunction(()=>window.motion.length===1);
-  await page.getByRole('button',{name:'系统设置',exact:true}).click();await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'设置',exact:true}).click();await page.getByRole('button',{name:'已下载',exact:true}).click();
   check(await row('done').count()===0,'navigation retained departing snapshot');
   results.push('navigation cleans up unfinished exit');
   await page.emulateMedia({reducedMotion:'reduce'});await load('actions');

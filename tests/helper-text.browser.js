@@ -22,11 +22,11 @@ async page => {
     check(await page.locator('body').evaluate(el=>getComputedStyle(el).fontSize)==='14px','body text must remain 14px');
     await checkHelpers(descriptions(),'download empty state');
     check(await page.locator('.app-page-header > p').count()===0,'Page header has a redundant introduction');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.getByText('还没有下载记录',{exact:true}).waitFor();
     await checkHelpers(descriptions(),'task empty state');
-    check(await page.getByRole('heading',{name:'下载任务',exact:true,level:1}).evaluate(el=>getComputedStyle(el).fontSize)==='20px','page title must use the title-page token');
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    check(await page.getByRole('heading',{name:'已下载',exact:true,level:1}).evaluate(el=>getComputedStyle(el).fontSize)==='20px','page title must use the title-page token');
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await checkHelpers(page.locator('#settings-operation-area > header p'),'settings introduction');
     await checkHelpers(descriptions(),'download settings');
     await page.getByRole('button',{name:'平台账号',exact:true}).click();
@@ -60,7 +60,7 @@ async page => {
     check(await releaseBody.evaluate(el=>getComputedStyle(el).fontSize)==='14px','release notes body was shrunk');
     check(await releaseBody.evaluate(el=>getComputedStyle(el).color)===foreground,'release notes body was recolored');
     await page.keyboard.press('Escape');
-    await page.getByRole('button',{name:'下载作品',exact:true}).click();
+    await page.getByRole('button',{name:'下载',exact:true}).click();
     await page.getByRole('textbox').first().fill('https://youtu.be/BaW_jenozKc');
     await page.getByRole('button',{name:'解析链接',exact:true}).click();
     const error=page.getByRole('alert').filter({hasText:'网络连接失败'});

@@ -25,7 +25,7 @@ async page=>{
       Object.assign(t.video,{platform:'douyin',title:'困难自己想 #骑马 @作者',description:'困难自己想 #骑马 @作者\n完整正文',author:'账号名',author_profile:{id:'MS4w.'+'long-id'.repeat(30),nickname:'作者昵称',kind:'user'}});
       t.revision++;q.setSnapshot([t]);q.emit(t);
     });
-    await nav('素材库').click();
+    await nav('已下载').click();
     const detail=page.locator('.workspace-detail[data-state=open]');await detail.waitFor();
     await detail.getByRole('heading',{name:'困难自己想',exact:true}).waitFor();
     check(await detail.locator('.inspector-description').innerText()==='困难自己想 #骑马 @作者\n完整正文','full description missing');
@@ -94,7 +94,7 @@ async page=>{
   results.push({pendingCancellation:'Escape preserves busy state and single request'});
   await load('author-results');
   await page.evaluate(()=>{const q=window.backgroundTest;for(const t of q.snapshot()){if(t.video.author_profile?.id==='author-1'){Object.assign(t.video.author_profile,{follower_count:12345,likes_count:123456789});t.revision++;q.emit(t);}}});
-  await nav('素材库').click();
+  await nav('已下载').click();
   await page.locator('.library-workspace [data-task-id=first] .task-row-title').click();
   await page.locator('.workspace-detail[data-state=open]').getByRole('button',{name:'查看作者昵称的作品',exact:true}).click();
   const profile=page.locator('.author-profile-header');await profile.waitFor();

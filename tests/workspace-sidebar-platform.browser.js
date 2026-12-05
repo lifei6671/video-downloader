@@ -38,8 +38,8 @@ async page=>{
     await page.waitForTimeout(80);
     const middle=await sidebar.boundingBox();check(middle.width>56&&middle.width<244,'sidebar skipped intermediate widths');
     check((await inner.boundingBox()).width===244,'sidebar content compressed during collapse');
-    await settled(56);await sidebar.getByRole('button',{name:'素材库',exact:true}).click();
-    await page.getByRole('heading',{name:'素材库',exact:true}).waitFor();
+    await settled(56);await sidebar.getByRole('button',{name:'已下载',exact:true}).click();
+    await page.getByRole('heading',{name:'已下载',exact:true}).waitFor();
     await toggle('展开侧栏').press('Enter');
     check(await sidebar.evaluate(n=>n.getAnimations().some(a=>a.transitionProperty==='width')),'expand lacks transition');
     await page.waitForTimeout(60);await toggle('收起侧栏').click();await settled(56);
@@ -57,7 +57,7 @@ async page=>{
     results.push(width+': fixed 244px content, 250ms transition, reversal, reduced motion and local source icons');
   }
   await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-media-wheel');await page.waitForFunction(()=>window.backgroundTest.loaded);
-  await sidebar.getByRole('button',{name:'素材库',exact:true}).click();if(await toggle('切换为卡片').count())await toggle('切换为卡片').click();
+  await sidebar.getByRole('button',{name:'已下载',exact:true}).click();if(await toggle('切换为卡片').count())await toggle('切换为卡片').click();
   const remote=page.locator('[data-asset-id="wheel-cloud"]');await remote.waitFor();
   check(await remote.locator('.task-row-platform .platform-icon path').count()===1,'remote card source icon missing');
   check((await remote.locator('.task-row-platform').innerText()).trim().length>0,'remote platform label missing');

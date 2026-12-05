@@ -36,7 +36,7 @@ async page => {
   for (const [width, height, feed] of [[1440, 900, false], [1280, 800, true], [1024, 680, false], [1920, 720, false]]) {
     await page.setViewportSize({ width, height });
     await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-media-wheel');
-    await page.getByRole('button', { name: '下载任务', exact: true }).click();
+    await page.getByRole('button', { name: '已下载', exact: true }).click();
     await page.getByRole('textbox', { name: '搜索作品标题或作者' }).fill('连播');
     const remote = page.locator('[data-asset-id="wheel-cloud"]');
     await remote.waitFor();
@@ -314,7 +314,7 @@ async page => {
     results.push(`${width}x${height}: fixed 16:9 streaming across video, gallery and backup`);
   }
   await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-media-wheel');
-  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await page.getByRole('button', { name: '已下载', exact: true }).click();
   await page.getByRole('textbox', { name: '搜索作品标题或作者' }).fill('连播');
   await page.locator('[data-asset-id="wheel-cloud"]').waitFor();
   await page.evaluate(async () => {
@@ -346,7 +346,7 @@ async page => {
   results.push('closing a stream during a slow load keeps the dialog closed');
 
   await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-live');
-  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await page.getByRole('button', { name: '已下载', exact: true }).click();
   await page.getByRole('textbox', { name: '搜索作品标题或作者' }).fill('实况图集');
   await page.evaluate(async () => {
     const { api } = await import('/src/api.ts');

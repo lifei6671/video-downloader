@@ -76,7 +76,7 @@ async page => {
     await panel().getByRole('button',{name:'移除下载记录',exact:true}).click();
     await row('download-failed').waitFor({state:'detached'});await expectPanel(null);
     await tab('进行中').click();await expectPanel(null);
-    await page.getByRole('button',{name:'素材库',exact:true}).click();await page.locator('.workspace-detail-docked').waitFor();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();await page.locator('.workspace-detail-docked').waitFor();
     await page.getByRole('button',{name:'下载',exact:true}).click();await expectPanel(null);
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=queued');
     await page.waitForFunction(()=>window.backgroundTest.loaded);

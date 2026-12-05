@@ -5,7 +5,7 @@ async page => {
   const card = () => page.locator('[data-slot="card"]').filter({has:page.locator('[data-slot="card-title"]').getByText('语音转录模型 Fun-ASR-Nano',{exact:true})});
   async function settings(scenario) {
     await page.goto(base+'/tests/fixtures/background-download.html?scenario='+scenario);
-    await page.getByRole('button',{name:'系统设置',exact:true}).click();
+    await page.getByRole('button',{name:'设置',exact:true}).click();
     await page.getByRole('button',{name:'运行依赖',exact:true}).click();
     await card().getByText('模型大小：约 1.2 GiB',{exact:true}).waitFor();
   }
@@ -42,7 +42,7 @@ async page => {
   if(!await card().getByRole('button',{name:'下载语音模型',exact:true}).isEnabled())throw Error('incompatible GPU blocks CPU');
   cases.push('CUDA incompatibility stays visible and CPU remains available');
   await page.goto(base+'/tests/fixtures/background-download.html?scenario=transcript-cuda');
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   await page.locator('[data-task-id=speech]').click({button:'right',position:{x:200,y:30}});
     await page.getByRole('menuitem',{name:'提取文案',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'视频文案'});
@@ -59,7 +59,7 @@ async page => {
   await dialog.getByText(/Fun-ASR-Nano CUDA 加速识别/).waitFor();
   cases.push('independent VAD progress, saved CUDA identity, copy/export/reopen');
   await page.goto(base+'/tests/fixtures/background-download.html?scenario=transcript-model');
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   await page.locator('[data-task-id=speech]').click({button:'right',position:{x:200,y:30}});
     await page.getByRole('menuitem',{name:'提取文案',exact:true}).click();
   await dialog.getByRole('combobox',{name:'语音模型版本'}).click();

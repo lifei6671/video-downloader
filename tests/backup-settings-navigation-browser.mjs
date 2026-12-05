@@ -34,8 +34,8 @@ async page => {
       await p.evaluate(()=>{
         window.navigationQA.node=document.querySelector('.backup-settings-actions');
       });
-      for (const destination of ['下载','素材库','关于软件','下载设置','运行依赖']) {
-        if(['下载','素材库','关于软件'].includes(destination))await button('关闭设置').click();
+      for (const destination of ['下载','已下载','关于软件','下载设置','运行依赖']) {
+        if(['下载','已下载','关于软件'].includes(destination))await button('关闭设置').click();
         await button(destination).click();
         if(await button('重新连接').isVisible())throw Error('Hidden settings remain interactive');
         await p.waitForTimeout(300); // Let any request issued before leaving settle.

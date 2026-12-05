@@ -44,7 +44,7 @@ async page => {
   results.push('clipboard read/write failures preserve original');
   await page.evaluate(()=>{window.linkInputTest.failRead=false;window.linkInputTest.delayRead=true});
   await range(0,4);await item('粘贴').click();await page.waitForFunction(()=>window.linkInputTest.pendingRead!==null);
-  await page.getByRole('button',{name:'素材库',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   await page.evaluate(()=>window.linkInputTest.pendingRead('迟到的内容'));
   await page.getByRole('button',{name:'下载',exact:true}).click();await value('保留原文');
   results.push('late clipboard result cannot overwrite another page');

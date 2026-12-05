@@ -5,7 +5,7 @@ async page => {
   const key='yingqu.task-view';
   const check=(ok,message)=>{if(!ok)throw Error(message)};
   const list=()=>page.getByRole('list',{name:'媒体任务列表',exact:true});
-  const tasks=()=>page.getByRole('button',{name:'素材库',exact:true}).click();
+  const tasks=()=>page.getByRole('button',{name:'已下载',exact:true}).click();
   const reload=async()=>{await page.reload();await tasks();await list().waitFor()};
   await page.addInitScript(()=>{
     window.renderedTaskViews=[];
@@ -37,7 +37,7 @@ async page => {
   await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
   const other=await page.context().newPage();
   await other.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
-  await other.getByRole('button',{name:'素材库',exact:true}).click();
+  await other.getByRole('button',{name:'已下载',exact:true}).click();
   check(await other.getByRole('list',{name:'媒体任务列表',exact:true}).getAttribute('data-view')==='feed','new page in same profile did not restore preference');
   await other.close();
   for(const value of ['unknown','',null]){

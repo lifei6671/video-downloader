@@ -9,7 +9,7 @@ async page => {
     for(const mode of ['pending','unsynced','backed-up','ordinary','disabled','foreign','verify-error']) {
       await page.goto(`${base}/tests/fixtures/background-download.html?scenario=visual-list-media-actions&localCopyCase=${mode}`,{waitUntil:'domcontentloaded',timeout:30000});
       await page.waitForFunction(()=>window.backgroundTest?.loaded);
-      await page.getByRole('button',{name:'素材库',exact:true}).click();
+      await page.getByRole('button',{name:'已下载',exact:true}).click();
       await page.locator('[data-task-id=album-local] .task-row-title').click();
       const detail=page.locator('.workspace-detail-docked');
       if(!['ordinary','disabled'].includes(mode))await detail.getByRole('list',{name:'备份与同步历史',exact:true}).waitFor();

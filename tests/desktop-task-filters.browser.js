@@ -12,7 +12,7 @@ async page => {
   for (const [width,height] of [[1440,900],[1280,800],[1024,680]]) {
     await page.setViewportSize({width,height});
     await page.goto(base+'/tests/fixtures/task-platforms.html');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await rows().first().waitFor();
     const counts = () => states().locator('.task-filter-count').allTextContents();
     check((await counts()).join(',')==='6,1,2,1,2,0', 'counts include preview or omit submitted tasks');
@@ -53,7 +53,7 @@ async page => {
     results.push(width+': status/platform/search, live events, selection, keyboard, no mutation');
 
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await choose('已完成');
     const video = page.locator('[data-task-id="visual-3"]');
     await video.locator('.media-cover-image').evaluate(n=>n.decode());

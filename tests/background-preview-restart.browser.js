@@ -27,7 +27,7 @@ async page => {
         check(appearance.width===appearance.height&&appearance.radius==='50%','download action is not circular');
         await button.hover();await page.getByRole('tooltip',{name:'下载视频',exact:true}).waitFor();
         await input.fill('https://v.douyin.com/user-draft/');
-        await page.getByRole('button',{name:'素材库',exact:true}).click();await page.getByRole('button',{name:'下载',exact:true}).click();
+        await page.getByRole('button',{name:'已下载',exact:true}).click();await page.getByRole('button',{name:'下载',exact:true}).click();
         check(await input.inputValue()==='https://v.douyin.com/user-draft/','navigation lost the user draft');
         await button.focus();await page.keyboard.press('Enter');
         await page.waitForFunction(()=>window.backgroundTest.calls.some(call=>call.type==='download'&&call.id==='new-draft'));

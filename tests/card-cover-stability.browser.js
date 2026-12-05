@@ -18,7 +18,7 @@ async page => {
       for(const task of tasks)if(task.status==='completed'){task.cover_cached=true;task.video.cover_url=null;task.revision++;window.backgroundTest.emit(task);}
       window.backgroundTest.setSnapshot(tasks);
     });
-    await page.getByRole('button',{name:'素材库',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     if(await page.getByRole('button',{name:'切换为卡片',exact:true}).count())await page.getByRole('button',{name:'切换为卡片',exact:true}).click();
     for(const [id,attribute,album] of [['movie-local','data-task-id',false],['album-local','data-task-id',true],['remote-video','data-asset-id',false],['remote-album','data-asset-id',true]]) {
       const selector=`.library-workspace [${attribute}="${id}"] .media-thumbnail`;

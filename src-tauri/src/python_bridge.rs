@@ -167,7 +167,7 @@ async fn read_message(reader: &mut (impl AsyncBufReadExt + Unpin)) -> Result<Opt
     ))
 }
 
-fn error_code(value: &Value) -> &'static str {
+pub(crate) fn error_code(value: &Value) -> &'static str {
     match value["error"]["code"].as_str() {
         Some("INVALID_INPUT") => "INVALID_INPUT",
         Some("UNSUPPORTED_PLATFORM") => "UNSUPPORTED_PLATFORM",
@@ -188,6 +188,15 @@ fn error_code(value: &Value) -> &'static str {
         Some("IO_ERROR") => "IO_ERROR",
         Some("INVALID_MEDIA_CONTENT") => "INVALID_MEDIA_CONTENT",
         Some("INCOMPLETE_MEDIA") => "INCOMPLETE_MEDIA",
+        Some("LOCAL_VIDEO_INVALID") => "LOCAL_VIDEO_INVALID",
+        Some("FILE_MISSING") => "FILE_MISSING",
+        Some("KEYFRAME_RANGE_INVALID") => "KEYFRAME_RANGE_INVALID",
+        Some("KEYFRAME_RANGE_UNAVAILABLE") => "KEYFRAME_RANGE_UNAVAILABLE",
+        Some("KEYFRAME_FAILED") => "KEYFRAME_FAILED",
+        Some("AUDIO_FAILED") => "AUDIO_FAILED",
+        Some("AUDIO_NO_TRACK") => "AUDIO_NO_TRACK",
+        Some("AUDIO_RANGE_UNAVAILABLE") => "AUDIO_RANGE_UNAVAILABLE",
+        Some("AUDIO_TIMEOUT") => "AUDIO_TIMEOUT",
         Some("FORMAT_UNAVAILABLE") => "FORMAT_UNAVAILABLE",
         Some("FFMPEG_UNAVAILABLE") => "FFMPEG_UNAVAILABLE",
         Some("FFPROBE_UNAVAILABLE") => "FFPROBE_UNAVAILABLE",
@@ -353,6 +362,26 @@ impl PythonBridge {
                 progress(json!({"id":id,"resolve_phase":phase}));
                 continue;
             }
+            if method == "extract_keyframes" && value["type"] == "keyframe_progress" {
+                let completed = value["completed"]
+                    .as_u64()
+                    .context("ENGINE_PROTOCOL_ERROR")?;
+                let total = value["total"].as_u64().context("ENGINE_PROTOCOL_ERROR")?;
+                if total
+                    != params["positions_ms"]
+                        .as_array()
+                        .map(|p| p.len() as u64)
+                        .unwrap_or(0)
+                    || total > 9
+                    || completed != downloaded + 1
+                    || completed > total
+                {
+                    bail!("ENGINE_PROTOCOL_ERROR");
+                }
+                downloaded = completed;
+                progress(json!({"completed":completed,"total":total}));
+                continue;
+            }
             if method == "transcribe_video" && value["type"] == "transcription_progress" {
                 match value["phase"].as_str() {
                     Some("extracting_audio") if !recognizing => {}
@@ -491,6 +520,9 @@ impl PythonBridge {
                         "check_dependencies" | "install_dependency" => "dependencies",
                         "extract_cover" => "cover_extracted",
                         "probe_video" => "video_metadata",
+                        "probe_local_video" => "local_video_probed",
+                        "extract_keyframes" => "keyframes_extracted",
+                        "get_audio_excerpt" => "audio_excerpt",
                         "transcribe_video" => "transcribed",
                         _ => "download_finished",
                     }
@@ -511,6 +543,15 @@ impl PythonBridge {
                 return Err(engine_failure(&value)?.into());
             }
             if !status.success() {
+                bail!("ENGINE_PROTOCOL_ERROR");
+            }
+            if method == "extract_keyframes"
+                && downloaded
+                    != params["positions_ms"]
+                        .as_array()
+                        .map(|p| p.len() as u64)
+                        .unwrap_or(0)
+            {
                 bail!("ENGINE_PROTOCOL_ERROR");
             }
             if method == "download_video" {
@@ -561,7 +602,7 @@ impl PythonBridge {
         let result = tokio::select! {
             result = async {
                 if !matches!(method, "download_video" | "transcribe_video" | "scan_author_posts") {
-                    let limit = match method { "install_dependency" if params["tool"] == "fun-asr-nano" => 2700, "install_dependency" => 600, "extract_cover" => 20, "probe_video" => 30, _ => 80 };
+                    let limit = match method { "install_dependency" if params["tool"] == "fun-asr-nano" => 2700, "install_dependency" => 600, "extract_cover" => 20, "probe_video" => 30, "probe_local_video" => 40, "extract_keyframes" => 240, "get_audio_excerpt" => 25, _ => 80 };
                     timeout(Duration::from_secs(limit), bridge.execute(id, method, params, progress))
                         .await.context("TIMEOUT")?
                 } else {
@@ -571,8 +612,32 @@ impl PythonBridge {
             _ = cancel => Err(anyhow::anyhow!("CANCELED")),
         };
         // Also runs on protocol errors/timeouts/cancel, before caller cleans staging.
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-bridge.process_group, libc::SIGKILL);
+        }
         let _ = bridge.child.kill().await;
         let _ = bridge.child.wait().await;
+        #[cfg(unix)]
+        timeout(Duration::from_secs(5), async {
+            // Killing the group is asynchronous. Do not publish a terminal state
+            // while native ASR descendants can still hold audio/model files.
+            loop {
+                if unsafe { libc::kill(-bridge.process_group, 0) } == -1 {
+                    let errno = std::io::Error::last_os_error().raw_os_error();
+                    if errno == Some(libc::ESRCH) {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                    // EPERM still denotes an existing group, not completed cleanup.
+                    if errno != Some(libc::EPERM) {
+                        bail!("ENGINE_PROTOCOL_ERROR");
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .context("TIMEOUT")??;
         #[cfg(windows)]
         reap_job(&bridge._job).await?;
         result
@@ -605,6 +670,38 @@ mod tests {
             );
         }
     }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_waits_for_engine_and_native_descendant_exit() {
+        let root = tempfile::tempdir().unwrap();
+        let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let stage = root.path().join("stage");
+        std::fs::create_dir(&stage).unwrap();
+        let marker = root.path().join("mcp-transcription-started.json");
+        let program = project.join(".venv/bin/python");
+        let result = PythonBridge::operation_cancellable(
+            program.to_str().unwrap(),
+            &[project.join("tests/fixtures/desktop_engine.py").to_string_lossy().into_owned()],
+            "cancel-descendants", "transcribe_video",
+            json!({"source":root.path().join("hold-mcp.mp4"), "staging_dir":stage,
+                   "runtime_directory":root.path().join("runtime")}),
+            |_| {},
+            async {
+                timeout(Duration::from_secs(5), async {
+                    while !marker.exists() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.unwrap();
+            },
+        ).await;
+        assert_eq!(result.unwrap_err().to_string(), "CANCELED");
+        let processes: Value = serde_json::from_slice(&std::fs::read(marker).unwrap()).unwrap();
+        for key in ["engine", "child"] {
+            assert_eq!(unsafe { libc::kill(processes[key].as_i64().unwrap() as i32, 0) }, -1, "{key} survived cancellation");
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        }
+    }
+
     #[tokio::test]
     async fn frames_and_limits() {
         let mut reader = BufReader::new(&b"{\"id\":1}\n{\"id\":2}\n"[..]);

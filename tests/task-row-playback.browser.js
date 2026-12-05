@@ -11,7 +11,7 @@ async page => {
   });
   const load = async (scenario='actions') => {
     await page.goto(`${base}/tests/fixtures/background-download.html?scenario=${scenario}`);
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await row('done').waitFor();
   };
   const results = [];

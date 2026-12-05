@@ -25,8 +25,8 @@ async page => {
     await route.fulfill({ response, body: html });
   });
   await page.goto(base + '/tests/fixtures/cover-save.html');
-  const tasks = () => page.getByRole('button', { name: '下载任务', exact: true }).click();
-  const away = () => page.getByRole('button', { name: '下载作品', exact: true }).click();
+  const tasks = () => page.getByRole('button', { name: '已下载', exact: true }).click();
+  const away = () => page.getByRole('button', { name: '下载', exact: true }).click();
   const cover = id => page.locator(`[data-task-id="${id}"] [data-media-cover] img`);
   const readCount = id => page.evaluate(id => window.coverSaveTest.reads.filter(value => value === 'cover:' + id).length, id);
   await tasks();

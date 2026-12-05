@@ -7,7 +7,7 @@ async page => {
   const video=()=>page.locator('.video-player-dialog video');
   const dialog=()=>page.locator('.video-player-dialog');
   const entry=id=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)??'null'),key(id));
-  const tasks=()=>page.getByRole('button',{name:'下载任务',exact:true}).click();
+  const tasks=()=>page.getByRole('button',{name:'已下载',exact:true}).click();
   const fresh=async()=>{
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=visual-list');
     await page.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.startsWith('yingqu.playback-position.'))localStorage.removeItem(key);localStorage.removeItem('yingqu.task-view')});

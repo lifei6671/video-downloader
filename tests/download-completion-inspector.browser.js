@@ -29,7 +29,7 @@ async page=>{
     check(await page.getByRole('radio',{name:/^进行中/}).isChecked(),'completion changed active category');
     await page.locator('[data-sonner-toast]').filter({hasText:'下载完成'}).waitFor();
     await page.getByRole('radio',{name:/^已完成/}).click();await page.locator('[data-task-id=original]').waitFor();
-    await page.locator('.workspace-sidebar').getByRole('button',{name:'素材库',exact:true}).click();
+    await page.locator('.workspace-sidebar').getByRole('button',{name:'已下载',exact:true}).click();
     await page.locator('[data-asset-id=history-cloud]').click();
     const remoteLog=detail().getByRole('list',{name:'备份与同步历史'});await remoteLog.waitFor();
     check(await remoteLog.locator('li').count()===1&&(await remoteLog.textContent()).includes('上传备份，已完成'),'remote history not scoped to selected material');

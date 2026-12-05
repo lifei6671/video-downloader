@@ -18,7 +18,7 @@ async page => {
   await page.getByRole('radio', {name:'已完成',exact:true}).click();
   await search.fill('visual-74');
   await workspace().locator('[data-task-id="visual-74"] .task-row-title').click();
-  await detail().getByRole('button', {name:'在素材库查看',exact:true}).click();
+  await detail().getByRole('button', {name:'在已下载查看',exact:true}).click();
   const revealed = workspace().locator('[data-task-id="visual-74"][data-selected="true"]');
   await revealed.waitFor();
   await page.waitForFunction(() => {
@@ -30,7 +30,7 @@ async page => {
   });
   await workspace().locator('.task-list-scroll').evaluate(node => { node.scrollTop=0; });
   await nav('下载').click();
-  await detail().getByRole('button', {name:'在素材库查看',exact:true}).click();
+  await detail().getByRole('button', {name:'在已下载查看',exact:true}).click();
   await page.waitForFunction(() => {
     const row=document.querySelector('.library-workspace [data-task-id="visual-74"]');
     const list=row?.closest('.task-list-scroll');
@@ -40,7 +40,7 @@ async page => {
   results.push('cross-page location renders and scrolls beyond the first 30 records');
 
   await load('visual-media-wheel');
-  await nav('素材库').click();
+  await nav('已下载').click();
   await search.fill('远端');
   await nav('下载').click();
   await page.getByRole('radio', {name:'已完成',exact:true}).click();
@@ -55,20 +55,21 @@ async page => {
     return video?.readyState >= 2 && !video.paused;
   });
   await page.waitForTimeout(1200);
+  const nextStreamTitle=await workspace().locator('[data-task-id] .task-row-title').nth(1).innerText();
   await stream.locator('.stream-playback-work:not(.stream-playback-outgoing) .task-media-panel').hover();
   await page.mouse.wheel(0,120);
-  await page.getByRole('dialog', {name:'连播图集 B',exact:true}).waitFor();
+  await page.getByRole('dialog', {name:nextStreamTitle,exact:true}).waitFor();
   await page.keyboard.press('Escape');
   await stream.waitFor({state:'hidden'});
   results.push('visible detail menu supports streaming and download navigation uses its own filters');
 
-  await nav('素材库').click();
+  await nav('已下载').click();
   await workspace().locator('[data-asset-id="wheel-cloud"] .task-row-title').click();
   await detail().getByRole('heading',{name:'信息',exact:true}).waitFor();
-  await detail().getByRole('button',{name:'素材更多操作',exact:true}).click();
+  await workspace().locator('[data-asset-id="wheel-cloud"]').click({button:'right'});
   await page.getByRole('menuitem',{name:'流式播放',exact:true}).waitFor();
   await page.keyboard.press('Escape');
-  await detail().getByRole('button',{name:'播放视频',exact:true}).click();
+  await detail().getByRole('button',{name:'在这里播放',exact:true}).click();
   await page.locator('.workspace-detail .inspector-inline-media video').waitFor();
   check(await page.locator('.task-media-dialog,.stream-playback-dialog').count()===0,'remote detail playback opened a dialog');
   check(await page.evaluate(() => window.backgroundTest.calls.some(call => call.type==='prepare-playback' && call.id==='wheel-cloud')), 'remote playback did not call the existing asset API');
@@ -86,11 +87,11 @@ async page => {
     };
   });
   await page.locator('#video-input').fill('https://weixin.qq.com/sph/test');
-  await page.getByRole('button',{name:/^(解析链接|重新解析)$/,exact:true}).click();
+  await page.getByRole('button',{name:'开始下载',exact:true}).click();
   await page.getByRole('radio',{name:'失败',exact:true}).waitFor({state:'visible'});
   await detail().getByRole('button',{name:'登录腾讯元宝',exact:true}).waitFor();
   await detail().getByRole('button',{name:'认证设置',exact:true}).click();
-  await page.getByRole('heading',{name:'设置',level:1,exact:true}).waitFor();
+  await page.getByRole('dialog',{name:'设置',exact:true}).waitFor();
   check(await page.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:'平台账号',exact:true}).getAttribute('aria-current') === 'page', 'authentication recovery lost account settings');
   results.push('metadata-free Weixin parse failures retain persistent login and settings recovery');
   return {passed:results.length,results};

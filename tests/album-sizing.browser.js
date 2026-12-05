@@ -10,7 +10,7 @@ async page => {
   for (const [width, height] of [[1440, 900], [1280, 800], [1024, 680]]) {
     await page.setViewportSize({ width, height });
     await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-sizing');
-    await page.getByRole('button', { name: '下载任务', exact: true }).click();
+    await page.getByRole('button', { name: '已下载', exact: true }).click();
     const trigger = page.locator('[data-task-id="visual-0"]').getByRole('button', { name: '查看图集', exact: true });
     await trigger.focus();
     await page.keyboard.press('Enter');
@@ -63,7 +63,7 @@ async page => {
   }
   await page.setViewportSize({ width: 1024, height: 680 });
   await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-sizing');
-  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await page.getByRole('button', { name: '已下载', exact: true }).click();
   await page.locator('[data-task-id="visual-0"]').getByRole('button', { name: '查看图集', exact: true }).click();
   const dialog = page.locator('.album-dialog.has-media-size');
   await dialog.getByRole('button', { name: '查看第 2 张图片', exact: true }).click();
@@ -82,7 +82,7 @@ async page => {
   check(sameBox(await dialog.boundingBox(), capped), 'gallery changed size after selecting a square slide');
   results.push('gallery grows proportionally to the widest and tallest album dimensions and stays fixed when switching');
   await page.goto(base + '/tests/fixtures/background-download.html?scenario=visual-album-sizing&tiny=1');
-  await page.getByRole('button', { name: '下载任务', exact: true }).click();
+  await page.getByRole('button', { name: '已下载', exact: true }).click();
   await page.locator('[data-task-id="visual-0"]').getByRole('button', { name: '查看图集', exact: true }).click();
   const tinyDot = dialog.getByRole('button', { name: '查看第 2 张图片', exact: true });
   await tinyDot.click();

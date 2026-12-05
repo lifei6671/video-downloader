@@ -3,7 +3,7 @@ async page => {
   const base = page.url().split('/').slice(0, 3).join('/');
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const open = scenario => page.goto(`${base}/tests/fixtures/background-download.html?scenario=${scenario}`);
-  const downloadTasks = page.getByRole('button', { name: '下载任务', exact: true });
+  const downloadTasks = page.getByRole('button', { name: '已下载', exact: true });
   const preview = page.locator('.media-preview');
   const time = preview.locator('time');
   const setPublication = fields => page.evaluate(fields => {

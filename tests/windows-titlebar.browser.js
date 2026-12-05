@@ -34,7 +34,7 @@ async page => {
     const shell = await page.locator('.workspace-shell').boundingBox();
     check(bar.y === 0 && bar.height === 32 && shell.y === 32 && shell.height === height-32,`${width}: frame height`);
     check(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight),`${width}: window overflow`);
-    await page.getByRole('button',{name:'素材库',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.getByRole('button',{name:'设置',exact:true}).click();
     check((await page.locator('.workspace-main').boundingBox()).y === 32,'page navigation displaced frame');
   }

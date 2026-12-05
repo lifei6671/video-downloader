@@ -18,7 +18,7 @@ async page=>{
       const audio=all.find(t=>t.id==='visual-10');audio.completed_at=3000;audio.video.output_audio=true;
       q.setSnapshot(all);all.forEach(task=>q.emit(task));
     });
-    await nav('素材库').click();await pane().locator('.inspector-heading h2').waitFor();
+    await nav('已下载').click();await pane().locator('.inspector-heading h2').waitFor();
     await page.waitForFunction(()=>document.querySelector('.library-workspace [data-selected=true]')?.getAttribute('data-task-id')==='visual-9');
     const geometry=async()=>{
       const p=await pane().boundingBox(),list=await page.locator('.library-workspace:visible .workspace-list-column').boundingBox();
@@ -47,12 +47,12 @@ async page=>{
     await page.waitForFunction(()=>document.querySelector('.workspace-detail-docked video')?.readyState>=2);
     await page.evaluate(()=>{window.libraryOldVideo=document.querySelector('.workspace-detail-docked video');});
     await nav('下载').click();await page.waitForFunction(()=>window.libraryOldVideo.paused&&!window.libraryOldVideo.hasAttribute('src'));
-    await nav('素材库').click();check(await selected().getAttribute('data-task-id')==='visual-3','returning lost manual selection');
+    await nav('已下载').click();check(await selected().getAttribute('data-task-id')==='visual-3','returning lost manual selection');
     await page.evaluate(()=>window.backgroundTest.api.remove('visual-3'));
     await page.waitForFunction(()=>document.querySelector('.library-workspace [data-selected=true]')?.getAttribute('data-task-id')==='visual-9');
     results.push(width+': latest video, docked geometry, selection/filter/menu, original cards, playback cleanup and deletion fallback');
   }
-  await load('visual-media-wheel');await nav('素材库').click();
+  await load('visual-media-wheel');await nav('已下载').click();
   await page.locator('[data-asset-id="wheel-cloud"]').waitFor();
   await page.evaluate(async()=>{const q=window.backgroundTest;for(const task of q.snapshot())await q.api.remove(task.id);});
   await page.waitForFunction(()=>document.querySelector('.library-workspace [data-selected=true]')?.getAttribute('data-asset-id')==='wheel-cloud');
@@ -61,7 +61,7 @@ async page=>{
 
   await load('download-preferences');await page.bringToFront();
   const input=page.getByRole('textbox',{name:'作品分享链接',exact:true});await input.fill('保留我的输入草稿');
-  await nav('素材库').click();await pane().getByText('暂无素材详情',{exact:true}).waitFor();
+  await nav('已下载').click();await pane().getByText('暂无素材详情',{exact:true}).waitFor();
   await nav('关于软件').click();
   const url='https://www.youtube.com/watch?v=ABCDEFGHIJK&list='+ 'LongPlaylist'.repeat(45);
   await page.evaluate(url=>window.backgroundTest.clipboard={url,platform:'youtube'},url);
@@ -69,7 +69,7 @@ async page=>{
   check(await page.evaluate(()=>window.backgroundTest.calls.filter(c=>c.type==='resolve').length)===0,'clipboard automatically started a task');
   check(await notice.locator('[data-description]').evaluate(n=>n.scrollWidth>n.clientWidth&&getComputedStyle(n).textOverflow==='ellipsis'&&n.clientHeight<=18),'long clipboard toast was not truncated');
   await page.waitForTimeout(1700);check(await notice.count()===1,'same clipboard link produced duplicate toasts');
-  await nav('素材库').click();await notice.getByRole('button',{name:'下载',exact:true}).click();
+  await nav('已下载').click();await notice.getByRole('button',{name:'下载',exact:true}).click();
   await page.waitForFunction(()=>window.backgroundTest.calls.some(c=>c.type==='resolve'));
   const call=await page.evaluate(()=>window.backgroundTest.calls.filter(c=>c.type==='resolve'));
   check(call.length===1&&call[0].input===url,'toast download lost full URL or submitted twice');

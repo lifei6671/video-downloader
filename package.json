@@ -9,7 +9,7 @@
     "tauri": "tauri",
     "desktop": "tauri dev --features desktop",
     "predesktop:build": "node scripts/check-desktop-engine.mjs",
-    "desktop:build": "tauri build --features desktop --config src-tauri/tauri.release.conf.json --no-bundle"
+    "desktop:build": "tauri build --features desktop,mcp --config src-tauri/tauri.release.conf.json --no-bundle"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

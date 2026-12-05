@@ -32,7 +32,7 @@ async page => {
     const composer=await page.locator('.download-composer').boundingBox();
     check(composer.height<130,'composer still uses the old tall form');
     await page.screenshot({path:`.local/ui-rebuild/download-${width}.png`});
-    await nav('素材库').click();
+    await nav('已下载').click();
     const toggle=page.getByRole('button',{name:'切换为卡片',exact:true});
     if(await toggle.count())await toggle.click();
     await page.locator('.library-workspace .task-list[data-view=feed]').waitFor();

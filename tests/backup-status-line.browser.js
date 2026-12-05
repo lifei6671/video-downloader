@@ -9,7 +9,7 @@ async page => {
       await page.setViewportSize({width, height});
       await page.evaluate(view => localStorage.setItem('yingqu.task-view', view), view);
       await page.goto(base + '/tests/fixtures/background-download.html?scenario=unified-card-status');
-      await page.getByRole('button', {name: '下载任务', exact: true}).click();
+      await page.getByRole('button', {name: '已下载', exact: true}).click();
       await row('upload').locator('.task-card-message').waitFor();
       for (const [id, label] of [['pending','待备份'], ['preparing','准备备份'], ['upload','备份中 40%'], ['confirm','确认备份'], ['retry','等待重试'], ['cleaning','清理中'], ['backup-canceled','备份已取消']]) {
         const line = row(id).locator('.task-card-feedback');

@@ -32,7 +32,7 @@ async page => {
     await card.getByText('www.douyin.com',{exact:true}).waitFor();
     for (const name of ['starting_engine','loading_configuration','resolving_link','fetching_metadata']) await advance(name);
     await page.evaluate(() => window.resolveTest.release());
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.getByRole('button',{name:'下载作品',exact:true}).click();
     await phase('fetching_metadata');
     check(await input.isDisabled(), 'input unlocked during parsing');

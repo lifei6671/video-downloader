@@ -1,7 +1,7 @@
 // Requires the isolated me.disign.yingqu.cuda-validation-20261023 fixture app; writes its known test text to the clipboard.
 async page => {
  page.setDefaultTimeout(15000);
- await page.getByRole('button',{name:'下载任务',exact:true}).click();
+ await page.getByRole('button',{name:'已下载',exact:true}).click();
  await page.getByText('Fun-ASR-Nano 本机真实验证',{exact:true}).waitFor();
  await page.locator('.task-row').filter({has:page.getByText('Fun-ASR-Nano 本机真实验证',{exact:true})}).click({button:'right',position:{x:200,y:30}});
     await page.getByRole('menuitem',{name:'提取文案',exact:true}).click();

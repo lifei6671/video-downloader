@@ -9,7 +9,7 @@ async page => {
   async function open(mode, id = 'movie-local') {
     await page.goto(`${base}/tests/fixtures/background-download.html?scenario=visual-list-media-actions&localCopyCase=${mode}`);
     await page.waitForFunction(() => window.backgroundTest?.loaded);
-    await page.getByRole('button', {name:'素材库',exact:true}).click();
+    await page.getByRole('button', {name:'已下载',exact:true}).click();
     await page.locator(`[data-task-id="${id}"] .task-row-title`).click();
     await detail().waitFor();
     if (!['ordinary','disabled'].includes(mode)) await detail().getByRole('list',{name:'备份与同步历史',exact:true}).waitFor();

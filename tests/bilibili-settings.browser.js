@@ -8,7 +8,7 @@ async page => {
     await page.goto(base+'/tests/fixtures/platform-settings.html');
     await page.evaluate(()=>sessionStorage.clear());await page.reload();
     const open=async()=>{
-      await page.getByRole('button',{name:'系统设置',exact:true}).click();
+      await page.getByRole('button',{name:'设置',exact:true}).click();
       await page.getByRole('button',{name:'平台账号',exact:true}).click();
       await page.getByRole('tab',{name:'B 站',exact:true}).click();
     };
@@ -33,7 +33,7 @@ async page => {
     results.push(`${width}x${height}: Bilibili manual Cookie, login, switch, persistence and layout`);
   }
   await page.goto(base+'/tests/fixtures/task-platforms.html?bilibili');
-  await page.getByRole('button',{name:'下载任务',exact:true}).click();
+  await page.getByRole('button',{name:'已下载',exact:true}).click();
   const tabs=page.getByRole('tablist',{name:'按平台筛选下载任务'});
   await tabs.getByRole('tab',{name:'B 站',exact:true}).click();
   await page.getByText('bilibili-done',{exact:true}).waitFor();

@@ -58,7 +58,7 @@ async page => {
     const state = await page.evaluate(() => window.weixinTest.state());
     check(state.opened === 2 && state.cookieSaved && state.submitted.resolver === 'weixin' && state.submitted.auth === 'manual', 'wrong platform or active authentication');
     await page.evaluate(() => window.weixinTest.queue());
-    await page.getByRole('button',{name:'下载任务',exact:true}).click();
+    await page.getByRole('button',{name:'已下载',exact:true}).click();
     await page.getByRole('tab',{name:'微信视频号',exact:true}).press('Enter');
     await page.getByText('视频号测试作品',{exact:true}).waitFor();
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'page overflow');
