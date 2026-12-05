@@ -351,6 +351,65 @@ fn immutable_document_editions_and_ai_notes_keep_old_citations() {
 }
 
 #[test]
+fn shared_cover_presence_does_not_read_resource_bodies() {
+    let mut db = database();
+    let root = tempfile::tempdir().unwrap();
+    let mut first = task(&db, "shared", "100", &root.path().join("missing.mp4"));
+    let second = task(&db, "legacy", "200", &root.path().join("other.mp4"));
+    backfill(&mut db, &[first.clone(), second.clone()]).unwrap();
+    let shared = asset_for_task(&db, &first.id).unwrap().unwrap();
+    let legacy = asset_for_task(&db, &second.id).unwrap().unwrap();
+    let jpeg = b"\xff\xd8\xff\xe0fake-jpeg";
+    db.execute(
+        "INSERT INTO asset_resources VALUES(?1,'cover',?2)",
+        params![legacy, jpeg],
+    )
+    .unwrap();
+    db.execute_batch("ALTER TABLE asset_resources RENAME TO legacy_asset_resources")
+        .unwrap();
+    crate::cover_store::init(&db).unwrap();
+    crate::cover_store::put(&db, crate::cover_store::Owner::Library, &shared, jpeg).unwrap();
+    // An unavailable body reader makes queries through the resource view fail
+    // at preparation. Ownership checks must bypass that view for both stores.
+    db.execute_batch(
+        "CREATE VIEW asset_resources AS
+        SELECT asset_id,kind,startup_body_must_not_be_loaded(body) AS body FROM legacy_asset_resources
+        UNION ALL SELECT r.owner_id,'cover',startup_body_must_not_be_loaded(b.body)
+        FROM cover_refs r JOIN cover_blobs b USING(digest) WHERE r.owner='library'",
+    )
+    .unwrap();
+    assert!(db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM asset_resources WHERE asset_id=?1 AND kind='cover')",
+            [&shared],
+            |r| r.get::<_, bool>(0)
+        )
+        .is_err());
+    // An existing cover must also avoid attempting a missing external file.
+    first.cover_path = Some(root.path().join("missing-cover.jpg"));
+    retain_cover(&db, &shared, &first).unwrap();
+    retain_cover(&db, &legacy, &second).unwrap();
+    assert_eq!(
+        crate::cover_store::read(&db, crate::cover_store::Owner::Library, &shared)
+            .unwrap()
+            .unwrap(),
+        jpeg
+    );
+
+    let fresh = "new-cover";
+    let path = root.path().join("new-cover.jpg");
+    std::fs::write(&path, jpeg).unwrap();
+    first.cover_path = Some(path);
+    retain_cover(&db, fresh, &first).unwrap();
+    assert_eq!(
+        crate::cover_store::read(&db, crate::cover_store::Owner::Library, fresh)
+            .unwrap()
+            .unwrap(),
+        jpeg
+    );
+}
+
+#[test]
 fn task_removal_keeps_documents_notes_categories_and_legacy_cover() {
     let mut db = database();
     let root = tempfile::tempdir().unwrap();

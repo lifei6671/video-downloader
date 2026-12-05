@@ -1,5 +1,7 @@
 # 技术文档
 
+- [冷启动优化验证](startup-performance-validation.md)：封面元数据查询、数据库与 WebView 并行初始化、Core 与 Windows 原生计时及验证边界。
+
 - [深色模式与主题切换](2026-12-03-dark-mode-validation.md)：跟随系统、手动选择、重启保存、旧设置迁移、三档窗口与浮层验证。
 
 - [运行依赖自定义下载位置](2026-11-30-runtime-directory-validation.md)：自动创建应用目录、旧依赖复用、选择取消与错误、重启保持及验证范围。

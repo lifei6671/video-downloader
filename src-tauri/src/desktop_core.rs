@@ -622,6 +622,20 @@ impl Core {
         args: Vec<String>,
         emit: impl Fn(TaskEvent) + Send + Sync + 'static,
     ) -> Result<Arc<Self>> {
+        let trace_startup = std::env::var_os("YINGQU_STARTUP_TRACE").is_some();
+        let started = Instant::now();
+        let mut previous = started;
+        let mut checkpoint = |stage: &str| {
+            let now = Instant::now();
+            if trace_startup {
+                eprintln!(
+                    "startup stage={stage} elapsed_ms={:.3} total_ms={:.3}",
+                    now.duration_since(previous).as_secs_f64() * 1000.0,
+                    now.duration_since(started).as_secs_f64() * 1000.0
+                );
+            }
+            previous = now;
+        };
         let instance_lock = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -673,6 +687,7 @@ impl Core {
         authors::apply_migration(&schema_tx, author_migration)?;
         crate::backup::repository::init_in_transaction(&schema_tx, backup_migration)?;
         schema_tx.commit()?;
+        checkpoint("schema");
         transcription::recover(&db)?;
         let settings = settings::load(&db, directory)?;
         let telegram_accounts = crate::telegram_accounts::TelegramAccounts::load(&db)?;
@@ -698,6 +713,7 @@ impl Core {
                 })
                 .collect::<serde_json::Result<Vec<_>>>()?
         };
+        checkpoint("load_tasks");
         // Seed reusable metadata/previews from existing records where assets exist.
         let has_assets = |task: &&Task| {
             !task.files.is_empty() || task.cover_path.as_ref().is_some_and(|path| path.is_file())
@@ -744,6 +760,7 @@ impl Core {
                 .and_then(|p| crate::files::read_cover(p).ok());
             parse_cache::save(&mut db, video, images, cover, task.created_at)?;
         }
+        checkpoint("migrate_cache");
         for task in &mut tasks {
             if let Some(mut original) = redownload::original(&db, &task.id)? {
                 if redownload::rollback(&db, &original).is_err() {
@@ -915,7 +932,9 @@ impl Core {
                 }
             }
         }
+        checkpoint("recover_tasks");
         library::backfill(&mut db, &tasks)?;
+        checkpoint("library_backfill");
         for task in &mut tasks {
             if task.error.as_deref() == Some("LIBRARY_SAVE_FAILED") {
                 task.error = None;
@@ -944,6 +963,7 @@ impl Core {
             &db,
             db_path.parent().context("IO_ERROR")?.join("runtime"),
         )?;
+        checkpoint("cleanup");
         Ok(Arc::new(Self {
             author_detail_finished: Default::default(),
             telegram_accounts,

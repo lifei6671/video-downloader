@@ -30,6 +30,7 @@ mod douyin_page;
 #[derive(Default)]
 struct DesktopLifecycle {
     main_page_loaded: AtomicBool,
+    startup_started: AtomicBool,
     exiting: AtomicBool,
     startup: watch::Sender<Option<Result<(), &'static str>>>,
 }
@@ -1493,6 +1494,12 @@ fn initialize_desktop(app: &tauri::AppHandle) -> anyhow::Result<(AppCore, Arc<Up
 }
 
 fn start_desktop(app: &tauri::AppHandle) {
+    let lifecycle = app.state::<DesktopLifecycle>();
+    if lifecycle.exiting.load(Ordering::SeqCst)
+        || lifecycle.startup_started.swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let worker = app.clone();
@@ -1571,7 +1578,7 @@ fn request_exit(app: &tauri::AppHandle) {
     if lifecycle.exiting.swap(true, Ordering::SeqCst) {
         return;
     }
-    let startup_started = lifecycle.main_page_loaded.load(Ordering::SeqCst);
+    let startup_started = lifecycle.startup_started.load(Ordering::SeqCst);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         if startup_started {
@@ -1622,7 +1629,6 @@ pub(crate) fn run(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<t
                 && !lifecycle.main_page_loaded.swap(true, Ordering::SeqCst)
             {
                 show_main_window(app);
-                start_desktop(app);
             }
         })
         .setup(|app| {
@@ -1658,6 +1664,9 @@ pub(crate) fn run(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<t
                     }
                 })
                 .build(app)?;
+            // Open/recover the database while WebView initializes, rather than
+            // serializing both stages behind the first page-load event.
+            start_desktop(app.handle());
             // Keep the window hidden until the lightweight startup page has loaded.
             let main = app
                 .config()

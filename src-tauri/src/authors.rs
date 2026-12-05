@@ -640,7 +640,18 @@ fn display_profile(row: &Row<'_>) -> rusqlite::Result<Value> {
 }
 
 pub(super) fn display_profiles(db: &Connection) -> Result<HashMap<String, Value>> {
-    let mut query = db.prepare(PROFILE_SELECT)?;
+    // Many tasks share an author. Project the small metadata once per author
+    // instead of probing the BLOB-bearing author row for every task.
+    let mut query = db.prepare(
+        "WITH profiles AS MATERIALIZED (
+            SELECT platform,author_id,kind,nickname,handle,bio,avatar IS NOT NULL AS avatar_cached,
+                follower_count,following_count,likes_count,age,region,ip_location,profile_updated_at
+            FROM authors
+         )
+         SELECT t.task_id,a.author_id,a.kind,a.nickname,a.handle,a.bio,a.avatar_cached,
+            a.follower_count,a.following_count,a.likes_count,a.age,a.region,a.ip_location,a.profile_updated_at
+         FROM task_authors t JOIN profiles a USING(platform,author_id)",
+    )?;
     let profiles = query.query_map([], |row| Ok((row.get(0)?, display_profile(row)?)))?;
     Ok(profiles.collect::<rusqlite::Result<_>>()?)
 }
@@ -670,6 +681,56 @@ mod tests {
                 "author_profile":{"id":"3707038739728761", "nickname":"测试作者"}}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn batch_profiles_match_individual_reads_and_refresh_shared_authors() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE download_tasks(id TEXT PRIMARY KEY,snapshot TEXT NOT NULL);")
+            .unwrap();
+        parse_cache::init(&db).unwrap();
+        migrate(&db).unwrap();
+        assert!(display_profiles(&db).unwrap().is_empty());
+        let first = bilibili_task();
+        let mut shared = first.clone();
+        shared.id = "same-author-task".into();
+        let mut other = first.clone();
+        other.id = "other-author-task".into();
+        other.video.as_mut().unwrap()["author_profile"]["id"] = "3707038739728762".into();
+        for task in [&first, &shared, &other] {
+            super::super::persist(&db, task).unwrap();
+        }
+        db.execute(
+            "UPDATE authors SET avatar=?1,follower_count=0,following_count=5,likes_count=7,
+                age=28,region='CN',ip_location='上海',profile_updated_at=30 WHERE author_id=?2",
+            rusqlite::params![b"\x89PNG\r\n\x1a\nfixture", "3707038739728761"],
+        )
+        .unwrap();
+        for refresh in [false, true] {
+            if refresh {
+                db.execute(
+                    "UPDATE authors SET avatar=NULL,bio='更新后的简介',profile_updated_at=31",
+                    [],
+                )
+                .unwrap();
+            }
+            let batch = display_profiles(&db).unwrap();
+            assert_eq!(batch.len(), 3);
+            for task in [&first, &shared, &other] {
+                let single = db
+                    .query_row(
+                        &format!("{PROFILE_SELECT} WHERE t.task_id=?1"),
+                        [&task.id],
+                        display_profile,
+                    )
+                    .unwrap();
+                assert_eq!(batch[&task.id], single);
+            }
+            assert_eq!(batch[&first.id]["avatar_cached"], !refresh);
+            assert_eq!(batch[&other.id]["avatar_cached"], false);
+            assert_eq!(batch[&first.id]["follower_count"], 0);
+            assert!(batch[&other.id]["follower_count"].is_null());
+        }
     }
 
     #[test]

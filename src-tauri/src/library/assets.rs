@@ -265,8 +265,21 @@ fn register_task_file(db: &Connection, task: &Task, committed: bool) -> Result<O
 }
 
 pub fn retain_cover(db: &Connection, asset_id: &str, task: &Task) -> Result<()> {
+    let shared: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='asset_resources' AND type='view')",
+        [],
+        |row| row.get(0),
+    )?;
+    // The shared view joins cover_blobs and yields its body even for EXISTS.
+    // Startup backfill needs only ownership, not thousands of image payloads.
+    let query = if shared {
+        "SELECT EXISTS(SELECT 1 FROM cover_refs WHERE owner='library' AND owner_id=?1
+         UNION ALL SELECT 1 FROM legacy_asset_resources WHERE asset_id=?1 AND kind='cover')"
+    } else {
+        "SELECT EXISTS(SELECT 1 FROM asset_resources WHERE asset_id=?1 AND kind='cover')"
+    };
     let exists: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM asset_resources WHERE asset_id=?1 AND kind='cover')",
+        query,
         [asset_id],
         |r| r.get(0),
     )?;
