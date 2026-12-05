@@ -28,10 +28,10 @@ jobs:
             bundles: nsis
           - platform: macos-x64
             runner: macos-15-intel
-            bundles: dmg
+            bundles: app,dmg
           - platform: macos-arm64
             runner: macos-15
-            bundles: dmg
+            bundles: app,dmg
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -100,7 +100,7 @@ jobs:
           # Windows is unsigned; macOS uses ad-hoc signing per the product decision.
           APPLE_SIGNING_IDENTITY: '-'
         run: |
-          npm run tauri -- build --features desktop,mcp --config src-tauri/tauri.release.conf.json --bundles ${{ matrix.bundles }} -- --locked
+          npm run tauri -- build --features desktop,mcp --config src-tauri/tauri.release.conf.json --bundles "${{ matrix.bundles }}" -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/update_mcp_licenses.py --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

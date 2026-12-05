@@ -1,6 +1,7 @@
 """Installation checks must reject incomplete or mismatched shipped files."""
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import textwrap
@@ -24,6 +25,13 @@ def test_release_resources_exist_before_packaging():
     for source in resources:
         if source != engine:
             assert (ROOT / 'src-tauri' / source).exists(), f'Missing release resource: {source}'
+
+
+@pytest.mark.parametrize('platform', ['macos-x64', 'macos-arm64'])
+def test_macos_release_keeps_app_for_post_bundle_checks(platform):
+    workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+    targets = dict(re.findall(r'platform: (macos-\S+)\s+runner: \S+\s+bundles: (\S+)', workflow))
+    assert {'app', 'dmg'} <= set(targets[platform].split(','))
 
 
 def test_missing_desktop_or_notices_is_not_a_valid_install(tmp_path):
@@ -73,11 +81,19 @@ def test_build_checks_preserve_signing_failures_and_fill_cache(tmp_path, workflo
     # Exercise the macOS shell branch on this host, substituting only external
     # commands. A signing error must survive a subsequent successful Python check.
     commands = commands.replace('$IsMacOS', '$true').replace('$IsWindows', '$false')
-    commands = commands.replace('${{ matrix.bundles }}', 'dmg')
+    commands = commands.replace('${{ matrix.bundles }}', 'app,dmg')
     script = tmp_path / 'ci-failure.ps1'
-    script.write_text("""$ErrorActionPreference = 'Stop'
+    expected_bundles = 'app,dmg' if workflow == 'release.yml' else 'app'
+    script.write_text(f"$global:ExpectedBundles = '{expected_bundles}'\n" + """$ErrorActionPreference = 'Stop'
 $global:BuiltDesktop = $false
-function npm { $global:BuiltDesktop = $true; $global:LASTEXITCODE = 0 }
+function npm {
+    $bundle = [array]::IndexOf($args, '--bundles')
+    if ($bundle -ge 0 -and $args[$bundle + 1] -ne $global:ExpectedBundles) {
+        $global:LASTEXITCODE = 38
+        return
+    }
+    $global:BuiltDesktop = $true; $global:LASTEXITCODE = 0
+}
 function python {
     if ($args[0] -eq 'scripts/update_mcp_licenses.py' -and !$global:BuiltDesktop) {
         $global:LASTEXITCODE = 37
