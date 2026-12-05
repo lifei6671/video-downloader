@@ -1,5 +1,6 @@
 """Installation checks must reject incomplete or mismatched shipped files."""
 import importlib.util
+import json
 import shutil
 import subprocess
 import textwrap
@@ -12,6 +13,17 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('check_packaged_mcp', ROOT / 'scripts/check_packaged_mcp.py')
 packaging = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packaging)
+
+
+def test_release_resources_exist_before_packaging():
+    resources = json.loads((ROOT / 'src-tauri/tauri.release.conf.json').read_text(encoding='utf-8'))['bundle']['resources']
+    engine = '../python-engine/dist/video-engine/'
+    assert engine in resources
+    # PyInstaller produces the engine directory in the build job. Notice files
+    # are source artifacts and must already exist in a clean checkout.
+    for source in resources:
+        if source != engine:
+            assert (ROOT / 'src-tauri' / source).exists(), f'Missing release resource: {source}'
 
 
 def test_missing_desktop_or_notices_is_not_a_valid_install(tmp_path):
