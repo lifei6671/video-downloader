@@ -3,6 +3,7 @@ import json
 import math
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -75,9 +76,22 @@ def validate_download(source, ffmpeg, heartbeat):
         with subprocess.Popen([
             ffmpeg, '-nostdin', '-v', 'error', '-xerror', '-protocol_whitelist', 'file',
             '-i', str(source), '-map', '0:V', '-map', '0:a?', '-f', 'null', '-',
-        ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             creationflags=0x08000000 if sys.platform == 'win32' else 0) as process:
+            errors = threading.Event()
+
+            def drain_errors():
+                # FFmpeg 6.1 can report decoding errors while exiting with zero.
+                # Discard diagnostics as they arrive; only their presence matters.
+                try:
+                    while process.stderr.read(8192):
+                        errors.set()
+                except OSError:
+                    errors.set()
+
+            reader = threading.Thread(target=drain_errors, daemon=True)
             try:
+                reader.start()
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -85,12 +99,16 @@ def validate_download(source, ffmpeg, heartbeat):
                     try:
                         if process.wait(timeout=min(20, remaining)):
                             raise MediaInfoError('INCOMPLETE_MEDIA')
-                        return
+                        break
                     except subprocess.TimeoutExpired:
                         heartbeat()
             finally:
                 if process.poll() is None:
                     process.kill()
                     process.wait()
+                if reader.ident is not None:
+                    reader.join()
+            if errors.is_set():
+                raise MediaInfoError('INCOMPLETE_MEDIA')
     except OSError:
         raise MediaInfoError('INCOMPLETE_MEDIA') from None

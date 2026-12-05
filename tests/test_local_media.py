@@ -82,6 +82,55 @@ def test_download_validation_detects_late_corruption_at_unchanged_length(tmp_pat
         local_media.validate_download(source, ffmpeg, lambda: None)
 
 
+@pytest.mark.parametrize('diagnostic_bytes,exit_code', [(0, 0), (2 * 1024 * 1024, 0), (0, 1)])
+def test_download_validation_checks_diagnostics_and_drains_full_pipe(monkeypatch, tmp_path, diagnostic_bytes, exit_code):
+    real_popen = subprocess.Popen
+    children = []
+
+    def start(_args, **kwargs):
+        child = real_popen([sys.executable, '-c',
+                           f'import sys; sys.stderr.buffer.write(b"x" * {diagnostic_bytes}); sys.exit({exit_code})'],
+                          **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(local_media.subprocess, 'Popen', start)
+    if diagnostic_bytes or exit_code:
+        with pytest.raises(local_media.MediaInfoError, match='^INCOMPLETE_MEDIA$'):
+            local_media.validate_download(tmp_path / 'clip.mp4', 'fixture', lambda: None)
+    else:
+        local_media.validate_download(tmp_path / 'clip.mp4', 'fixture', lambda: None)
+    assert children[0].poll() is not None
+    assert children[0].stderr.closed
+
+
+def test_download_validation_reaps_child_and_reader_when_heartbeat_cancels(monkeypatch, tmp_path):
+    real_popen = subprocess.Popen
+    children = []
+
+    def start(_args, **kwargs):
+        child = real_popen([sys.executable, '-c', 'import time; time.sleep(120)'], **kwargs)
+        children.append(child)
+        real_wait = child.wait
+
+        def wait(timeout=None):
+            if timeout is not None:
+                raise subprocess.TimeoutExpired('fixture', timeout)
+            return real_wait()
+
+        child.wait = wait
+        return child
+
+    def cancel():
+        raise RuntimeError('cancel validation')
+
+    monkeypatch.setattr(local_media.subprocess, 'Popen', start)
+    with pytest.raises(RuntimeError, match='^cancel validation$'):
+        local_media.validate_download(tmp_path / 'clip.mp4', 'fixture', cancel)
+    assert children[0].poll() is not None
+    assert children[0].stderr.closed
+
+
 @pytest.mark.parametrize('extension,codec', [('mp4', 'libx264'), ('mov', 'libx264'), ('mkv', 'libx264'), ('webm', 'libvpx')])
 def test_real_probe_preserves_original_video_bytes(tmp_path, extension, codec):
     ffmpeg, ffprobe = local_tools.installed_tool('ffmpeg'), local_tools.installed_tool('ffprobe')
