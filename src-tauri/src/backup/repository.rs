@@ -36,6 +36,7 @@ pub(crate) fn init_in_transaction(
     tx.execute_batch(include_str!("operation-display.sql"))?;
     tx.execute_batch(include_str!("operation-events.sql"))?;
     cover_store::init(tx)?;
+    super::reconcile::init_display_revision(tx)?;
     cover_store::migrate_backup(tx)?;
     // Reclaim captures left by older terminal paths, preserving uncertain/canceled work.
     tx.execute("DELETE FROM backup_operation_captures WHERE operation_id IN (SELECT operation_id FROM backup_operations WHERE kind='upload' AND state='completed')", [])?;

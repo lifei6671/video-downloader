@@ -286,7 +286,7 @@ async fn unchanged_space_reimports_after_another_space_changes_shared_projection
         repository::save_space(db,&other)?;
         db.execute("INSERT INTO backup_space_assets(space_id,remote_asset_id,local_asset_id) VALUES(?1,?2,?2)",params![other.space_id,f.id])?;
         for (scope,remote,title) in [(provider.scope(),&a,"space A"),(&scope_b,&b,"space B"),(provider.scope(),&a,"space A")] {
-            sync_engine::import_asset(db,scope,remote)?;
+            sync_engine::import_assets(db,scope,std::slice::from_ref(remote))?;
             assert_eq!(repository::asset(db,&f.id)?.unwrap().metadata["title"],title);
         }
         Ok(())

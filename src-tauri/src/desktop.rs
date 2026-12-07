@@ -214,15 +214,18 @@ async fn start_asset_transcription(
         .map_err(error)
 }
 #[tauri::command]
-fn copy_asset_transcript(
+async fn copy_asset_transcript(
     app: tauri::AppHandle,
-    core: State<AppCore>,
+    core: State<'_, AppCore>,
     asset_id: String,
 ) -> Result<(), String> {
-    let value = core
-        .asset_transcript(&asset_id)
-        .map_err(error)?
-        .ok_or("TRANSCRIPTION_NOT_FOUND")?;
+    let core = core.inner().clone();
+    let value = tauri::async_runtime::spawn_blocking(move || {
+        core.asset_transcript(&asset_id).map_err(error)
+    })
+    .await
+    .map_err(|_| "DATABASE_ERROR".to_string())??
+    .ok_or("TRANSCRIPTION_NOT_FOUND")?;
     app.clipboard()
         .write_text(value.text)
         .map_err(|_| "CLIPBOARD_ERROR".into())
@@ -233,14 +236,20 @@ async fn export_asset_transcript(
     core: State<'_, AppCore>,
     asset_id: String,
 ) -> Result<Option<String>, String> {
-    let text = core
-        .asset_transcript(&asset_id)
-        .map_err(error)?
-        .ok_or("TRANSCRIPTION_NOT_FOUND")?;
-    let source = core
-        .backup_asset(&asset_id)
-        .map_err(error)?
-        .and_then(|a| a.path);
+    let core = core.inner().clone();
+    let (text, source) = tauri::async_runtime::spawn_blocking(move || {
+        let text = core
+            .asset_transcript(&asset_id)
+            .map_err(error)?
+            .ok_or("TRANSCRIPTION_NOT_FOUND")?;
+        let source = core
+            .backup_asset(&asset_id)
+            .map_err(error)?
+            .and_then(|a| a.path);
+        Ok::<_, String>((text, source))
+    })
+    .await
+    .map_err(|_| "DATABASE_ERROR".to_string())??;
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
@@ -254,9 +263,23 @@ async fn export_asset_transcript(
         return Ok(None);
     };
     let path = file.into_path().map_err(|_| "IO_ERROR")?;
-    yingqu_core::desktop_core::transcription::export_text(&text.text, source.as_deref(), &path)
-        .map_err(error)?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    tauri::async_runtime::spawn_blocking(move || {
+        yingqu_core::desktop_core::transcription::export_text(&text.text, source.as_deref(), &path)
+            .map_err(error)?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|_| "IO_ERROR".to_string())?
+}
+#[tauri::command]
+async fn backup_display_revision(core: State<'_, AppCore>) -> Result<u32, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        yingqu_core::backup::reconcile::display_revision(&core)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(error)
 }
 #[tauri::command]
 async fn list_backup_assets(
@@ -659,17 +682,23 @@ async fn list_tasks(core: State<'_, AppCore>) -> Result<Vec<Task>, &'static str>
         .map_err(|_| "DATABASE_ERROR")
 }
 #[tauri::command]
-fn list_video_transcripts(
-    core: State<AppCore>,
+async fn list_video_transcripts(
+    core: State<'_, AppCore>,
 ) -> Result<Vec<yingqu_core::desktop_core::transcription::Snapshot>, String> {
-    core.transcripts().map_err(error)
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.transcripts().map_err(error))
+        .await
+        .map_err(|_| "DATABASE_ERROR".to_string())?
 }
 #[tauri::command]
-fn get_video_transcript(
-    core: State<AppCore>,
+async fn get_video_transcript(
+    core: State<'_, AppCore>,
     task_id: String,
 ) -> Result<Option<yingqu_core::desktop_core::transcription::Snapshot>, String> {
-    core.transcript(&task_id).map_err(error)
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.transcript(&task_id).map_err(error))
+        .await
+        .map_err(|_| "DATABASE_ERROR".to_string())?
 }
 #[tauri::command]
 async fn start_video_transcription(
@@ -691,12 +720,16 @@ async fn cancel_video_transcription(
         .map_err(error)
 }
 #[tauri::command]
-fn copy_video_transcript(
+async fn copy_video_transcript(
     app: tauri::AppHandle,
-    core: State<AppCore>,
+    core: State<'_, AppCore>,
     task_id: String,
 ) -> Result<(), String> {
-    let result = core.transcript_text(&task_id).map_err(error)?;
+    let core = core.inner().clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || core.transcript_text(&task_id).map_err(error))
+            .await
+            .map_err(|_| "DATABASE_ERROR".to_string())??;
     app.clipboard()
         .write_text(result.text)
         .map_err(|_| "CLIPBOARD_WRITE_FAILED".into())
@@ -707,22 +740,28 @@ async fn export_video_transcript(
     core: State<'_, AppCore>,
     task_id: String,
 ) -> Result<Option<String>, String> {
-    let result = core.transcript_text(&task_id).map_err(error)?;
-    let directory = result
-        .source
-        .path
-        .parent()
-        .filter(|p| p.is_dir())
-        .map(|p| p.to_path_buf())
-        .unwrap_or(core.settings().download_directory);
-    let filename = result
-        .source
-        .path
-        .file_stem()
-        .ok_or("IO_ERROR")?
-        .to_string_lossy()
-        .into_owned()
-        + ".txt";
+    let core = core.inner().clone();
+    let (result, directory, filename) = tauri::async_runtime::spawn_blocking(move || {
+        let result = core.transcript_text(&task_id).map_err(error)?;
+        let directory = result
+            .source
+            .path
+            .parent()
+            .filter(|p| p.is_dir())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| core.settings().download_directory);
+        let filename = result
+            .source
+            .path
+            .file_stem()
+            .ok_or("IO_ERROR")?
+            .to_string_lossy()
+            .into_owned()
+            + ".txt";
+        Ok::<_, String>((result, directory, filename))
+    })
+    .await
+    .map_err(|_| "DATABASE_ERROR".to_string())??;
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
@@ -737,8 +776,12 @@ async fn export_video_transcript(
         return Ok(None);
     };
     let path = file.into_path().map_err(|_| "IO_ERROR")?;
-    yingqu_core::desktop_core::transcription::export_txt(&result, &path).map_err(error)?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    tauri::async_runtime::spawn_blocking(move || {
+        yingqu_core::desktop_core::transcription::export_txt(&result, &path).map_err(error)?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|_| "IO_ERROR".to_string())?
 }
 #[tauri::command]
 async fn get_settings(app: tauri::AppHandle) -> Result<Settings, &'static str> {
@@ -881,15 +924,26 @@ fn get_profile_proxy(core: State<AppCore>, platform: String) -> Result<Option<St
     core.proxy(&platform).map_err(error)
 }
 #[tauri::command]
-async fn get_task_cover(core: State<'_, AppCore>, task_id: String) -> Result<Vec<u8>, String> {
+async fn get_task_cover(
+    core: State<'_, AppCore>,
+    task_id: String,
+) -> Result<tauri::ipc::Response, String> {
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || core.cover(&task_id).map_err(error))
         .await
         .map_err(|_| "IO_ERROR".to_string())?
+        .map(tauri::ipc::Response::new)
 }
 #[tauri::command]
-fn get_author_avatar(core: State<AppCore>, task_id: String) -> Result<Vec<u8>, String> {
-    core.author_avatar(&task_id).map_err(error)
+async fn get_author_avatar(
+    core: State<'_, AppCore>,
+    task_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || core.author_avatar(&task_id).map_err(error))
+        .await
+        .map_err(|_| "IO_ERROR".to_string())?
+        .map(tauri::ipc::Response::new)
 }
 #[tauri::command]
 async fn save_task_cover(
@@ -925,11 +979,12 @@ async fn get_task_image(
     core: State<'_, AppCore>,
     task_id: String,
     index: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<tauri::ipc::Response, String> {
     let core = core.inner().clone();
     tauri::async_runtime::spawn_blocking(move || core.image(&task_id, index).map_err(error))
         .await
         .map_err(|_| "IO_ERROR".to_string())?
+        .map(tauri::ipc::Response::new)
 }
 #[tauri::command]
 fn local_album_members(core: State<AppCore>, task_id: String) -> Result<Vec<usize>, String> {
@@ -1207,17 +1262,23 @@ async fn select_download_directory(
     }
 }
 #[tauri::command]
-fn reveal_download(
+async fn reveal_download(
     app: tauri::AppHandle,
-    core: State<AppCore>,
+    core: State<'_, AppCore>,
     task_id: String,
 ) -> Result<(), String> {
-    let task = core
-        .list()
-        .into_iter()
-        .find(|t| t.id == task_id && t.status == Status::Completed)
-        .ok_or("TASK_NOT_FOUND")?;
-    let path = task.path.filter(|p| p.exists()).ok_or("FILE_MISSING")?;
+    let core = core.inner().clone();
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        let task = core.task(&task_id).map_err(error)?;
+        if task.status != Status::Completed {
+            return Err("TASK_NOT_FOUND".to_string());
+        }
+        task.path
+            .filter(|p| p.exists())
+            .ok_or_else(|| "FILE_MISSING".to_string())
+    })
+    .await
+    .map_err(|_| "IO_ERROR".to_string())??;
     app.opener()
         .reveal_item_in_dir(path)
         .map_err(|_| "IO_ERROR".into())
@@ -1667,6 +1728,7 @@ fn main() {
             delete_asset_and_backup,
             export_asset_transcript,
             list_backup_assets,
+            backup_display_revision,
             refresh_backup_assets,
             get_asset_transcript,
             get_asset_cover,

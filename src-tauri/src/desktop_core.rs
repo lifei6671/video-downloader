@@ -333,6 +333,9 @@ pub struct Core {
     // Transfers and per-asset deletion share this lease; global maintenance is exclusive.
     pub(crate) backup_write_lock: tokio::sync::RwLock<()>,
     pub(crate) telegram_map_refresh: tokio::sync::Mutex<()>,
+    pub(crate) telegram_known_projection:
+        Mutex<Option<crate::backup::telegram_provider::KnownProjection>>,
+    pub(crate) backup_imported_batch: Mutex<Option<crate::backup::sync_engine::ImportedBatch>>,
     _instance_lock: std::fs::File,
     inner: Mutex<Inner>,
     douyin_page_reader: Mutex<Option<crate::douyin_browser::Reader>>,
@@ -880,6 +883,8 @@ impl Core {
             backup_history_registered: Default::default(),
             backup_write_lock: tokio::sync::RwLock::new(()),
             telegram_map_refresh: tokio::sync::Mutex::new(()),
+            telegram_known_projection: Mutex::default(),
+            backup_imported_batch: Mutex::default(),
             _instance_lock: instance_lock,
             inner: Mutex::new(Inner {
                 author_detail: None,
@@ -988,12 +993,15 @@ impl Core {
     }
 
     pub fn list(&self) -> Vec<Task> {
-        let inner = self.inner.lock().unwrap();
-        let mut profiles = authors::display_profiles(&inner.db).unwrap_or_default();
-        inner
-            .tasks
-            .iter()
-            .cloned()
+        let (tasks, mut profiles) = {
+            let inner = self.inner.lock().unwrap();
+            (
+                inner.tasks.clone(),
+                authors::display_profiles(&inner.db).unwrap_or_default(),
+            )
+        };
+        tasks
+            .into_iter()
             .map(|mut t| {
                 t.file_missing = t.status == Status::Completed && file_missing(&t);
                 if let (Some(profile), Some(video)) = (profiles.remove(&t.id), t.video.as_mut()) {
@@ -1002,6 +1010,22 @@ impl Core {
                 t
             })
             .collect()
+    }
+
+    /// Single-record actions must not project or stat the entire task history.
+    pub fn task(&self, id: &str) -> Result<Task> {
+        let mut task = {
+            let inner = self.inner.lock().unwrap();
+            let task = inner
+                .tasks
+                .iter()
+                .find(|task| task.id == id)
+                .context("TASK_NOT_FOUND")?
+                .clone();
+            authors::display_task(&inner.db, task)
+        };
+        task.file_missing = task.status == Status::Completed && file_missing(&task);
+        Ok(task)
     }
 
     pub fn backup_asset(&self, id: &str) -> Result<Option<crate::backup::model::Asset>> {
@@ -1853,11 +1877,7 @@ impl Core {
         authors::avatar(&inner.db, id, video)
     }
     pub fn export_cover(&self, id: &str) -> Result<(String, Vec<u8>)> {
-        let task = self
-            .list()
-            .into_iter()
-            .find(|t| t.id == id)
-            .context("TASK_NOT_FOUND")?;
+        let task = self.task(id)?;
         let video = task.video.context("FILE_MISSING")?;
         let body = if video["kind"] == "image_album" {
             self.image(id, 0)?
@@ -2083,18 +2103,10 @@ impl Core {
         if let Some(task) = self.retry_author_download(id)? {
             return Ok(task);
         }
-        if self.list().iter().any(|task| {
-            task.id == id
-                && task.video.is_none()
-                && task.telegram_link.is_some()
-                && task.download_requested
-        }) {
+        let task = self.task(id)?;
+        if task.video.is_none() && task.telegram_link.is_some() && task.download_requested {
             self.download(id, false)?;
-            return self
-                .list()
-                .into_iter()
-                .find(|task| task.id == id)
-                .context("TASK_NOT_FOUND");
+            return self.task(id);
         }
         let (input, resolver, format_id, start_download) = {
             let inner = self.inner.lock().unwrap();
@@ -3127,10 +3139,7 @@ impl Core {
         };
         if start && ready {
             let task_id = self.submit_download(id, false, None)?;
-            self.list()
-                .into_iter()
-                .find(|task| task.id == task_id)
-                .context("TASK_NOT_FOUND")
+            self.task(&task_id)
         } else {
             Ok(submitted)
         }
@@ -4137,6 +4146,9 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod read_performance_tests {
+        include!("read_performance_tests.rs");
+    }
     mod runtime_directory_tests {
         include!("runtime_directory_tests.rs");
     }

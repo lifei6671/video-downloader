@@ -968,7 +968,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const [resolveSource, setResolveSource] = useState('');
   const pageContentRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { pageContentRef.current?.scrollTo(0, 0); }, [page]);
-  const backup = useBackupTasks(connected);
+  const backup = useBackupTasks(connected, page === 'tasks' || page === 'download');
   const backupSettings = backup.settings;
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('download');
   const settingsActive = page === 'settings';

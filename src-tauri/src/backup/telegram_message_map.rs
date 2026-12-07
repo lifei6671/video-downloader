@@ -123,12 +123,16 @@ fn changed_messages(
     }
 }
 
+const LOAD_SNAPSHOT_SQL: &str =
+    "SELECT document_json,revision,index_body FROM telegram_mapped_documents WHERE space_id=?";
+
 fn load(db: &Connection, space: &str, high: i64) -> Result<ChannelSnapshot> {
     let mut snapshot = ChannelSnapshot {
         high,
         ..Default::default()
     };
-    let mut query = db.prepare("SELECT document_json,revision,index_body FROM telegram_mapped_documents WHERE space_id=? ORDER BY rowid")?;
+    // order() below supplies the semantic order without sorting large BLOBs in SQLite.
+    let mut query = db.prepare(LOAD_SNAPSHOT_SQL)?;
     let mut rows = query.query([space])?;
     while let Some(row) = rows.next()? {
         let doc: RemoteDocument = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
@@ -275,6 +279,17 @@ impl GrammersTransport {
     ) -> Result<T> {
         refresh_with(core, target, io, self, project).await
     }
+
+    pub(in crate::backup) async fn with_known_snapshot<T>(
+        &self,
+        core: &Core,
+        target: &Target,
+        io: &Io,
+        known: Option<(i32, i64)>,
+        project: impl FnOnce(Option<ChannelSnapshot>, (i32, i64)) -> Result<T>,
+    ) -> Result<T> {
+        refresh_snapshot_with(core, target, io, self, known, project).await
+    }
 }
 
 trait MessageSource {
@@ -407,6 +422,20 @@ async fn refresh_with<T>(
     source: &impl MessageSource,
     project: impl FnOnce(ChannelSnapshot) -> Result<T>,
 ) -> Result<T> {
+    refresh_snapshot_with(core, target, io, source, None, |snapshot, _| {
+        project(snapshot.context("TELEGRAM_INDEX_INVALID")?)
+    })
+    .await
+}
+
+async fn refresh_snapshot_with<T>(
+    core: &Core,
+    target: &Target,
+    io: &Io,
+    source: &impl MessageSource,
+    known: Option<(i32, i64)>,
+    project: impl FnOnce(Option<ChannelSnapshot>, (i32, i64)) -> Result<T>,
+) -> Result<T> {
     io.check()?;
     // Read the cursor only after admission. A slower full scan or difference
     // must not overwrite a newer cache committed by another uploader.
@@ -485,12 +514,18 @@ async fn refresh_with<T>(
             };
             let high = old_high.max(fresh.high);
             io.check()?;
-            return project(core.backup_db(|db| {
+            // Reuse only a projection accepted for this exact durable position,
+            // after the server has confirmed a complete, empty difference.
+            if pts == old_pts && ids.is_empty() && known == Some((old_pts, old_high)) {
+                return project(None, (pts, high));
+            }
+            let snapshot = core.backup_db(|db| {
                 if pts != old_pts {
                     save(db, target, pts, high, Some(&ids), &fresh)?;
                 }
                 load(db, space, high)
-            })?);
+            })?;
+            return project(Some(snapshot), (pts, high));
         }
     } else {
         delete_timing::selected_full_scan("missing_mapping", None);
@@ -503,7 +538,8 @@ async fn refresh_with<T>(
     let fresh = verify_indexes(source, fresh, io).await?;
     io.check()?;
     core.backup_db(|db| save(db, target, pts, fresh.high, None, &fresh))?;
-    project(fresh)
+    let high = fresh.high;
+    project(Some(fresh), (pts, high))
 }
 
 #[cfg(test)]

@@ -1,5 +1,13 @@
 # 技术文档
 
+- [周期性 I/O 峰值复核](periodic-io-performance-validation.md)：消息映射临时排序、无变化重放与导入、前台列表失效和文件检查的归因、修复与 Release 对比。
+
+- [Windows Release 空闲实测](native-idle-performance-validation.md)：同一资料库下旧版与优化版的原生前台、最小化、恢复 CPU 和逻辑 I/O 对比，以及剩余周期性峰值。
+
+- [读取路径性能复核](read-path-performance-validation.md)：单任务操作、文案摘要与详情、二进制图片传输、初始状态合并和默认选择算法的隔离测量与验证。
+
+- [空闲备份 I/O 优化](idle-io-optimization-validation.md)：数据库版本检查、隐藏页面停止刷新、队列索引与共享准备，以及隔离性能测量和回归范围。
+
 - [废弃独立素材库剥离](retired-library-removal-validation.md)：移除独立资料和 MCP 入口，保留下载、备份、冷启动优化与历史数据。
 
 - [冷启动优化验证](startup-performance-validation.md)：封面元数据查询、数据库与 WebView 并行初始化、Core 与 Windows 原生计时及验证边界。

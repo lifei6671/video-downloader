@@ -157,11 +157,14 @@ YouTube 请求被重定向至 `https://www.google.com/sorry/index` 或 `/sorry/`
 | `resolve_video` | 输入分享文本及 resolver，创建 task_id，异步解析并发出快照 |
 | `open_project_page` | 接收 source / issues / releases / license / credits，以及 credit-ytdlp / credit-dtk / credit-tauri / credit-react / credit-shadcn / credit-lucide 固定标识，后六项打开对应组件 GitHub 仓库；仅 releases 可附 release_tag（经正式 SemVer 标签校验），打开本项目对应 Release 详情页；失败返回 OPEN_LINK_FAILED，不接受任意 URL |
 | `check_for_updates` | 无前端参数；Rust 以实际应用版本请求本项目 GitHub 最新正式 Release，返回 current_version、latest_version、release_tag、has_update、release_notes、published_at；15 秒总超时，网络、限流、无正式版及异常响应均明确失败，不伪报已是最新 |
-| `get_task_image` | 接收 task_id/index，从 Rust 所拥有预览或已完成清单读取图片字节 |
+| `get_task_image` | 接收 task_id/index，从 Rust 所拥有预览或已完成清单读取图片字节；通过二进制 IPC 返回 ArrayBuffer |
+| `get_task_cover` / `get_author_avatar` | 阻塞线程池读取现有缓存或已校验文件，以二进制 IPC 返回 ArrayBuffer；前端继续复用 Blob URL 缓存 |
 | `start_download` | 仅接收 task_id，使用 Rust 保存的作品身份和任务配置排队 |
 | `cancel_task` | 取消等待或终止对应子进程，资源释放后进入终态 |
 | `retry_task` | 失败/取消任务复用原 ID 与创建时间，清空进度和错误后重新解析与从零下载；无作品身份时要求重输 |
-| `list_tasks` | 状态筛选、分页，返回权威快照 |
+| `list_tasks` | 返回任务展示快照，前端渐进展示；文件存在性检查在主状态锁之外执行，单条操作按 ID 读取，不调用全量列表 |
+| `list_video_transcripts` / `get_video_transcript` | 阻塞线程池查询固定只读连接；列表单次批量读取不含正文的摘要，详情按需读取正文；运行中与未保存的内存状态优先 |
+| `backup_display_revision` | 在固定只读连接查询 SQLite 数据版本，供前端判断是否需要重读备份列表；数据库访问在阻塞线程池执行 |
 | `get_settings` / `save_settings` | 非敏感设置和凭据配置状态；替换/清除 Cookie 必须明确操作 |
 | `select_download_directory` | 系统目录选择与可用性校验 |
 | `reveal_download` | 从记录定位文件，缺失则提示 |
@@ -171,6 +174,10 @@ YouTube 请求被重定向至 `https://www.google.com/sorry/index` 或 `/sorry/`
 | `delete_local_file` | 直接删除本地作品后移除任务与数据库下载记录；图集仅删除任务清单文件，保留用户额外文件；文件操作失败保留记录，数据库失败保留记录供重试 |
 
 事件 `task_updated` 返回完整展示快照：task_id、递增 revision、状态、预览、字节/速度、脱敏错误及完成路径。约 250 ms 合并进度，终态立即通知。前端先监听再读快照，按 revision 合并；重挂载重新查询。未完成最高显示 99%，文件与数据库提交后才显示 100%。
+
+备份列表仅在下载、已下载页面且文档可见时每秒检查展示版本。展示/回执依赖表的事务触发器更新 generation，诊断日志和同步检查点不触发整页重读；本机路径保留 30 秒存在检查，仅在存在状态改变时更新展示版本。页面返回、文档恢复可见或获得焦点时立即刷新，显式操作与删除事件强制补读。后台队列仍独立运行，三个 worker 共享准备结果，数据库写入或 30 秒文件恢复期限使其失效；待上传与队列状态使用专用索引，保留原 FIFO、两秒轻量检查及事件唤醒。Telegram 保留一个已验证频道投影，服务端完整空差异且持久化位置匹配时复用；相同远端批次与相同本机 generation 复用已提交导入证明，变化或缓存缺失时按现有路径验证，失败不发布成功导入证明。详见[空闲备份 I/O 优化](idle-io-optimization-validation.md)及[周期性峰值复核](periodic-io-performance-validation.md)。
+
+单条封面导出、重试、下载提交返回值及文件定位按任务 ID 投影；全量展示快照先复制状态，再在锁外检查文件。文案摘要不复制识别正文，初始摘要在前端一次合并并保留较新序号事件；文案复制与导出的读取阶段，以及导出的文件写入，也交给阻塞线程池。默认选中素材使用线性扫描，保留原视频优先、同时间稳定顺序和图集回退规则。详见[读取路径性能复核](read-path-performance-validation.md)。
 
 YouTube 下载速度由 Rust 按实际累计传输字节约每 1 秒采样，覆盖 HTTP 分块及音视频流切换，不直接展示会重置或缺失的上游瞬时速度；首个采样窗口内显示未知，后续窗口沿用最近一次实测值，进入合并阶段清空。剩余时间按相同速度和剩余传输字节计算；其他平台及约 250 ms 的字节/进度刷新保持不变。进入合并阶段表示所选音视频流已经下载完毕，界面仅显示合并状态与已下载字节，不再显示下载进度条、下载速度或预计下载剩余时间；合并、文件校验和最终提交成功后才标记任务完成。
 

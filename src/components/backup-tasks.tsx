@@ -62,7 +62,7 @@ export function indexBackup(assets: BackupAsset[], operations: BackupOperation[]
   return {assetsById, operationsByAsset};
 }
 
-export function useBackupTasks(active: boolean) {
+export function useBackupTasks(active: boolean, visible = true) {
   const [settings, setSettings] = useState<BackupSettings | null>(null);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [syncPreference, setSyncPreference] = useState<{settings: typeof settings; enabled: boolean} | null>(null);
@@ -140,27 +140,46 @@ export function useBackupTasks(active: boolean) {
     finally { if (live.current) setRefreshing(false); }
   }, [settings, reload]);
   useEffect(() => {
-    if (!settings) return;
+    if (!active || !visible || !settings) return;
     let running = false, refreshAfterRead = false, disposed = false;
-    const tick = async () => {
-      if (running || disposed) return;
+    let lastRevision: number | null = null;
+    const tick = async (force = false) => {
+      if (disposed || document.hidden) return;
+      if (running) { refreshAfterRead ||= force; return; }
       running = true;
-      try { await reload(false); pollError.current = ''; }
+      try {
+        const revision = await api.backupDisplayRevision();
+        if (disposed || document.hidden) return;
+        // The revision also checks cached file paths after their 30-second expiry.
+        if (force || revision !== lastRevision) {
+          await reload(false);
+          if (!disposed) lastRevision = revision;
+        }
+        pollError.current = '';
+      }
       catch (e) { const message = errorText(e); if (live.current && pollError.current !== message) { pollError.current = message; toast.error(message, { id: 'backup-error' }); } }
       finally {
         running = false;
-        if (refreshAfterRead) { refreshAfterRead = false; void tick(); }
+        if (refreshAfterRead) { refreshAfterRead = false; void tick(true); }
       }
     };
     // A read already in progress may predate the committed deletion.
     const stop = api.onBackupAssetDeleted(() => {
       if (running) refreshAfterRead = true;
-      else void tick();
+      else void tick(true);
     }).catch(() => undefined);
+    const resume = () => { if (!document.hidden) void tick(true); };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
     void tick();
     const timer = setInterval(() => void tick(), 1000);
-    return () => { disposed = true; clearInterval(timer); void stop.then(off => off?.()); };
-  }, [settings, reload]);
+    return () => {
+      disposed = true; clearInterval(timer);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+      void stop.then(off => off?.());
+    };
+  }, [active, visible, settings, reload]);
   async function run(action: () => Promise<unknown>, message?: string) {
     try { await action(); await reload(); if (live.current && message) toast.success(message); }
     catch (e) { if (live.current && e !== 'CANCELED') toast.error(errorText(e), { id: 'backup-error' }); }

@@ -54,6 +54,14 @@ pub struct TelegramProvider {
     target: Target,
     capabilities: ProviderCapabilities,
 }
+
+/// One current channel projection; changing targets replaces rather than grows the cache.
+#[derive(Clone)]
+pub(crate) struct KnownProjection {
+    target: Target,
+    position: (i32, i64),
+    projection: Arc<Projection>,
+}
 /// Resolve the remote identity within its space before reading local presentation metadata.
 fn asset_presentation(
     db: &rusqlite::Connection,
@@ -539,8 +547,11 @@ impl TelegramProvider {
         core.backup_db(|db| {
             let tx=db.unchecked_transaction()?;
             let old:Option<String>=tx.query_row("SELECT cursor_json FROM telegram_observed_prefix WHERE space_id=?",[space],|r|r.get(0)).optional()?;
-            if let Some(old)=old {cursor.covers(&serde_json::from_str(&old)?)?;}
-            tx.execute("INSERT INTO telegram_observed_prefix VALUES(?1,?2) ON CONFLICT(space_id) DO UPDATE SET cursor_json=excluded.cursor_json",rusqlite::params![space,serde_json::to_string(cursor)?])?;
+            if let Some(old)=&old {cursor.covers(&serde_json::from_str(old)?)?;}
+            let raw = serde_json::to_string(cursor)?;
+            if old.as_ref() != Some(&raw) {
+                tx.execute("INSERT INTO telegram_observed_prefix VALUES(?1,?2) ON CONFLICT(space_id) DO UPDATE SET cursor_json=excluded.cursor_json",rusqlite::params![space,raw])?;
+            }
             tx.commit()?;Ok(())
         })
     }
@@ -1063,9 +1074,65 @@ impl BackupProvider for TelegramProvider {
     fn read_assets(&self, ids: Vec<String>) -> ProviderFuture<'_, Vec<RemoteAsset>> {
         Box::pin(async move {
             if ids.is_empty() { return Ok(Vec::new()); }
-            let mut projection = self.projection("read_asset", self.saved_cursor()?).await?;
-            Ok(ids.into_iter().filter_map(|id| projection.assets.remove(&id))
-                .map(|asset| telegram_replay::remote(self.scope(),asset)).collect())
+            let target = self.target.clone();
+            let previous = self.saved_cursor()?;
+            let projection = self
+                .request("read_asset", None, move |core, transport, io| {
+                    Box::pin(async move {
+                        let known = core
+                            .telegram_known_projection
+                            .lock()
+                            .expect("known Telegram projection lock poisoned")
+                            .clone()
+                            .filter(|cached| cached.target == target);
+                        transport
+                            .with_known_snapshot(
+                                core,
+                                &target,
+                                io,
+                                known.as_ref().map(|cached| cached.position),
+                                |snapshot, position| {
+                                    let projection = if let Some(snapshot) = snapshot {
+                                        Arc::new(Self::project_snapshot(
+                                            core,
+                                            &target,
+                                            io,
+                                            previous.as_ref(),
+                                            &snapshot,
+                                        )?)
+                                    } else {
+                                        let cached = known.context("TELEGRAM_INDEX_INVALID")?;
+                                        if let Some(previous) = previous.as_ref() {
+                                            cached.projection.cursor.covers(previous)?;
+                                        }
+                                        Self::observe(
+                                            core,
+                                            &target.scope.space_id,
+                                            &cached.projection.cursor,
+                                        )?;
+                                        cached.projection
+                                    };
+                                    *core
+                                        .telegram_known_projection
+                                        .lock()
+                                        .expect("known Telegram projection lock poisoned") =
+                                        Some(KnownProjection {
+                                            target: target.clone(),
+                                            position,
+                                            projection: projection.clone(),
+                                        });
+                                    Ok(projection)
+                                },
+                            )
+                            .await
+                    })
+                })
+                .await?;
+            Ok(ids
+                .into_iter()
+                .filter_map(|id| projection.assets.get(&id).cloned())
+                .map(|asset| telegram_replay::remote(self.scope(), asset))
+                .collect())
         })
     }
     fn publish_change(

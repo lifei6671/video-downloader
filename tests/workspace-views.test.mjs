@@ -55,6 +55,24 @@ test('canonical task categories remain stable; cancellation waits for resource r
   assert.equal(downloadCategory({ status: 'canceled', canceling: true }), 'run');
 });
 
+test('latest material linear selection keeps stable ties, fallbacks and input order', () => {
+  const oldSelection = (tasks, assets) => {
+    const rows = [...tasks.slice().sort((a,b)=>(b.completed_at??b.created_at)-(a.completed_at??a.created_at)).map(task=>({key:task.id,video:task.video})),
+      ...assets.map(asset=>({key:`asset:${asset.asset_id}`,video:asset.metadata}))];
+    return (rows.find(row=>row.video?.kind!=='image_album'&&!row.video?.output_audio)??rows[0])?.key??null;
+  };
+  let seed=17;
+  const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed;};
+  for(let run=0;run<100;run++) {
+    const tasks=Array.from({length:run%20},(_,i)=>({id:`task-${i}`,created_at:random()%5,completed_at:i%3?random()%5:null,
+      video:i%7?{kind:random()%2?'video':'image_album',output_audio:random()%4===0}:undefined}));
+    const assets=Array.from({length:run%4},(_,i)=>({asset_id:`asset-${i}`,metadata:{kind:random()%2?'video':'image_album',output_audio:random()%4===0}}));
+    const before=structuredClone({tasks,assets});
+    assert.equal(latestMaterialKey(tasks,assets),oldSelection(tasks,assets));
+    assert.deepEqual({tasks,assets},before);
+  }
+});
+
 test('failed tasks belong to both ongoing and failed views without changing actual task state', () => {
   const categories=['run','completed','failed','canceled'];
   for(const status of ['parsing','ready','queued','downloading','completed','failed','canceled']) {

@@ -263,7 +263,12 @@ pub fn fields(asset: &Asset) -> FieldPatch {
         source["kind"] = "image_album".into();
         source["album_files"] = m["album_files"].clone();
     }
-    for field in ["description", "output_preset", "output_container", "output_audio"] {
+    for field in [
+        "description",
+        "output_preset",
+        "output_container",
+        "output_audio",
+    ] {
         if let Some(value) = m.get(field) {
             source[field] = value.clone();
         }
@@ -448,9 +453,19 @@ impl DeferredPulls {
     }
 }
 
+pub(super) const KNOWN_ASSET_IDS_SQL: &str =
+    "SELECT remote_asset_id FROM backup_space_assets WHERE space_id=? AND version_json IS NOT NULL";
+
 pub struct SyncEngine {
     core: Arc<Core>,
     provider: Arc<dyn BackupProvider>,
+}
+
+/// A single committed batch. Display/receipt mutations invalidate the local generation.
+pub(crate) struct ImportedBatch {
+    space: String,
+    generation: i64,
+    digest: [u8; 32],
 }
 impl SyncEngine {
     pub fn new(core: Arc<Core>, provider: Arc<dyn BackupProvider>) -> Self {
@@ -485,7 +500,7 @@ impl SyncEngine {
         self.check_space()?;
         let scope = self.provider.scope();
         let ids = self.core.backup_db(|db| {
-            let mut query = db.prepare("SELECT remote_asset_id FROM backup_space_assets WHERE space_id=? AND version_json IS NOT NULL")?;
+            let mut query = db.prepare(KNOWN_ASSET_IDS_SQL)?;
             let rows = query.query_map([&scope.space_id], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
@@ -494,15 +509,52 @@ impl SyncEngine {
         let assets = scoped(self, &mut cancel, self.provider.read_assets(ids)).await?;
         self.check_space()?;
         let count = assets.len();
-        self.core.backup_db(|db| {
-            let tx = db.unchecked_transaction()?;
-            for asset in assets {
-                import_asset(&tx, scope, &asset)?;
-            }
-            tx.commit()?;
-            Ok(())
-        })?;
+        self.import_known_assets(&assets)?;
         Ok(count)
+    }
+
+    pub(super) fn import_known_assets(&self, assets: &[RemoteAsset]) -> Result<()> {
+        let scope = self.provider.scope();
+        let mut digest = Sha256::new();
+        digest.update(serde_json::to_vec(scope)?);
+        for remote in assets {
+            digest.update(serde_json::to_vec(&remote.snapshot)?);
+            digest.update(serde_json::to_vec(&remote.version)?);
+        }
+        let digest: [u8; 32] = digest.finalize().into();
+        self.core.backup_db(|db| {
+            let generation: i64 = db.query_row(
+                "SELECT generation FROM backup_display_revision WHERE id=1",
+                [],
+                |row| row.get(0),
+            )?;
+            let mut previous = self
+                .core
+                .backup_imported_batch
+                .lock()
+                .expect("imported backup batch lock poisoned");
+            if previous.as_ref().is_some_and(|accepted| {
+                accepted.space == scope.space_id
+                    && accepted.generation == generation
+                    && accepted.digest == digest
+            }) {
+                return Ok(());
+            }
+            let tx = db.unchecked_transaction()?;
+            import_assets(&tx, scope, assets)?;
+            tx.commit()?;
+            // Publish only after commit; a rolled-back projection must never be reused.
+            *previous = Some(ImportedBatch {
+                space: scope.space_id.clone(),
+                generation: db.query_row(
+                    "SELECT generation FROM backup_display_revision WHERE id=1",
+                    [],
+                    |row| row.get(0),
+                )?,
+                digest,
+            });
+            Ok(())
+        })
     }
 
     async fn pull_known_from(&self, trigger: &'static str) -> Result<usize> {
@@ -578,7 +630,16 @@ impl SyncEngine {
     pub fn enqueue(&self) -> Result<()> {
         let scope = self.provider.scope();
         self.core.backup_db(|db|{
-            let mut q=db.prepare("SELECT m.local_asset_id,m.pending_json FROM backup_space_assets m JOIN backup_spaces s USING(space_id) WHERE m.space_id=? AND (m.remote_deleted=0 OR COALESCE(json_extract(m.pending_json,'$.recreate'),0)=1) AND s.enabled=1 AND NOT EXISTS(SELECT 1 FROM backup_operations o WHERE o.space_id=m.space_id AND o.asset_id=m.local_asset_id AND o.kind='delete' AND o.state NOT IN ('completed','canceled')) ORDER BY m.rowid")?;
+            let mut q=db.prepare("SELECT m.local_asset_id,m.pending_json FROM backup_space_assets m JOIN backup_spaces s USING(space_id)
+                WHERE m.space_id=? AND (m.remote_deleted=0 OR COALESCE(json_extract(m.pending_json,'$.recreate'),0)=1) AND s.enabled=1
+                AND (json_extract(pending_json,'$.recreate')=1
+                 OR json_array_length(pending_json,'$.retained_conflicts')>0
+                 OR json_array_length(pending_json,'$.choices')>0
+                 OR json_extract(pending_json,'$.fields')<>'{}'
+                 OR json_extract(pending_json,'$.media') IS NOT NULL
+                 OR json_extract(pending_json,'$.cover') IS NOT NULL
+                 OR json_extract(pending_json,'$.transcript') IS NOT NULL)
+                AND NOT EXISTS(SELECT 1 FROM backup_operations o WHERE o.space_id=m.space_id AND o.asset_id=m.local_asset_id AND o.kind='delete' AND o.state NOT IN ('completed','canceled')) ORDER BY m.rowid")?;
             let rows=q.query_map([&scope.space_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
             for (local,pending) in rows {
                 if serde_json::from_str::<PendingChanges>(&pending)?.is_empty() {continue;}
@@ -997,6 +1058,37 @@ fn check_operation(core: &Core, scope: &Scope, operation: &str) -> Result<()> {
     })
 }
 
+/// Read accepted receipts once per batch instead of repeatedly paging large rows.
+pub(super) fn import_assets(db: &Connection, scope: &Scope, assets: &[RemoteAsset]) -> Result<()> {
+    let mut query = db.prepare(
+        "SELECT r.remote_asset_id,r.remote_json,r.version_json FROM backup_import_receipts r
+        JOIN backup_space_assets m USING(space_id,remote_asset_id) WHERE r.space_id=?1
+        AND r.local_revision=m.local_revision AND r.pending_json=m.pending_json",
+    )?;
+    let mut receipts = query
+        .query_map([&scope.space_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, String>(1)?, row.get::<_, String>(2)?),
+            ))
+        })?
+        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+    drop(query);
+    for remote in assets {
+        let unchanged = match receipts.remove(&remote.snapshot.asset_id) {
+            Some((snapshot, version)) => {
+                serde_json::to_string(&remote.snapshot)? == snapshot
+                    && serde_json::to_string(&remote.version)? == version
+            }
+            None => false,
+        };
+        if !unchanged {
+            import_asset(db, scope, remote)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn import_asset(db: &Connection, scope: &Scope, remote: &RemoteAsset) -> Result<String> {
     remote.version.scope.check(scope)?;
     let snapshot = &remote.snapshot;
@@ -1024,14 +1116,16 @@ pub fn import_asset(db: &Connection, scope: &Scope, remote: &RemoteAsset) -> Res
             )?;
         }
     }
-    let local = repository::bind_remote_asset(db, &scope.space_id, &snapshot.asset_id)?;
-    let (previous,deleted,pending):(Option<String>,bool,String)=db.query_row("SELECT baseline_json,remote_deleted,pending_json FROM backup_space_assets WHERE space_id=?1 AND remote_asset_id=?2",params![scope.space_id,snapshot.asset_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     let remote_json = serde_json::to_string(snapshot)?;
     let version_json = serde_json::to_string(&remote.version)?;
-    let unchanged: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM backup_import_receipts r JOIN backup_space_assets m USING(space_id,remote_asset_id) WHERE r.space_id=?1 AND r.remote_asset_id=?2 AND r.remote_json=?3 AND r.version_json=?4 AND r.local_revision=m.local_revision AND r.pending_json=m.pending_json)", params![scope.space_id,snapshot.asset_id,remote_json,version_json], |r| r.get(0))?;
-    if unchanged {
+    // An accepted receipt already resolves the local identity. Avoid fetching the
+    // baseline and binding it again for every unchanged record in a periodic pull.
+    let unchanged: Option<String> = db.query_row("SELECT m.local_asset_id FROM backup_import_receipts r JOIN backup_space_assets m USING(space_id,remote_asset_id) WHERE r.space_id=?1 AND r.remote_asset_id=?2 AND r.remote_json=?3 AND r.version_json=?4 AND r.local_revision=m.local_revision AND r.pending_json=m.pending_json", params![scope.space_id,snapshot.asset_id,remote_json,version_json], |r| r.get(0)).optional()?;
+    if let Some(local) = unchanged {
         return Ok(local);
     }
+    let local = repository::bind_remote_asset(db, &scope.space_id, &snapshot.asset_id)?;
+    let (previous,deleted,pending):(Option<String>,bool,String)=db.query_row("SELECT baseline_json,remote_deleted,pending_json FROM backup_space_assets WHERE space_id=?1 AND remote_asset_id=?2",params![scope.space_id,snapshot.asset_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
     let previous = previous
         .map(|v| serde_json::from_str::<AssetSnapshot>(&v))
         .transpose()?;
@@ -1138,25 +1232,29 @@ pub async fn run_with(
     cancel: tokio::sync::watch::Receiver<bool>,
     resolve: ProviderResolver,
 ) {
+    let preparation = Arc::new(std::sync::Mutex::new(QueuePreparation::default()));
     tokio::join!(
         discovery_loop(core.clone(), cancel.clone(), resolve.clone()),
         queue_loop(
             core.clone(),
             cancel.clone(),
             resolve.clone(),
-            QueueLane::Primary
+            QueueLane::Primary,
+            preparation.clone()
         ),
         queue_loop(
             core.clone(),
             cancel.clone(),
             resolve.clone(),
-            QueueLane::Upload
+            QueueLane::Upload,
+            preparation.clone()
         ),
         queue_loop(
             core.clone(),
             cancel.clone(),
             resolve.clone(),
-            QueueLane::Upload
+            QueueLane::Upload,
+            preparation
         ),
         maintenance_loop(core, cancel)
     );
@@ -1434,12 +1532,48 @@ enum QueueLane {
     Upload,
 }
 
+/// Shared by the three queue lanes. File recovery is retried after 30 seconds;
+/// database changes invalidate the receipt immediately, including local edits.
+#[derive(Default)]
+struct QueuePreparation {
+    receipt: Option<(String, u64, Instant)>,
+}
+impl QueuePreparation {
+    fn prepare(&mut self, engine: &SyncEngine, telegram: bool) -> Result<()> {
+        let core = &engine.core;
+        let space = &engine.provider.scope().space_id;
+        let changes = core.backup_db(|db| Ok(db.total_changes()))?;
+        if self
+            .receipt
+            .as_ref()
+            .is_some_and(|(saved_space, saved, at)| {
+                saved_space == space && *saved == changes && at.elapsed() < Duration::from_secs(30)
+            })
+        {
+            return Ok(());
+        }
+        if telegram {
+            recover_network_operations(core, space)?;
+        }
+        if !core.backup_db(|db| scheduler::foreground_delete_busy(db, space))? {
+            core.register_backup_history(space)?;
+            engine.enqueue()?;
+            scheduler::park_upload_cleanup_dependencies(core, space)?;
+        }
+        // Save the pre-scan stamp. A concurrent writer after enqueue must invalidate
+        // this receipt, even if it commits before preparation returns.
+        self.receipt = Some((space.clone(), changes, Instant::now()));
+        Ok(())
+    }
+}
+
 // The control lane handles deletion and cleanup independently of two upload workers.
 async fn queue_loop(
     core: Arc<Core>,
     mut cancel: tokio::sync::watch::Receiver<bool>,
     resolve: ProviderResolver,
     lane: QueueLane,
+    preparation: Arc<std::sync::Mutex<QueuePreparation>>,
 ) {
     while !*cancel.borrow() {
         let mut queue_space = None;
@@ -1455,7 +1589,6 @@ async fn queue_loop(
                     settings = super::spaces::get(&core)?.filter(|s| s.enabled).context("BACKUP_SPACE_INACTIVE")?;
                     queue_space = Some(settings.space_id.clone());
                 }
-                recover_network_operations(&core, &settings.space_id)?;
             }
             if settings.connection_pending || !settings.enabled {
                 super::spaces::prepare_current(&core).await?;
@@ -1465,13 +1598,9 @@ async fn queue_loop(
             if !settings.enabled {return Ok(false);}
             let provider=resolve(&core,&settings.space_id)?;
             let engine=SyncEngine::new(core.clone(),provider);
-            // Canceled uploads retain their exact private resume state until own-session cleanup succeeds.
-            let foreground_busy = || core.backup_db(|db| scheduler::foreground_delete_busy(db, &settings.space_id));
-            if !foreground_busy()? {
-                core.register_backup_history(&settings.space_id)?;
-                engine.enqueue()?;
-                scheduler::park_upload_cleanup_dependencies(&core, &settings.space_id)?;
-            }
+            preparation.lock().expect("backup queue preparation").prepare(
+                &engine, settings.provider_type == ProviderType::Telegram,
+            )?;
             // Select and claim under one DB lock. A delete can arrive while upload discovery
             // or canceled-upload cleanup is running.
             let claim=core.backup_db(|db|{
@@ -1614,7 +1743,8 @@ fn recover_network_operations(core: &Core, space: &str) -> Result<()> {
         db.execute(RECOVER_NETWORK_OPERATIONS_SQL, [space])?;
         db.execute(RECOVER_ALBUM_OPERATIONS_SQL, [space])?;
         db.execute("UPDATE backup_operations SET payload_json=json_remove(payload_json,'$.cleanup_blocked','$.cleanup_attempt','$.cleanup_error'),next_retry_at=NULL
-            WHERE space_id=? AND kind='upload' AND (state='canceled' OR state='blocked' AND last_error='BACKUP_ASSET_DELETED')
+            WHERE space_id=? AND kind='upload' AND state IN ('canceled','blocked')
+            AND (state='canceled' OR state='blocked' AND last_error='BACKUP_ASSET_DELETED')
             AND json_extract(payload_json,'$.cleanup_error') IN ('TELEGRAM_CONNECTION_ERROR','TELEGRAM_TIMEOUT','TELEGRAM_NOT_CONNECTED','TELEGRAM_TRANSFER_TIMEOUT','BACKUP_NETWORK_ERROR')", [space])?;
         Ok(())
     })

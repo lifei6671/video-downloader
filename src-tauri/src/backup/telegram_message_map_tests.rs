@@ -1466,3 +1466,122 @@ async fn exercise_archive_upgrade(rollover: bool) -> Result<()> {
     fresh.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn accepted_projection_skips_loading_only_after_an_empty_confirmed_difference() {
+    let root = tempfile::tempdir().unwrap();
+    let core = open(root.path());
+    let target = setup_target(&core);
+    let (_stop, rx) = tokio::sync::watch::channel(false);
+    let io = Io::new(rx.clone(), rx, None);
+    let seed = Channel(Mutex::new(VecDeque::from([Step::Full(12, image(1, &[2]))])));
+    refresh(&core, &target, &io, &seed).await.unwrap();
+    for known in [None, Some((11, 1)), Some((12, 0)), Some((12, 1))] {
+        let channel = Channel(Mutex::new(VecDeque::from([Step::Changes(
+            12,
+            Some((12, vec![])),
+        )])));
+        refresh_snapshot_with(
+            &core,
+            &target,
+            &io,
+            &channel,
+            known,
+            |snapshot, position| {
+                assert_eq!(position, (12, 1));
+                assert_eq!(snapshot.is_none(), known == Some((12, 1)));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(channel.0.lock().unwrap().is_empty());
+    }
+    let changed = Channel(Mutex::new(VecDeque::from([
+        Step::Changes(12, Some((15, vec![3]))),
+        Step::Read(vec![3], Ok(image(3, &[]))),
+    ])));
+    refresh_snapshot_with(
+        &core,
+        &target,
+        &io,
+        &changed,
+        Some((12, 1)),
+        |snapshot, position| {
+            assert_eq!(position, (15, 3));
+            assert_eq!(snapshot.unwrap().indexes.len(), 2);
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn mapped_snapshot_orders_after_loading_without_a_blob_sort() {
+    let root = tempfile::tempdir().unwrap();
+    let core = open(root.path());
+    let target = setup_target(&core);
+    let mut fresh = image(9, &[7, 2]);
+    fresh.indexes.extend(image(1, &[]).indexes);
+    core.backup_db(|db| {
+        save(db, &target, 12, 9, None, &fresh)?;
+        let plan = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {LOAD_SNAPSHOT_SQL}"))?
+            .query_map([&target.scope.space_id], |r| r.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert!(
+            !plan.iter().any(|line| line.contains("TEMP B-TREE")),
+            "large bodies must not spill into a sorter: {plan:?}"
+        );
+        let loaded = load(db, &target.scope.space_id, 9)?;
+        assert_eq!(
+            loaded
+                .indexes
+                .iter()
+                .map(|i| i.revision)
+                .collect::<Vec<_>>(),
+            vec![1, 9]
+        );
+        assert_eq!(
+            loaded
+                .media
+                .iter()
+                .map(|d| d.message_id)
+                .collect::<Vec<_>>(),
+            vec![2, 7]
+        );
+        Ok(())
+    })
+    .unwrap();
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn observing_an_identical_prefix_does_not_write_or_relax_evidence_checks() {
+    use crate::backup::{telegram_provider::TelegramProvider, telegram_replay::Cursor};
+    let root = tempfile::tempdir().unwrap();
+    let core = open(root.path());
+    let target = setup_target(&core);
+    let cursor = Cursor {
+        high_water: 1,
+        evidence: [(1, "original".into())].into(),
+    };
+    TelegramProvider::observe(&core, &target.scope.space_id, &cursor).unwrap();
+    let before = core.backup_db(|db| Ok(db.total_changes())).unwrap();
+    TelegramProvider::observe(&core, &target.scope.space_id, &cursor).unwrap();
+    assert_eq!(core.backup_db(|db| Ok(db.total_changes())).unwrap(), before);
+    let changed = Cursor {
+        high_water: 1,
+        evidence: [(1, "changed".into())].into(),
+    };
+    assert_eq!(
+        TelegramProvider::observe(&core, &target.scope.space_id, &changed)
+            .unwrap_err()
+            .to_string(),
+        "TELEGRAM_INDEX_CHANGED"
+    );
+    assert_eq!(core.backup_db(|db| Ok(db.total_changes())).unwrap(), before);
+    core.shutdown().await;
+}

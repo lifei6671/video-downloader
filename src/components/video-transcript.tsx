@@ -26,7 +26,13 @@ export function useVideoTranscripts(active: boolean) {
         const stop = await api.subscribeTranscripts(value => { if (!disposed) merge(value); });
         if (disposed) { stop(); return; } unsubscribe = stop;
         const snapshots = await api.transcripts();
-        if (!disposed) snapshots.forEach(merge);
+        if (!disposed) setValues(old => {
+          const next = {...old};
+          for (const value of snapshots) {
+            if (!removed.current.has(value.task_id) && (next[value.task_id]?.sequence ?? -1) <= value.sequence) next[value.task_id] = value;
+          }
+          return next;
+        });
       } catch (e) { if (!disposed) setError(String(e)); }
     })();
     return () => { disposed = true; unsubscribe?.(); };

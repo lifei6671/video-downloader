@@ -52,6 +52,20 @@ CREATE TABLE IF NOT EXISTS backup_database_restore(
 -- Reverse lookups used by history registration and local asset operations.
 CREATE INDEX IF NOT EXISTS backup_space_assets_local ON backup_space_assets(local_asset_id);
 CREATE INDEX IF NOT EXISTS backup_operations_asset ON backup_operations(asset_id);
+-- Queue checks must not walk completed history or clean memberships while idle.
+CREATE INDEX IF NOT EXISTS backup_queue_state ON backup_operations(space_id,kind,state,next_retry_at);
+-- Known-ID polling must not fetch baseline JSON for every membership.
+CREATE INDEX IF NOT EXISTS backup_known_assets ON backup_space_assets(space_id,remote_asset_id)
+ WHERE version_json IS NOT NULL;
+-- Keep this predicate aligned with PendingChanges::is_empty and enqueue's query.
+CREATE INDEX IF NOT EXISTS backup_space_assets_pending ON backup_space_assets(space_id)
+ WHERE json_extract(pending_json,'$.recreate')=1
+ OR json_array_length(pending_json,'$.retained_conflicts')>0
+ OR json_array_length(pending_json,'$.choices')>0
+ OR json_extract(pending_json,'$.fields')<>'{}'
+ OR json_extract(pending_json,'$.media') IS NOT NULL
+ OR json_extract(pending_json,'$.cover') IS NOT NULL
+ OR json_extract(pending_json,'$.transcript') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS backup_operation_captures (
  operation_id TEXT PRIMARY KEY REFERENCES backup_operations(operation_id) ON DELETE CASCADE,
  capture_json TEXT NOT NULL

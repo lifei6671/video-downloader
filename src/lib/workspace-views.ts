@@ -66,12 +66,16 @@ export function compareSyncOrder(a?: SyncOrder, b?: SyncOrder) {
 
 // Remote-only records have no download timestamp; retain their existing order.
 export function latestMaterialKey(tasks: Task[], assets: BackupAsset[]) {
-  const records = [
-    ...tasks.slice().sort((a,b)=>(b.completed_at??b.created_at)-(a.completed_at??a.created_at))
-      .map(task=>({key:task.id,video:task.video})),
-    ...assets.map(asset=>({key:`asset:${asset.asset_id}`,video:asset.metadata})),
-  ];
-  return (records.find(record=>record.video?.kind!=='image_album'&&!record.video?.output_audio)??records[0])?.key??null;
+  let latest: Task | undefined, video: Task | undefined;
+  for (const task of tasks) {
+    const completed = task.completed_at ?? task.created_at;
+    if (!latest || completed > (latest.completed_at ?? latest.created_at)) latest = task;
+    if (task.video?.kind !== 'image_album' && !task.video?.output_audio
+      && (!video || completed > (video.completed_at ?? video.created_at))) video = task;
+  }
+  if (video) return video.id;
+  const remote = assets.find(asset => asset.metadata.kind !== 'image_album' && !asset.metadata.output_audio);
+  return remote ? `asset:${remote.asset_id}` : latest?.id ?? (assets[0] ? `asset:${assets[0].asset_id}` : null);
 }
 
 // Bounds follow local calendar days. Unknown timestamps belong only to any time.

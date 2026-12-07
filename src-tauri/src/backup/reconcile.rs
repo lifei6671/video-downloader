@@ -33,15 +33,17 @@ pub struct DisplayEntry {
 
 /// File checks are independent of the one-second database status refresh.
 #[derive(Default)]
-pub(crate) struct FilePresence(
-    std::collections::HashMap<std::path::PathBuf, (std::time::Instant, bool)>,
-);
+pub(crate) struct FilePresence {
+    paths: std::collections::HashMap<std::path::PathBuf, (std::time::Instant, bool, bool)>,
+    database_revision: Option<i64>,
+    revision: u32,
+}
 impl FilePresence {
     fn check(&mut self, assets: &mut [Asset], force: bool) {
         let now = std::time::Instant::now();
         let paths: std::collections::HashSet<_> =
             assets.iter().filter_map(|a| a.path.clone()).collect();
-        self.0.retain(|path, value| {
+        self.paths.retain(|path, value| {
             !force
                 && paths.contains(path)
                 && now.duration_since(value.0) < std::time::Duration::from_secs(30)
@@ -50,21 +52,106 @@ impl FilePresence {
             let Some(path) = &asset.path else {
                 continue;
             };
-            let value = self
-                .0
-                .entry(path.clone())
-                .or_insert_with(|| (now, super::album::present(asset)));
+            let value = self.paths.entry(path.clone()).or_insert_with(|| {
+                (
+                    now,
+                    super::album::present(asset),
+                    super::album::is_album(asset),
+                )
+            });
+            if value.2 != super::album::is_album(asset) {
+                *value = (
+                    now,
+                    super::album::present(asset),
+                    super::album::is_album(asset),
+                );
+            }
             if !value.1 {
                 asset.path = None;
                 asset.local_state = "missing".into();
             }
         }
     }
+
+    fn revision(&mut self, database_revision: i64) -> u32 {
+        let now = std::time::Instant::now();
+        let mut changed = self.database_revision != Some(database_revision);
+        self.database_revision = Some(database_revision);
+        for (path, (checked, present, directory)) in &mut self.paths {
+            if now.duration_since(*checked) >= std::time::Duration::from_secs(30) {
+                let current = if *directory {
+                    path.is_dir()
+                } else {
+                    path.is_file()
+                };
+                changed |= current != *present;
+                *checked = now;
+                *present = current;
+            }
+        }
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.revision
+    }
+}
+
+/// Only tables that contribute to the asset/operation display invalidate its snapshot.
+pub(crate) fn init_display_revision(db: &rusqlite::Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS backup_display_revision(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL);
+        INSERT OR IGNORE INTO backup_display_revision VALUES(1,0);
+        CREATE TRIGGER IF NOT EXISTS backup_revision_operation_retry AFTER UPDATE OF next_retry_at ON backup_operations
+        WHEN OLD.next_retry_at IS NOT NEW.next_retry_at BEGIN
+        UPDATE backup_display_revision SET generation=generation+1 WHERE id=1; END;")?;
+    for table in [
+        "media_assets",
+        "asset_local_files",
+        "backup_space_assets",
+        "backup_conflicts",
+        "asset_hidden_history",
+        "asset_deletion_hidden_history",
+        "cover_refs",
+        "asset_transcripts",
+        "asset_remote_objects",
+        "asset_remote_records",
+        "backup_spaces",
+        "backup_provider_config",
+        "backup_space_names",
+        "telegram_space_labels",
+        "backup_operation_display",
+        "backup_import_receipts",
+    ] {
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            // Names come only from the fixed schema inventory above.
+            db.execute_batch(&format!(
+                "CREATE TRIGGER IF NOT EXISTS backup_revision_{table}_{event}
+                AFTER {event} ON {table} BEGIN
+                UPDATE backup_display_revision SET generation=generation+1 WHERE id=1; END;"
+            ))?;
+        }
+    }
+    Ok(())
 }
 
 /// On-demand callers see current files; polling reuses the short-lived file snapshot.
 pub fn list_for_display(core: &Core, space_id: &str) -> Result<Vec<DisplayEntry>> {
     list_for_display_cached(core, space_id, true)
+}
+
+/// Published display changes and expired file checks share one opaque revision.
+pub fn display_revision(core: &Core) -> Result<u32> {
+    core.backup_display_db(|db| {
+        let generation = db.query_row(
+            "SELECT generation FROM backup_display_revision WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(core
+            .backup_file_presence
+            .lock()
+            .expect("backup file presence")
+            .revision(generation))
+    })
 }
 
 pub fn list_for_display_cached(
@@ -170,11 +257,53 @@ mod tests {
         cache.check(&mut refreshed, true);
         assert!(refreshed[0].path.is_none());
         std::fs::write(&path, b"video").unwrap();
-        cache.0.get_mut(&path).unwrap().0 -= std::time::Duration::from_secs(31);
+        cache.paths.get_mut(&path).unwrap().0 -= std::time::Duration::from_secs(31);
         let mut expired = [original];
         cache.check(&mut expired, false);
         assert!(expired[0].path.is_some());
         cache.check(&mut [], false);
-        assert!(cache.0.is_empty());
+        assert!(cache.paths.is_empty());
+    }
+
+    #[test]
+    fn file_presence_revision_detects_removal_and_return_without_database_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("video.mp4");
+        std::fs::write(&path, b"video").unwrap();
+        let original = Asset {
+            asset_id: "asset".into(),
+            task_id: None,
+            metadata: serde_json::json!({}),
+            original_filename: "video.mp4".into(),
+            content_sha256: None,
+            content_bytes: 5,
+            asset_state: "active".into(),
+            path: Some(path.clone()),
+            local_state: "present".into(),
+        };
+        let mut cache = FilePresence::default();
+        cache.check(&mut [original.clone()], false);
+        let before = cache.revision(1);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(cache.revision(1), before, "reuse the nonexpired file check");
+        cache.paths.get_mut(&path).unwrap().0 -= std::time::Duration::from_secs(31);
+        let missing = cache.revision(1);
+        assert_ne!(missing, before);
+        let mut absent = [original.clone()];
+        cache.check(&mut absent, false);
+        assert!(absent[0].path.is_none());
+        std::fs::write(&path, b"video").unwrap();
+        cache.paths.get_mut(&path).unwrap().0 -= std::time::Duration::from_secs(31);
+        assert_ne!(cache.revision(1), missing);
+        let mut returned = [original];
+        cache.check(&mut returned, false);
+        assert!(returned[0].path.is_some());
+        let current = cache.revision(1);
+        cache.paths.get_mut(&path).unwrap().0 -= std::time::Duration::from_secs(31);
+        assert_eq!(
+            cache.revision(1),
+            current,
+            "unchanged presence does not invalidate the list"
+        );
     }
 }

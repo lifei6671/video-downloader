@@ -48,6 +48,7 @@ pub(super) fn recover_telegram_flood_waits(db: &rusqlite::Connection, space: &st
     )?;
     db.execute("UPDATE backup_operations SET payload_json=json_set(payload_json,'$.cleanup_blocked',0,'$.cleanup_attempt',0)
         WHERE space_id=?1 AND kind='upload' AND phase<>'cancel_cleaned'
+        AND state IN ('canceled','blocked')
         AND (state='canceled' OR (state='blocked' AND last_error='BACKUP_ASSET_DELETED'))
         AND json_extract(payload_json,'$.cleanup_blocked')=1
         AND json_extract(payload_json,'$.cleanup_error') GLOB 'TELEGRAM_FLOOD_WAIT:[0-9]*'", [space])?;
@@ -310,6 +311,7 @@ pub(super) fn uploads_to_clean(core: &Core, space: &str) -> Result<Vec<Operation
     select_operations(
         core,
         "WHERE space_id=?1 AND kind='upload' AND phase<>'cancel_cleaned'
+        AND state IN ('canceled','blocked')
         AND (state='canceled' OR (state='blocked' AND last_error='BACKUP_ASSET_DELETED'))
         AND COALESCE(json_extract(payload_json,'$.cleanup_blocked'),0)=0
         AND (next_retry_at IS NULL OR next_retry_at<=unixepoch())

@@ -73,9 +73,21 @@ pub struct Snapshot {
 }
 impl Snapshot {
     pub fn summary(&self) -> Self {
-        let mut value = self.clone();
-        value.result = None;
-        value
+        Self {
+            task_id: self.task_id.clone(),
+            operation_id: self.operation_id.clone(),
+            sequence: self.sequence,
+            state: self.state.clone(),
+            phase: self.phase.clone(),
+            backend: self.backend.clone(),
+            completed_segments: self.completed_segments,
+            total_segments: self.total_segments,
+            error_code: self.error_code.clone(),
+            updated_at: self.updated_at,
+            has_result: self.has_result,
+            source_changed: self.source_changed,
+            result: None,
+        }
     }
 }
 pub(super) struct ActiveTranscription {
@@ -258,41 +270,51 @@ fn asset_exists(db: &Connection, id: &str) -> Result<bool> {
 }
 impl Core {
     pub fn transcripts(&self) -> Result<Vec<Snapshot>> {
-        let inner = self.inner.lock().unwrap();
-        let mut query = inner
-            .db
-            .prepare("SELECT task_id FROM video_transcripts")
-            .context("DATABASE_ERROR")?;
-        let ids = query
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ids.iter()
-            .map(|id| {
-                let value = inner
-                    .transcription
-                    .as_ref()
-                    .filter(|a| a.snapshot.task_id == *id)
-                    .map(|a| a.snapshot.clone())
-                    .or_else(|| inner.transcription_unsaved.get(id).cloned());
-                Ok(value
-                    .or(load(&inner.db, id)?)
-                    .context("DATABASE_ERROR")?
-                    .summary())
+        let mut overrides = {
+            let inner = self.inner.lock().unwrap();
+            let mut values: std::collections::HashMap<_, _> = inner
+                .transcription_unsaved
+                .iter()
+                .map(|(id, value)| (id.clone(), value.summary()))
+                .collect();
+            if let Some(active) = &inner.transcription {
+                values.insert(active.snapshot.task_id.clone(), active.snapshot.summary());
+            }
+            values
+        };
+        self.backup_display_db(|db| {
+            let mut query = db
+                .prepare("SELECT task_id,json_remove(snapshot,'$.result') FROM video_transcripts")
+                .context("DATABASE_ERROR")?;
+            let rows =
+                query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            rows.map(|row| {
+                let (id, raw) = row?;
+                match overrides.remove(&id) {
+                    Some(value) => Ok(value),
+                    None => serde_json::from_str(&raw).context("DATABASE_ERROR"),
+                }
             })
             .collect()
+        })
     }
     pub fn transcript(&self, id: &str) -> Result<Option<Snapshot>> {
-        let inner = self.inner.lock().unwrap();
-        if !inner.tasks.iter().any(|t| t.id == id) && !asset_exists(&inner.db, id)? {
-            bail!("TASK_NOT_FOUND");
-        }
-        let mut value = inner
-            .transcription
-            .as_ref()
-            .filter(|a| a.snapshot.task_id == id)
-            .map(|a| a.snapshot.clone())
-            .or_else(|| inner.transcription_unsaved.get(id).cloned())
-            .or(load(&inner.db, id)?);
+        let cached = {
+            let inner = self.inner.lock().unwrap();
+            if !inner.tasks.iter().any(|t| t.id == id) && !asset_exists(&inner.db, id)? {
+                bail!("TASK_NOT_FOUND");
+            }
+            inner
+                .transcription
+                .as_ref()
+                .filter(|a| a.snapshot.task_id == id)
+                .map(|a| a.snapshot.clone())
+                .or_else(|| inner.transcription_unsaved.get(id).cloned())
+        };
+        let mut value = match cached {
+            Some(value) => Some(value),
+            None => self.backup_display_db(|db| load(db, id))?,
+        };
         if let Some(value) = &mut value {
             value.source_changed = value
                 .result
@@ -302,7 +324,8 @@ impl Core {
         Ok(value)
     }
     pub fn start_transcription(self: &Arc<Self>, id: &str, force: bool) -> Result<Snapshot> {
-        let path = if self.list().iter().any(|t| t.id == id) {
+        let is_task = self.inner.lock().unwrap().tasks.iter().any(|t| t.id == id);
+        let path = if is_task {
             self.playback_path(id)?
         } else {
             self.backup_asset(id)?

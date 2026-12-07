@@ -10,6 +10,8 @@ mod flat_upload_tests;
 mod history_registration_tests;
 #[path = "parallel_upload_tests.rs"]
 mod parallel_upload_tests;
+#[path = "idle_io_tests.rs"]
+mod idle_io_tests;
 #[path = "retention_tests.rs"]
 mod retention_tests;
 #[path = "review_followup_tests.rs"]
