@@ -15,7 +15,8 @@ async page=>{
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]){
     await page.setViewportSize({width,height});await load();
     const previous=await location().innerText();
-    const toolPaths=await area().locator('.settings-tool-path').allTextContents();
+    const toolPaths=await area().locator('.runtime-tool-path').allTextContents();
+    check(toolPaths.length===3&&toolPaths.every(Boolean),'installed dependency paths missing');
     await page.evaluate(()=>{window.backgroundTest.cancelRuntimeDirectory=true;});
     const checks=await page.evaluate(()=>window.backgroundTest.calls.filter(c=>c.type==='check-runtime').length);
     await choose().click();await choose().waitFor({state:'visible'});
@@ -30,7 +31,7 @@ async page=>{
     await page.waitForFunction(()=>!document.querySelector('[aria-label="更改依赖下载位置"]').disabled);
     const selected=await location().innerText();
     check(selected.endsWith('me.disign.yingqu.ui-preview\\runtime'),'application namespace/runtime suffix missing');
-    check(JSON.stringify(await area().locator('.settings-tool-path').allTextContents())===JSON.stringify(toolPaths),'old installed paths changed');
+    check(JSON.stringify(await area().locator('.runtime-tool-path').allTextContents())===JSON.stringify(toolPaths),'old installed paths changed');
     check(await area().getByRole('button',{name:'重新下载模型',exact:true}).isVisible(),'old model stopped being available');
     await page.evaluate(()=>{window.backgroundTest.holdRuntimeDirectory=false;window.backgroundTest.failRuntimeDirectory=true;});
     await choose().click();await area().getByRole('alert').filter({hasText:'文件'}).waitFor();

@@ -7,7 +7,7 @@ async page => {
     await page.goto(fixture);
     const input = page.locator('#video-input');
     await input.fill('分享 https://weixin.qq.com/sph/Fixture');
-    await page.getByRole('combobox', {name:'解析引擎'}).getByText('微信视频号').waitFor();
+    await page.getByRole('button',{name:'高级下载选项'}).getByText('微信视频号').waitFor();
     await input.press('Enter');
     const progress = page.locator('[data-slot=resolve-progress]');
     await progress.getByRole('alert').getByText(/请登录腾讯元宝/).waitFor();

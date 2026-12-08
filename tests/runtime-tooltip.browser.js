@@ -1,4 +1,4 @@
-// Render real settings/tooltips with synthetic dependency paths, without installing tools.
+// Render folded diagnostic paths and short tooltips with synthetic paths; no installs.
 async page => {
   page.setDefaultTimeout(10000);
   const base = page.url().split('/').slice(0, 3).join('/');
@@ -21,36 +21,17 @@ async page => {
     await page.getByRole('button', {name: '设置', exact: true}).click();
     await page.getByRole('button', {name: '运行依赖', exact: true}).click();
     await page.getByRole('button', {name: '重新检测', exact: true}).click();
-    const paths = page.locator('.settings-tool-path');
-    await paths.first().waitFor();
-    await page.waitForFunction(() => document.querySelector('.settings-tool-path')?.textContent.includes('ffmpegffmpeg'));
-    for (let index = 0; index < 3; index++) {
-      const path = paths.nth(index), text = await path.innerText();
-      await path.scrollIntoViewIfNeeded();
-      await page.mouse.move(0, 0);
-      if (index === 1) await path.focus();
-      else await path.hover();
-      const tooltip = page.locator('[data-slot="tooltip-content"]');
-      await tooltip.waitFor();
-      const layout = await tooltip.evaluate(node => {
-        const bounds = node.getBoundingClientRect(), textRects = [];
-        for (const child of node.querySelector('[data-slot="tooltip-body"]').childNodes) {
-          if (child.nodeType !== Node.TEXT_NODE || !child.textContent.trim()) continue;
-          const range = document.createRange(); range.selectNodeContents(child);
-          for (const rect of range.getClientRects()) textRects.push({left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom});
-        }
-        return {left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom,
-          width: bounds.width, textRects, overflow: node.scrollWidth - node.clientWidth,
-          text: node.firstChild.textContent};
-      });
-      check(layout.text === text, 'tooltip truncated the full dependency path');
-      check(layout.left >= 8 && layout.right <= width - 8 && layout.top >= 8 && layout.bottom <= height - 8, 'tooltip escaped viewport');
-      check(layout.overflow <= 1 && layout.textRects.length > 1 && layout.textRects.every(rect => rect.left >= layout.left && rect.right <= layout.right + 1 && rect.top >= layout.top && rect.bottom <= layout.bottom), 'path text escaped its tooltip background: ' + JSON.stringify(layout));
-      if (width === 1280 && index === 1) await page.screenshot({path: '.local/tooltip-overflow/runtime-tooltip.png'});
-      await page.keyboard.press('Escape');
-      await tooltip.waitFor({state: 'detached'});
-      await path.blur();
-      results.push({width, height, tool: index, lines: layout.textRects.length, tooltipWidth: layout.width});
+    const details=page.locator('.runtime-tool-details');
+    await page.waitForFunction(()=>document.querySelectorAll('.runtime-tool-path').length===3);
+    for(let index=0;index<3;index++){
+      const disclosure=details.nth(index),summary=disclosure.locator('summary');
+      if(index===1){await summary.focus();await page.keyboard.press('Enter');}else await summary.click();
+      const path=disclosure.locator('.runtime-tool-path');await path.waitFor();
+      const text=await path.innerText();check(text.includes('ffmpegffmpeg')||text.length>200,'full diagnostic path missing');
+      check(await path.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'expanded path overflows horizontally');
+      check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'expanded details widen the window');
+      await summary.click();check(!await path.isVisible(),'diagnostics did not collapse');
+      results.push({width,height,tool:index,fullPath:true,keyboard:index===1});
     }
     await page.getByRole('button', {name: '关闭设置', exact: true}).click();
     await page.locator('.settings-dialog').waitFor({state: 'hidden'});

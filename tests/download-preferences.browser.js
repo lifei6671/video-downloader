@@ -18,9 +18,9 @@ async page=>{
   };
   for(const [width,height] of [[1440,900],[1280,800],[1024,680]]) {
     await page.setViewportSize({width,height});
+    await page.bringToFront();
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=download-preferences');
     await page.waitForFunction(()=>window.backgroundTest.loaded);
-    await page.bringToFront();
     await page.getByRole('button',{name:'保存格式：MP4 最清晰',exact:true}).click();
     const menu=page.locator('[data-slot=dropdown-menu-content]');
     check(await menu.getByRole('menuitemradio').count()===4,'main preset options missing');
@@ -52,8 +52,10 @@ async page=>{
     check(await input.inputValue()==='保留我正在输入的内容','download suggestion lost edited input');
     const row=page.locator('[data-task-id="auto-1"]');await row.waitFor();await row.click();
     const detail=page.locator('.workspace-detail[data-state=open]');
-    await detail.getByRole('button',{name:/^下载记录/}).click();
+    const historyToggle=detail.getByRole('button',{name:/^下载记录/});
+    if(await historyToggle.getAttribute('aria-expanded')!=='true')await historyToggle.click();
     const log=detail.locator('.download-event-log');await log.waitFor();
+    await page.waitForFunction(()=>document.querySelector('.download-event-log')?.closest('[data-slot=accordion-content]')?.getAnimations().every(animation=>animation.playState!=='running'));
     check(await log.locator('li').count()===4,'task event log missing');
     check((await log.locator('li').first().textContent()).includes('等待下载'),'history not newest first');
     check((await log.textContent()).includes('https://v.douyin.com/fixture/'),'event source absent');
@@ -89,7 +91,7 @@ async page=>{
         qa.api.discardAuthorScan=async()=>{};
         qa.api.confirmAuthorScan=async(id,partial,mode,outputPreset)=>{qa.calls.push({type:'clipboard-author-submit',outputPreset});return {queued:1};};
       });
-      for(const [index,action] of ['取消','全量下载'].entries()) {
+      for(const [index,action] of ['取消','下载全部作品'].entries()) {
         await page.evaluate(index=>window.backgroundTest.clipboard={url:'https://www.douyin.com/user/fixture-author-'+index,platform:'douyin'},index);
         await suggestion.waitFor();await suggestion.getByRole('button',{name:'下载',exact:true}).click();
         const author=page.locator('.download-author-result');await author.waitFor();await author.getByRole('button',{name:action,exact:true}).click();

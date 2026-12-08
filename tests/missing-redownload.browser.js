@@ -44,7 +44,7 @@ async page => {
       check(await menu().getByRole('menuitem',{name:'重新下载',exact:true}).getAttribute('aria-disabled')==='true','pending request allowed another submission');
       await page.keyboard.press('Escape');
       await page.evaluate(()=>window.backgroundTest.finishResolve());
-      await tab('进行中').click();await row('98101').waitFor();
+      await tab('未完成').click();await row('98101').waitFor();
       const state=await page.evaluate(()=>({calls:window.backgroundTest.calls,tasks:window.backgroundTest.snapshot()}));
       const calls=state.calls.filter(c=>c.type==='resolve');
       check(calls.length===1&&calls[0].input==='https://www.douyin.com/video/98101'&&calls[0].resolver==='auto'&&calls[0].preset==='mp4_best'&&calls[0].startDownload===true,'redownload did not use canonical work/current settings');

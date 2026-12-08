@@ -5,12 +5,12 @@ async page => {
   const source = 'https://v.douyin.com/fixture/';
   const draft = 'https://www.douyin.com/video/456';
   const input = page.locator('#video-input');
-  const full = page.getByRole('button', {name: '全量下载', exact: true});
-  const incremental = page.getByRole('button', {name: '增量下载', exact: true});
+  const full = page.getByRole('button', {name: '重新下载并覆盖', exact: true});
+  const incremental = page.getByRole('button', {name: '仅下载新增作品', exact: true});
   const dismiss = page.locator('.download-author-result').getByRole('button', {name: '取消', exact: true});
   const scanButton = page.getByRole('button', {name: '扫描作品', exact: true});
   const stop = page.getByRole('button', {name: '停止扫描', exact: true});
-  const reset = page.getByRole('button', {name: '重置扫描', exact: true});
+  const reset = page.getByRole('button', {name: '重新扫描', exact: true});
   const resumeScan = page.getByRole('button', {name: '继续扫描', exact: true});
 
   async function prepare(status = 'completed', pending = 1) {
@@ -83,7 +83,7 @@ async page => {
       };
     }, {status, pending});
     await input.fill(source);
-    await page.getByRole('button', {name: /^(重新解析|解析链接)$/}).click();
+    await page.getByRole('button', {name: /^(重新解析|开始下载)$/}).click();
     await stop.waitFor();
     if (await scanButton.count() || await full.count() || await incremental.count()) {
       throw Error('an extra trigger or download mode appeared during automatic scan');
@@ -101,11 +101,11 @@ async page => {
     await full.waitFor();
     await incremental.waitFor();
     await page.getByText('已下载 1 条，待下载 1 条').waitFor();
-    await page.getByText(/全量下载会覆盖已下载的视频或图集/).waitFor();
     const mode = width === 1280 ? 'incremental' : 'full';
     const confirm = mode === 'incremental' ? incremental : full;
     await confirm.focus();
     await page.keyboard.press('Enter');
+    if(mode==='full')await page.getByRole('button',{name:'确认重新下载并覆盖',exact:true}).click();
     await waitForConfirm();
     if (width === 1024) await input.fill(draft);
     await page.evaluate(() => {
@@ -121,6 +121,7 @@ async page => {
       if (await input.inputValue() !== source) throw Error('failed confirmation cleared the submitted link');
     }
     await confirm.click();
+    if(mode==='full')await page.getByRole('button',{name:'确认重新下载并覆盖',exact:true}).click();
     await waitForConfirm();
     if (width === 1024) await input.fill(draft);
     await page.evaluate(() => window.backgroundTest.releaseConfirm());
@@ -137,7 +138,7 @@ async page => {
     }
 
     await page.locator('[data-slot=sidebar-menu]').getByRole('button', {name: '下载', exact: true}).click();
-    await page.locator('.download-queue').getByText('已入队的作者作品', {exact: true}).waitFor();
+    await page.locator('.download-workspace [data-task-id="batch-work"]').waitFor();
     await page.waitForFunction(() => window.backgroundTest.calls.some(call => call.type === 'author-batch-check'));
     const summary = page.getByText(/待完成 [0-9]+ 条，已完成/);
     if (await summary.count()) throw Error('active author batch displayed a progress strip');
@@ -154,7 +155,7 @@ async page => {
     await page.locator('[data-slot=sidebar-menu]').getByRole('button', {name: '下载', exact: true}).click();
     await stop.waitFor({state: 'hidden'});
     await input.fill(source);
-    await page.getByRole('button', {name: '解析链接', exact: true}).click();
+    await page.getByRole('button', {name: '开始下载', exact: true}).click();
     await stop.waitFor();
     await page.getByText(/已扫描到末页|已入队 [0-9]+ 条/).waitFor({state: 'hidden'});
   }
@@ -191,12 +192,12 @@ async page => {
   await prepare();
   await stop.click();
   await reset.waitFor();
-  const buttons = await Promise.all([reset, resumeScan, full, incremental].map(button => button.boundingBox()));
-  if (buttons.some((box, index) => !box || Math.abs(box.y - buttons[0].y) > 1
-    || (index > 0 && box.x < buttons[index - 1].x + buttons[index - 1].width))) {
-    throw Error('interrupted scan actions must share one row in order');
+  const actionViewport = page.viewportSize();
+  const buttons = await Promise.all([reset, resumeScan, incremental, full].map(button => button.boundingBox()));
+  if (buttons.some((box, index) => !box || box.x < 0 || box.x + box.width > actionViewport.width)) {
+    throw Error('interrupted scan actions must remain within viewport');
   }
-  const colors = await Promise.all([reset, resumeScan, full, incremental].map(button =>
+  const colors = await Promise.all([reset, resumeScan, incremental, full].map(button =>
     button.evaluate(node => getComputedStyle(node).backgroundColor)));
   if (colors.some(color => !color)) throw Error('interrupted scan actions lost their styled surface');
   await page.getByText('登录配置一致时，从第 2 页继续。').waitFor();

@@ -36,7 +36,7 @@ async page => {
     await page.waitForFunction(()=>window.backgroundTest.loaded&&!!window.unifiedTest);
     const snapshot=await page.evaluate(()=>JSON.stringify(window.backgroundTest.snapshot()));
     await expectPanel(null);
-    const choices=[['进行中','download-failed'],['已完成','done'],['失败','interrupted'],['已取消','canceled'],['同步中','upload'],['同步失败','backup-failed']];
+    const choices=[['未完成','download-failed'],['已完成','done'],['失败','interrupted'],['已取消','canceled'],['同步中','upload'],['同步失败','backup-failed']];
     for(const [name,id] of choices) {
       await tab(name).click();await row(id).waitFor();await expectPanel(null);await select(id);
     }
@@ -46,7 +46,7 @@ async page => {
     await tab('同步失败').click();await expectPanel(null);
     check(await page.locator('.workspace-detail-floating').count()===0,'unselected tab replayed old content during another tab exit');
     await select('backup-failed');await closePanel(()=>page.keyboard.press('Escape'));
-    await tab('进行中').click();await expectPanel('download-failed');
+    await tab('未完成').click();await expectPanel('download-failed');
     await row('interrupted').click({button:'right'});await page.getByRole('menu').waitFor();
     check(await page.locator('.workspace-detail-floating h2:not(.sr-only)').innerText()==='download-failed','right click changed selection');
     await page.keyboard.press('Escape');await expectPanel('download-failed');
@@ -56,17 +56,17 @@ async page => {
     check(await page.evaluate(()=>window.backgroundTest.calls.filter(c=>['retry','resolve','download','cancel','remove'].includes(c.type)).length)===0,'selection performed an operation');
     // The same failure can belong to two tabs without sharing their selection.
     await tab('失败').click();await select('download-failed');
-    await tab('进行中').click();await select('download');
+    await tab('未完成').click();await select('download');
     await tab('失败').click();await expectPanel('download-failed');
     await emit('download',{status:'completed',error:null,path:'C:\\TestVideos\\download.mp4',completed_at:2000});
-    await expectPanel('download-failed');await tab('进行中').click();await expectPanel(null);
+    await expectPanel('download-failed');await tab('未完成').click();await expectPanel(null);
     await tab('已完成').click();await expectPanel('done');
     await select('download');await page.keyboard.press('Escape');await expectPanel(null);
     // Status changes do not carry an old tab's selection into a different tab.
-    await tab('进行中').click();await select('waiting');await closePanel(()=>emit('waiting',{status:'canceled'}));
+    await tab('未完成').click();await select('waiting');await closePanel(()=>emit('waiting',{status:'canceled'}));
     await tab('已取消').click();await expectPanel('canceled');
     await select('waiting');await emit('waiting',{status:'queued'});await expectPanel(null);
-    await tab('进行中').click();await expectPanel(null);
+    await tab('未完成').click();await expectPanel(null);
     await select('waiting');await closePanel(()=>emit('waiting',{status:'completed',error:null,path:'C:\\TestVideos\\waiting.mp4',completed_at:2000}));
     await tab('同步中').click();await expectPanel('upload');
     await closePanel(()=>page.evaluate(()=>window.unifiedTest.change('op-upload',{state:'blocked',last_error:'BACKUP_SOURCE_CHANGED'})));
@@ -75,7 +75,7 @@ async page => {
     await tab('失败').click();await expectPanel('download-failed');
     await panel().getByRole('button',{name:'移除下载记录',exact:true}).click();
     await row('download-failed').waitFor({state:'detached'});await expectPanel(null);
-    await tab('进行中').click();await expectPanel(null);
+    await tab('未完成').click();await expectPanel(null);
     await page.getByRole('button',{name:'已下载',exact:true}).click();await page.locator('.workspace-detail-docked').waitFor();
     await page.getByRole('button',{name:'下载',exact:true}).click();await expectPanel(null);
     await page.goto(base+'/tests/fixtures/background-download.html?scenario=queued');

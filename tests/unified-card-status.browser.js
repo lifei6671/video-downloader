@@ -8,7 +8,7 @@ async page => {
   const assetRow=id=>page.locator(`[data-asset-id="${id}"]`);
   const expected={reconnecting:'等待连接','backup-reconnecting':'等待连接','restore-reconnecting':'等待连接',waiting:'等待中',download:'下载中',merge:'合并中',pending:'待备份',preparing:'准备备份',upload:'备份中',confirm:'确认备份',done:'已完成','download-failed':'下载失败',canceling:'正在取消',interrupted:'已中断',retry:'等待重试','backup-canceled':'备份已取消','backup-failed':'备份失败',unknown:'待确认',cleaning:'清理中','confirm-video':'确认备份',attachment:'备份中',foreign:'待备份',unregistered:'待备份','download-wins':'下载中',restore:'下载中',dependency:'待确认','old-operation':'已完成'};
   const waitLabel=async(id,label)=>{
-    await page.waitForFunction(({id,label})=>document.querySelector(`[data-task-id="${id}"] .task-feed-status`)?.textContent===label,{id,label});
+    await page.waitForFunction(({id,label})=>label==='已完成' ? !!document.querySelector(`[data-task-id="${id}"]`)&&!document.querySelector(`[data-task-id="${id}"] .task-feed-status`) : document.querySelector(`[data-task-id="${id}"] .task-feed-status`)?.textContent===label,{id,label});
   };
   const load=async(mode='')=>{
     await page.evaluate(()=>localStorage.setItem('yingqu.task-view','feed'));
@@ -21,14 +21,15 @@ async page => {
       await page.setViewportSize({width,height});await load(media);
       for(const [id,label] of Object.entries(expected)){
         await waitLabel(id,label);
-        check(await row(id).locator('.task-feed-status').count()===1,`${id} has duplicate corner badges`);
+        check(await row(id).locator('.task-feed-status').count()===(label==='已完成'?0:1),`${id} has unexpected corner badges`);
         check(await row(id).locator('.task-row-footer').count()===0,`${id} added a footer`);
       }
       const infoHeights=await page.locator('[data-task-id] .task-row-information').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().height));
       check(Math.max(...infoHeights)-Math.min(...infoHeights)<1,'status changed fixed card information height');
       for(const [id,label] of [['cloud-only','已完成'],['remote-upload','备份中'],['cloud-unavailable','待备份']]){
-        await assetRow(id).locator('.task-feed-status').filter({hasText:label}).waitFor();
-        check(await assetRow(id).locator('.task-feed-status').count()===1,`${id} has duplicate asset badges`);
+        await assetRow(id).waitFor();
+        if(label!=='已完成')await assetRow(id).locator('.task-feed-status').filter({hasText:label}).waitFor();
+        check(await assetRow(id).locator('.task-feed-status').count()===(label==='已完成'?0:1),`${id} has unexpected asset badges`);
         check(await assetRow(id).locator('.task-row-footer').count()===0,`${id} added an asset footer`);
         const info=await assetRow(id).locator('.task-row-information').evaluate(n=>n.getBoundingClientRect().height);
         check(Math.abs(info-infoHeights[0])<1,`${id} asset information height differs from task cards`);

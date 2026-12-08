@@ -18,7 +18,7 @@ export function WorkspaceSidebar({ page, brand, version, tasks, materialCount, n
     </div>
     <nav className="workspace-primary-nav" data-slot="sidebar-menu">
       {[{id:'download',label:'下载',Icon:Download,count:ongoing.length},{id:'tasks',label:'已下载',Icon:Images,count:materialCount}].map(({id,label,Icon,count}) =>
-        <Tooltip key={id}><TooltipTrigger asChild><button aria-label={label} aria-current={page===id?'page':undefined} onClick={()=>navigate(id)}><Icon /><span>{label}</span>{count>0&&<span className="nav-count" aria-hidden="true">{count}</span>}</button></TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>)}
+        <Tooltip key={id}><TooltipTrigger asChild><button aria-label={label} aria-description={id==='download'?`${count} 个正在解析、排队、下载或取消的任务`:`${count} 项已下载素材`} aria-current={page===id?'page':undefined} onClick={()=>navigate(id)}><Icon /><span>{label}</span>{count>0&&<span className="nav-count" aria-hidden="true">{count}</span>}</button></TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>)}
     </nav>
     <div className="workspace-sidebar-scroll">
       {ongoing.length>0&&<section className="sidebar-running"><h2>进行中</h2>{ongoing.slice(0,6).map(task=>{

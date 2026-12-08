@@ -3,6 +3,7 @@ import { api, errorText, type AuthorBatch, type AuthorDownloadMode, type AuthorL
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction, AlertDialogCancel } from '@/components/ui/alert-dialog';
 
 export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onSubmitError, outputPreset }: {
   outputPreset?:OutputPreset;
@@ -15,6 +16,7 @@ export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onS
   const [action, setAction] = useState<'reset' | 'continue' | 'cancel' | 'discard' | AuthorDownloadMode | null>(null);
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
+  const [overwrite, setOverwrite] = useState<AuthorScan | null>(null);
   const { scan } = author;
   const scanning = scan?.status === 'scanning';
   const scanId = scan?.id;
@@ -74,7 +76,7 @@ export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onS
   }
 
   return (
-    <Card size="sm">
+    <><Card size="sm">
       <CardHeader><CardTitle>{scan?.author_name || '抖音用户主页'}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         {(error || pollError) && <p role="alert" className="text-xs text-destructive">{error || pollError}</p>}
@@ -93,23 +95,23 @@ export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onS
             {action === 'cancel' ? '正在停止…' : '停止扫描'}
           </Button>}
           {showDownload && <p className="text-sm">已下载 {scan.already_local} 条，待下载 {scan.pending_downloads} 条</p>}
-          {(showRecovery || showDownload) && <div className="flex items-center gap-2">
+          {(showRecovery || showDownload) && <div className="flex flex-wrap items-center gap-2">
             {showRecovery && <>
               <Button variant="secondary" data-author-action="reset" disabled={!!action} onClick={() => recover(scan, true)}>
-                {action === 'reset' ? '正在重置…' : '重置扫描'}
+                {action === 'reset' ? '正在重新扫描…' : '重新扫描'}
               </Button>
               <Button disabled={!!action} onClick={() => recover(scan, false)}>
                 {action === 'continue' ? '正在恢复…' : '继续扫描'}
               </Button>
             </>}
             {showDownload && <>
-              <Button variant="secondary" data-author-action="full" disabled={!!action || !hasWorks} onClick={() => confirm(scan, 'full')}>
-                {action === 'full' ? '正在入队…' : '全量下载'}
-              </Button>
-              {showIncremental && <Button variant="secondary" data-author-action="incremental" disabled={!!action}
+              {showIncremental && <Button variant={showRecovery ? 'secondary' : 'default'} data-author-action="incremental" disabled={!!action}
                 onClick={() => confirm(scan, 'incremental')}>
-                {action === 'incremental' ? '正在入队…' : '增量下载'}
+                {action === 'incremental' ? '正在提交…' : '仅下载新增作品'}
               </Button>}
+              <Button variant={showRecovery || showIncremental || scan.already_local > 0 ? 'secondary' : 'default'} data-author-action="full" disabled={!!action || !hasWorks} onClick={() => scan.already_local > 0 ? setOverwrite(scan) : confirm(scan, 'full')}>
+                {action === 'full' ? '正在提交…' : scan.already_local > 0 ? '重新下载并覆盖' : '下载全部作品'}
+              </Button>
             </>}
             <Button variant="ghost" disabled={!!action} onClick={() => void run('discard', async () => {
               await api.discardAuthorScan(scan.id);
@@ -119,14 +121,15 @@ export function AuthorDownload({ author, updateScan, onDismiss, onSubmitted, onS
           {showRecovery && (scan.resume_page
             ? <p className="text-xs text-muted-foreground">登录配置一致时，从第 {scan.resume_page} 页继续。</p>
             : scan.pages > 0 && <p className="text-xs text-muted-foreground">无法使用上次的翻页位置，继续将从第一页开始。</p>)}
-          {showDownload && <p className="text-xs text-muted-foreground">
-            {scan.status === 'partial' && '本次只处理已扫描到的作品。'}
-            全量下载会覆盖已下载的视频或图集。
-            {showIncremental && '增量下载只下载尚未保存到本地的作品。'}
-          </p>}
+          {showDownload && scan.status === 'partial' && <p className="text-xs text-muted-foreground">本次只处理已扫描到的作品。</p>}
         </>}
       </CardContent>
     </Card>
+    <AlertDialog open={!!overwrite} onOpenChange={open => { if (!open) setOverwrite(null); }}>
+      <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>重新下载并覆盖已有文件？</AlertDialogTitle><AlertDialogDescription>本次将重新下载{overwrite?.status === 'partial' ? '已扫描到的' : '全部'}作品，覆盖其中已保存在本地的 {overwrite?.already_local ?? 0} 条视频或图集。新文件校验通过后才替换原文件。</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>返回</AlertDialogCancel><AlertDialogAction onClick={() => { if (overwrite) { const selected = overwrite; setOverwrite(null); confirm(selected, 'full'); } }}>确认重新下载并覆盖</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog></>
   );
 }
 

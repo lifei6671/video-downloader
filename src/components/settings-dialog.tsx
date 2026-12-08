@@ -31,7 +31,8 @@ export function SettingsDialog({open,onClose,section,onSectionChange,categories,
     wasOpen.current=open;
     return ()=>{if(frame!==undefined)cancelAnimationFrame(frame);};
   },[open]);
-  const results=categories.filter(item=>`${item.label} ${item.description}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const matches=categories.filter(item=>`${item.label} ${item.description}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const results=categories.filter(item=>item.id===section||matches.includes(item));
   return <Dialog.Root open={open} modal={false} onOpenChange={value=>{if(!value&&open)onClose();}}>
     <Dialog.Portal forceMount>
       <div className="settings-dialog-scrim" hidden={!open} data-desktop-frame={window.__YINGQU_CUSTOM_TITLEBAR__||undefined}/>
@@ -40,9 +41,9 @@ export function SettingsDialog({open,onClose,section,onSectionChange,categories,
           <Tooltip><TooltipTrigger asChild><Dialog.Close asChild><Button type="button" variant="ghost" size="icon" aria-label="关闭设置"><X/></Button></Dialog.Close></TooltipTrigger><TooltipContent>关闭设置</TooltipContent></Tooltip>
         </header>
         <div className="settings-dialog-layout">
-          <aside className="settings-dialog-sidebar"><InputGroup className="settings-search"><InputGroupAddon><Search/></InputGroupAddon><InputGroupInput ref={searchInput} aria-label="搜索设置分类" placeholder="搜索设置" value={search} onChange={event=>setSearch(event.target.value)}/>{search&&<InputGroupAddon align="inline-end"><InputGroupButton aria-label="清空设置搜索" size="icon-xs" onClick={()=>{setSearch('');searchInput.current?.focus();}}><X/></InputGroupButton></InputGroupAddon>}</InputGroup>
+          <aside className="settings-dialog-sidebar"><InputGroup className="settings-search"><InputGroupAddon><Search/></InputGroupAddon><InputGroupInput ref={searchInput} aria-label="搜索设置分类" placeholder="筛选设置分类" value={search} onChange={event=>setSearch(event.target.value)}/>{search&&<InputGroupAddon align="inline-end"><InputGroupButton aria-label="清空设置搜索" size="icon-xs" onClick={()=>{setSearch('');searchInput.current?.focus();}}><X/></InputGroupButton></InputGroupAddon>}</InputGroup>
             <nav aria-label="设置分类" className="settings-navigation">{results.map(({id,label,Icon})=><button key={id} type="button" className="settings-nav-item" data-active={section===id} aria-label={label} aria-current={section===id?'page':undefined} aria-controls="settings-operation-area" onClick={()=>onSectionChange(id)}><Icon aria-hidden="true"/><span>{label}</span></button>)}</nav>
-            {!results.length&&<p className="settings-navigation-empty">未找到分类</p>}
+            {!matches.length&&<p className="settings-navigation-empty">未找到匹配分类</p>}
           </aside>
           <div className="settings-dialog-main">{children}</div>
         </div>

@@ -14,11 +14,15 @@ async page => {
     await detail().waitFor();
     if (!['ordinary','disabled'].includes(mode)) await detail().getByRole('list',{name:'备份与同步历史',exact:true}).waitFor();
   }
+  async function localAction(name='释放本机空间') {
+    await detail().getByRole('button',{name:'更多操作',exact:true}).click();
+    return page.getByRole('menuitem',{name,exact:true});
+  }
   for (const [width,height] of [[1440,900],[1280,800],[1024,680]]) {
     await page.setViewportSize({width,height});
     for (const [id,name] of [['movie-local','删除本地视频'],['album-local','删除本地图集']]) {
       await open('backed-up',id);
-      const button = detail().getByRole('button',{name,exact:true});
+      const button = await localAction();
       await button.focus(); await page.keyboard.press('Enter');
       await page.waitForFunction(() => window.backgroundTest.calls.some(call => call.type === 'release-local'));
       await page.waitForFunction(id => window.backgroundTest.snapshot().find(task => task.id === id)?.file_missing,id);
@@ -30,20 +34,20 @@ async page => {
   }
   for (const mode of ['pending','unsynced']) {
     await open(mode);
-    check(await detail().getByRole('button',{name:'删除本地视频',exact:true}).isDisabled(),mode+' copy was deletable');
+    const release=await localAction();check(await release.count()===0,mode+' copy was releasable');await page.keyboard.press('Escape');
     check(!(await page.evaluate(() => window.backgroundTest.calls)).some(call => ['delete-file','delete-remote','release-local'].includes(call.type)),'blocked state made a request');
   }
   await open('verify-error');
-  await detail().getByRole('button',{name:'删除本地视频',exact:true}).click();
+  await (await localAction()).click();
   await page.getByText('操作失败',{exact:true}).waitFor();
   check(await page.evaluate(() => !!window.backgroundTest.snapshot().find(task => task.id==='movie-local')?.path),'verification failure removed local file');
   check(!(await page.evaluate(() => window.backgroundTest.calls)).some(call => ['delete-file','delete-remote'].includes(call.type)),'verification failure fell back to deletion');
   await open('no-delete-permission');
-  await detail().getByRole('button',{name:'删除本地视频',exact:true}).click();
+  await (await localAction()).click();
   await page.waitForFunction(() => window.backgroundTest.calls.some(call => call.type==='release-local'));
   for (const mode of ['ordinary','disabled','foreign']) {
     await open(mode);
-    await detail().getByRole('button',{name:'删除本地视频',exact:true}).click();
+    await (await localAction('删除本地视频')).click();
     await page.waitForFunction(() => window.backgroundTest.calls.some(call => call.type==='delete-file'));
     check(!(await page.evaluate(() => window.backgroundTest.calls)).some(call => call.type==='delete-remote'),'ordinary local delete touched remote');
   }
@@ -56,7 +60,7 @@ async page => {
   // Asset-only inspector uses the same local-release eligibility.
   await open('pending');
   await page.locator('[data-asset-id="remote-video"] .task-row-cover').click();
-  check(await detail().getByRole('button',{name:'删除本地副本',exact:true}).isDisabled(),'asset-only pending copy was deletable');
+  await detail().getByRole('button',{name:'素材更多操作',exact:true}).click();check(await page.getByRole('menuitem',{name:'释放本机空间',exact:true}).count()===0,'asset-only pending copy was releasable');
   check(errors.length===0,JSON.stringify(errors));
   return {results,pendingAndUnsyncedBlocked:true,verificationFailureSafe:true,ordinaryDelete:true,cloudMenuExplicit:true,errors};
 }

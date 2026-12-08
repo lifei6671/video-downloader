@@ -25,8 +25,8 @@ async page=>{
     await page.waitForTimeout(300);
     await page.screenshot({path:`.local/download-completion-inspector/detail-${width}.png`});
     await page.evaluate(()=>window.backgroundTest.complete('original'));
-    await page.getByRole('radio',{name:/^进行中/}).waitFor();
-    check(await page.getByRole('radio',{name:/^进行中/}).isChecked(),'completion changed active category');
+    await page.getByRole('radio',{name:/^未完成/}).waitFor();
+    check(await page.getByRole('radio',{name:/^未完成/}).isChecked(),'completion changed active category');
     await page.locator('[data-sonner-toast]').filter({hasText:'下载完成'}).waitFor();
     await page.getByRole('radio',{name:/^已完成/}).click();await page.locator('[data-task-id=original]').waitFor();
     await page.locator('.workspace-sidebar').getByRole('button',{name:'已下载',exact:true}).click();

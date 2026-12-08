@@ -55,12 +55,11 @@ async page => {
     check(await row('visual-6').locator('.task-feed-caption').textContent()==='2 张图片','album count missing');
     const coverBox=await row('visual-3').getByRole('button',{name:'查看封面',exact:true}).boundingBox();
     const completed=row('visual-3').locator('.task-feed-status').filter({hasText:'已完成'});
-    const completedBox=await completed.boundingBox();
     const play=row('visual-3').getByRole('button',{name:'播放视频',exact:true});
     const playBox=await play.boundingBox();
-    check(Math.abs(completedBox.x-coverBox.x-8)<1 && Math.abs(completedBox.y-coverBox.y-12)<1,'completed badge is not aligned with the corner action');
+    check(await completed.count()===0,'normal completion should not add a badge');
     check(Math.abs(coverBox.x+coverBox.width-playBox.x-playBox.width-8)<1 && Math.abs(playBox.y-coverBox.y-8)<1,'play button is not at cover top right');
-    check(await row('visual-3').getByText('已完成',{exact:true}).count()===1 && await play.count()===1,'duplicate completed badge or play action');
+    check(await row('visual-3').getByText('已完成',{exact:true}).count()===0 && await play.count()===1,'duplicate completed badge or play action');
     check(await play.evaluate(node=>!node.closest('[data-media-cover]')),'play button is nested inside cover trigger');
     check(await row('visual-5').getByRole('button',{name:'播放视频',exact:true}).count()===0 && await row('visual-6').getByRole('button',{name:'播放视频',exact:true}).count()===0,'missing files or albums gained play');
     const ring=row('visual-1').getByRole('progressbar',{name:'下载进度',exact:true});

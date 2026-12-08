@@ -1,16 +1,17 @@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-export const taskStatuses = [['run', '进行中'], ['completed', '已完成'], ['failed', '失败'], ['canceled', '已取消'], ['syncing', '同步中'], ['sync_failed', '同步失败']] as const;
+export const taskStatuses = [['run', '未完成'], ['completed', '已完成'], ['failed', '失败'], ['canceled', '已取消'], ['syncing', '同步中'], ['sync_failed', '同步失败']] as const;
 export type TaskStatusFilter = typeof taskStatuses[number][0];
 
-export function TaskStatusFilters({ value, counts, onChange }: {
+export function TaskStatusFilters({ value, counts, onChange, showSync = false }: {
   value: string;
   counts: Record<TaskStatusFilter, number>;
   onChange: (value: string) => void;
+  showSync?: boolean;
 }) {
   return <ToggleGroup type="single" value={value} onValueChange={next => { if (next) onChange(next); }} aria-label="按状态筛选下载任务" className="task-status-tabs">
-    {taskStatuses.map(([status, label]) => <ToggleGroupItem key={status} value={status} aria-label={label}>
+    {taskStatuses.filter(([status]) => showSync || status !== 'syncing' && status !== 'sync_failed').map(([status, label]) => <ToggleGroupItem key={status} value={status} aria-label={label}>
       {label}<span className="task-filter-count" aria-hidden="true">{counts[status]}</span>
     </ToggleGroupItem>)}
   </ToggleGroup>;

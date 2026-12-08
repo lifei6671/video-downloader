@@ -63,7 +63,7 @@ export function TaskRow({ task, selected, onSelect, onPlay, onCoverOpen, cover, 
     <CardContent className="task-row-content">
       <div className="task-row-cover" onDoubleClick={event => { if (onCoverOpen) { event.stopPropagation(); onCoverOpen(event.currentTarget); } }}>
         {cover}
-        {download?coverBadge:feed&&(!statusOverride&&!waitingForResources&&coverBadge?coverBadge:<Badge variant={badgeVariant} className={`task-feed-status${!statusOverride&&task.status==='completed'?' task-feed-completed':''}`}>{statusLabel}</Badge>)}
+        {download?coverBadge:feed&&(!statusOverride&&!waitingForResources&&coverBadge?coverBadge:statusLabel!=='已完成'&&<Badge variant={badgeVariant} className="task-feed-status">{statusLabel}</Badge>)}
         {coverActions}
         {coverProgress && <div className="task-feed-progress">{coverProgress}</div>}
       </div>

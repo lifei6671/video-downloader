@@ -28,7 +28,7 @@ async page=>{
     await page.evaluate(()=>{const tasks=window.backgroundTest.snapshot(),done=tasks.find(t=>t.id==='done');const late={...structuredClone(done),id:'late-completed',video:{...done.video,title:'已完成作品 新记录'}};tasks.push(late);window.backgroundTest.setSnapshot(tasks);window.backgroundTest.emit(late);});
     await dialog().getByRole('button',{name:'清理历史',exact:true}).click();await dialog().waitFor({state:'hidden'});
     check(await page.evaluate(()=>{const tasks=window.backgroundTest.snapshot(),call=window.backgroundTest.calls.filter(c=>c.type==='clear-history').at(-1);return call.ids.join(',')==='done'&&call.status==='completed'&&tasks.some(t=>t.id==='hidden-completed')&&tasks.some(t=>t.id==='late-completed')&&tasks.some(t=>t.id==='failed');}),'search or confirmation snapshot expanded removal');
-    await search.fill('');await tab('进行中').click();await clear().click();await dialog().getByRole('button',{name:'清理历史',exact:true}).click();await dialog().waitFor({state:'hidden'});
+    await search.fill('');await tab('未完成').click();await clear().click();await dialog().getByRole('button',{name:'清理历史',exact:true}).click();await dialog().waitFor({state:'hidden'});
     check(await page.evaluate(()=>{const tasks=window.backgroundTest.snapshot(),call=window.backgroundTest.calls.filter(c=>c.type==='clear-history').at(-1);return call.status==='failed'&&call.ids.join(',')==='failed'&&['live','queue','parse','hidden-completed','late-completed'].every(id=>tasks.some(t=>t.id===id))&&!window.backgroundTest.calls.some(c=>c.type==='delete-file');}),'ongoing clear affected active or completed records');
     await page.evaluate(()=>window.backgroundTest.replay());
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())));
@@ -36,7 +36,7 @@ async page=>{
     await tab('已取消').click();check(await page.locator('.download-workspace [data-task-id="cancel"]').count()===0,'late event restored canceled row');
     await tab('已完成').click();check(await page.locator('.download-workspace [data-task-id="done"]').count()===0,'late event restored completed row');
     for(const id of ['hidden-completed','late-completed'])await page.locator(`.download-workspace [data-task-id="${id}"]`).waitFor();
-    await tab('进行中').click();
+    await tab('未完成').click();
     check(await clear().isDisabled(),'active tasks were eligible for clearing');
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'toolbar overflow');
     await page.screenshot({path:`.local/sync-download-tabs/clear-${width}.png`});

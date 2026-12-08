@@ -30,7 +30,7 @@ async page => {
       check(await input.isDisabled(),'input unlocked while work is parsing');
       check(await form.getByRole('button',{name:/正在解析…/}).isDisabled(),'parse action enabled');
       check(await form.getByRole('button',{name:'粘贴链接',exact:true}).isDisabled(),'paste action enabled');
-      check(await form.getByRole('combobox',{name:'解析引擎',exact:true}).isDisabled(),'resolver selection enabled');
+      check(await form.getByRole('button',{name:'高级下载选项',exact:true}).isDisabled(),'resolver selection enabled');
       await input.dispatchEvent('contextmenu',{clientX:350,clientY:210});await menu.waitFor();
       check(await menu.getByRole('menuitem').evaluateAll(nodes=>nodes.every(node=>node.getAttribute('aria-disabled')==='true')),'context edit action enabled');
       await page.keyboard.press('Escape');

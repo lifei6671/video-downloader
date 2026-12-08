@@ -83,8 +83,8 @@ export function ModelVersionSelect({ runtime, disabled = false }: { runtime: Ret
 export function RuntimeDependenciesToolbar({ runtime }: { runtime: ReturnType<typeof useRuntimeDependencies> }) {
   const { checking, busy, check, status, changingDirectory, changeDirectory } = runtime;
   return <div className="mt-3 flex shrink-0 flex-col gap-3">
-    <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted-foreground">优先使用系统已有工具；语音模型仅在点击下载后保存到应用目录。</p><Button variant="outline" disabled={busy} onClick={() => void check()}>{checking ? <Spinner aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}{checking ? '正在检测…' : '重新检测'}</Button></div>
-    {status&&<div className="runtime-directory-row"><FolderOpen aria-hidden="true"/><span>下载位置</span><Tooltip><TooltipTrigger asChild><span className="runtime-directory-path" tabIndex={0}>{displayPath(status.directory)}</span></TooltipTrigger><TooltipContent>{displayPath(status.directory)}</TooltipContent></Tooltip><span className="text-muted-foreground">{status.platform}</span><Button variant="outline" disabled={busy} aria-label="更改依赖下载位置" onClick={()=>void changeDirectory()}>{changingDirectory?<Spinner aria-hidden="true"/>:null}{changingDirectory?'正在更改…':'更改'}</Button></div>}
+    <div className="flex justify-end"><Button variant="outline" disabled={busy} onClick={() => void check()}>{checking ? <Spinner aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}{checking ? '正在检测…' : '重新检测'}</Button></div>
+    {status&&<div className="runtime-directory-row"><FolderOpen aria-hidden="true"/><span>下载位置</span><Tooltip><TooltipTrigger asChild><span className="runtime-directory-path" tabIndex={0}>{displayPath(status.directory)}</span></TooltipTrigger><TooltipContent>{displayPath(status.directory)}</TooltipContent></Tooltip><span className="text-muted-foreground">{{'win32-x64':'Windows x64','darwin-arm64':'macOS Apple Silicon','darwin-x64':'macOS Intel'}[status.platform]??status.platform}</span><Button variant="outline" disabled={busy} aria-label="更改依赖下载位置" onClick={()=>void changeDirectory()}>{changingDirectory?<Spinner aria-hidden="true"/>:null}{changingDirectory?'正在更改…':'更改'}</Button></div>}
   </div>;
 }
 
@@ -97,8 +97,8 @@ export function RuntimeDependencies({ runtime }: { runtime: ReturnType<typeof us
       const percent = working && progress && progress.total_bytes > 0 ? Math.floor(progress.downloaded_bytes / progress.total_bytes * 100) : null;
       return <SettingsRow key={tool.id} wide={tool.id==='fun-asr-nano'} label={info.title} description={<>
         <span>{info.text}{tool.id==='fun-asr-nano'&&<> 模型约 {modelBytes!=null&&modelBytes>0?`${(modelBytes/1024**3).toFixed(1)} GiB`:'大小未知'}。</>}</span>
-        <span role="status" className="settings-tool-state" data-available={tool.available||undefined}>{tool.available?`${tool.provider==='node'?'Node.js':tool.provider==='deno'?'Deno':tool.id==='fun-asr-nano'?'Fun-ASR-Nano':'FFmpeg'} ${tool.version}，${tool.source==='managed'?'应用专属目录':'系统已安装'}`:tool.can_install?`可下载 ${info.download}`:'当前架构需自行安装'}</span>
-        {tool.path&&<Tooltip><TooltipTrigger asChild><span tabIndex={0} className="settings-tool-path">{displayPath(tool.path)}</span></TooltipTrigger><TooltipContent collisionPadding={12}>{displayPath(tool.path)}</TooltipContent></Tooltip>}
+        <span role="status" className="settings-tool-state" data-available={tool.available||undefined}>{tool.available?'已就绪':tool.can_install?`可下载 ${info.download}`:'此系统需自行安装'}</span>
+        {tool.available&&<details className="runtime-tool-details"><summary>详细信息</summary><div className="flex flex-col gap-1 pt-2"><span>{tool.provider==='node'?'Node.js':tool.provider==='deno'?'Deno':tool.id==='fun-asr-nano'?'Fun-ASR-Nano':'FFmpeg'} {tool.version}，{tool.source==='managed'?'应用专属目录':'系统已安装'}</span>{tool.path&&<span className="runtime-tool-path break-all">{displayPath(tool.path)}</span>}</div></details>}
       </>}>
         <div className="settings-editor"><div className="settings-inline-actions">{tool.id==='fun-asr-nano'&&<ModelVersionSelect runtime={runtime}/>}
           {(!tool.available||working||tool.id==='fun-asr-nano')&&(working?<Button variant="outline" disabled={canceling} onClick={()=>void cancel()}><Square aria-hidden="true"/>{canceling?'正在取消…':'取消下载'}</Button>:<Button variant="outline" disabled={busy||!tool.can_install} onClick={()=>void install(tool.id)}><Download aria-hidden="true"/>{tool.id==='fun-asr-nano'&&tool.available?switching?'安装并切换版本':'重新下载模型':info.action}</Button>)}
@@ -117,6 +117,6 @@ export function RuntimeDependencies({ runtime }: { runtime: ReturnType<typeof us
 
     {status?.tools.some(tool=>tool.id==='fun-asr-nano')&&<SettingsGroup title="语音转录">{status.tools.filter(tool=>tool.id==='fun-asr-nano').map(renderTool)}</SettingsGroup>}
     {!status && !checking && !error && <p className="text-xs text-muted-foreground">检测后显示依赖版本与实际可执行路径。</p>}
-    <Alert role="note"><AlertCircle aria-hidden="true" /><AlertDescription>Python、yt-dlp、DTK 已随软件分发，通过软件更新升级。运行依赖下载使用系统网络及系统代理，不使用平台 Cookie 或平台代理配置。</AlertDescription></Alert>
+    <details className="text-xs text-muted-foreground"><summary>组件与下载说明</summary><p className="pt-2">Python、yt-dlp、DTK 随软件更新升级。工具和模型下载使用系统网络及系统代理，不使用平台代理。优先使用已安装工具；语音模型仅在点击下载后保存。</p></details>
   </div>;
 }

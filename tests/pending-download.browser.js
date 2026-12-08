@@ -88,7 +88,7 @@ async page => {
     check(await page.evaluate(()=>window.pendingTimerIds.size)===0,'pending clock survives failure');
     check(!(await row().innerText()).includes('pending-private-task-id'),'failure exposed the task id');
     await emit({status:'parsing',error:null,history:[{kind:'reading',at:Date.now()}]});
-    await page.getByRole('radio',{name:'进行中',exact:true}).click();
+    await page.getByRole('radio',{name:'未完成',exact:true}).click();
     await row().getByRole('button',{name:'取消解析',exact:true}).click();
     const confirmation=page.getByRole('alertdialog');
     await confirmation.getByRole('button',{name:'确认取消',exact:true}).click();

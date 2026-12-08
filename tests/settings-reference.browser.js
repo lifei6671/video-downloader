@@ -28,7 +28,7 @@ async page => {
     check(await input.inputValue()==='draft-{platform}','closing panel lost unsaved draft');
     const search=page.getByRole('textbox',{name:'搜索设置分类',exact:true});
     await search.fill('Telegram');
-    check(await page.locator('.settings-navigation button').count()===1&&await button('远端备份').isVisible(),'category search does not match capabilities');
+    check(await page.locator('.settings-navigation button').count()===2&&await button('远端备份').isVisible()&&await button('下载设置').getAttribute('aria-current')==='page','category search does not match capabilities');
     await button('清空设置搜索').click();
     check(await page.locator('.settings-navigation button').count()===5,'clearing category search');
     await page.keyboard.press('Control+k');

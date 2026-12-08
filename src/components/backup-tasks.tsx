@@ -384,6 +384,7 @@ export function UnifiedTaskBadge({backup, task, waiting = false}: {backup: Backu
   const deletion = task.asset_id ? backupDeletion(backup, task.asset_id) : null;
   if (task.status === 'completed' && deletion && !waiting) return <BackupAssetCoverBadge backup={backup} assetId={task.asset_id!} />;
   const state = backupCardStatus(backup, task.asset_id, task, waiting);
+  if (state.label === '已完成') return null;
   return <Badge variant={state.variant} className="task-feed-status">{state.label}</Badge>;
 }
 export function BackupAssetCoverBadge({ backup, assetId }: { backup: BackupTasks; assetId: string }) {
@@ -391,6 +392,7 @@ export function BackupAssetCoverBadge({ backup, assetId }: { backup: BackupTasks
   if (deletion) return <Badge variant={deletion.failed ? 'destructive' : deletion.phase === 'complete' ? 'success' : 'info'} className="task-feed-status">{deletion.failed ? '删除失败' : deletion.phase === 'complete' ? '删除完成' : '删除中'}</Badge>;
   if (!backup.assetsById.has(assetId)) return null;
   const state = backupCardStatus(backup, assetId);
+  if (state.label === '已完成') return null;
   return <Badge variant={state.variant} className="task-feed-status">{state.label}</Badge>;
 }
 export function BackupCardAction({backup, assetId}: {backup: BackupTasks; assetId: string}) {
@@ -633,8 +635,7 @@ export function BackupAssetDetails({ asset, backup, play, openTranscript, open, 
       {asset.metadata.kind==='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看图集" disabled={!playable} onClick={event=>play(event.currentTarget)}><Play/></Button></TooltipTrigger><TooltipContent>查看图集</TooltipContent></Tooltip>}
       {asset.metadata.kind!=='image_album'&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="查看文案" disabled={!!deletion} onClick={event=>openTranscript(event.currentTarget)}><FileText/></Button></TooltipTrigger><TooltipContent>查看文案</TooltipContent></Tooltip>}
       {source&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="复制来源链接" disabled={!!deletion} onClick={()=>void navigator.clipboard.writeText(source).then(()=>toast.success('原链接已复制')).catch(error=>toast.error(errorText(error)))}><Link2/></Button></TooltipTrigger><TooltipContent>复制来源链接</TooltipContent></Tooltip>}
-      <Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="从已下载移除" disabled={busy||!!deletion} onClick={removeLibrary}><ListX/></Button></TooltipTrigger><TooltipContent>从已下载移除</TooltipContent></Tooltip>
-      {asset.path&&<Tooltip><TooltipTrigger asChild><Button size="icon" variant="outline" aria-label="删除本地副本" disabled={busy||!!deletion||!canReleaseLocalCopy(backup,asset.asset_id)} onClick={()=>void backup.run(()=>api.releaseAsset(asset.asset_id),'本机副本已删除')}><Trash2/></Button></TooltipTrigger><TooltipContent>删除本地副本</TooltipContent></Tooltip>}
+      <BackupAssetMore asset={asset} backup={backup} play={play} openTranscript={openTranscript} removeLibrary={removeLibrary} busy={busy||!!deletion}/>
     </div>
     <DetailSection title="信息"><dl className="inspector-facts">
       <dt>来源</dt><dd>{source?<Tooltip><TooltipTrigger asChild><Button variant="link" className="inspector-source" aria-label="打开来源链接" disabled={!!deletion} onClick={()=>void api.openSourceLink(source).catch(error=>toast.error(errorText(error)))}><span>{source.replace(/^https?:\/\/(www\.)?/,'')}</span></Button></TooltipTrigger><TooltipContent collisionPadding={12}>{source}</TooltipContent></Tooltip>:platform}</dd><dt>格式</dt><dd>{assetFormat(asset)}</dd>

@@ -125,6 +125,9 @@ control.fail = id => {
 };
 api.subscribe = async (callback,removed=()=>{}) => {listener=callback;removedListener=removed;return ()=>{if(listener===callback){listener=()=>{};removedListener=()=>{}}}};
 api.tasks = async () => {control.loaded=true;const snapshot=structuredClone(tasks);if(control.holdRefresh && control.calls.some(c=>c.type==='download'))return new Promise(resolve=>pendingSnapshots.push([resolve,snapshot]));if(scenario==='refresh-error' && control.calls.some(c=>c.type==='download'))throw 'NETWORK_ERROR';return snapshot};
+// Simulated operations may change directly between polls; expose a fresh display revision.
+let backupDisplayRevision=0;
+api.backupDisplayRevision=async()=>++backupDisplayRevision;
 // This task-only fixture has no configured remote backup space.
 api.backupSettings = async () => null;
 api.settings = async () => ({download_directory:'C:\\TestVideos',max_downloads:1,profiles:['douyin','tiktok','youtube'].map(platform=>({platform,user_agent:'test-only',proxy:null,cookie_configured:false}))});

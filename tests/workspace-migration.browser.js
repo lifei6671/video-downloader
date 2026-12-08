@@ -35,7 +35,7 @@ async page => {
       await page.getByRole('dialog', { name: '任务详情' }).waitFor({ state: 'hidden' });
       assert(!await page.evaluate(() => document.querySelector('[data-slot="sheet-content"][data-state="open"]')), 'focus restoration reopened sheet');
     }
-    await page.getByRole('radio', { name: '进行中', exact: true }).click();
+    await page.getByRole('radio', { name: '未完成', exact: true }).click();
     const search = page.getByRole('textbox', { name: '搜索作品标题或作者' });
     await search.fill('山间');
     assert(await rows().count() === 1, 'download search did not intersect active category');
@@ -82,7 +82,7 @@ async page => {
   await page.getByRole('radio', { name: '已取消', exact: true }).click();
   await rows().first().waitFor();
   await rows().first().getByRole('button', { name: '重试', exact: true }).click();
-  await page.getByRole('radio', { name: '进行中', exact: true }).click();
+  await page.getByRole('radio', { name: '未完成', exact: true }).click();
   await workspace().locator('[data-task-id="original"][data-status="downloading"]').waitFor();
   results.push('cancel retains record, retry reuses the task and returns to active queue');
   return { passed: results.length, results };

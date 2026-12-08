@@ -14,7 +14,7 @@ async page=>{
     await state('Telegram',true);check(await page.evaluate(()=>window.platformSettingsTest.loginCalls.length===0),'reading account states started login');
     check(await dot('YouTube').evaluate(n=>getComputedStyle(n).backgroundColor)==='rgb(41, 163, 131)','configured status is not jade');
     check(await dot('抖音').evaluate(n=>getComputedStyle(n).backgroundColor)==='rgb(255, 197, 61)','unconfigured status is not amber');
-    check(await dot('抖音').evaluate(n=>getComputedStyle(n).animationName)==='platform-config-breathe','status dot does not breathe');
+    check(await dot('抖音').evaluate(n=>getComputedStyle(n).animationName)==='none','static configuration must not animate');
     await tab('抖音').click();await page.getByRole('button',{name:'登录抖音',exact:true}).click();await state('抖音',true);
     check(await tab('抖音').getAttribute('data-state')==='active','status tooltip overrides tab selection');
     await tab('YouTube').click();await page.getByRole('button',{name:'清除 Cookie',exact:true}).click();await state('YouTube',false);

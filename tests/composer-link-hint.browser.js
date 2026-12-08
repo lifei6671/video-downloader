@@ -16,7 +16,9 @@ async page=>{
     ]){
       await input.fill(url);await hint.waitFor();check((await hint.textContent()).includes(label),'incorrect platform label: '+label);
       check(await hint.locator('.platform-icon').count()===1,'platform icon missing');
-      check((await page.getByRole('combobox',{name:'解析引擎',exact:true}).textContent()).includes(url.includes('weixin.qq.com')?'微信视频号':'自动解析'),'platform switch lost resolver label');
+      const advanced=page.getByRole('button',{name:'高级下载选项',exact:true});
+      if(url.includes('weixin.qq.com'))check((await advanced.textContent()).includes('微信视频号')&&await advanced.isDisabled(),'platform resolver lock lost');
+      else {await advanced.click();check(await page.getByRole('menuitemradio',{name:'自动解析',exact:true}).isChecked(),'automatic resolver lost');await page.keyboard.press('Escape');}
       check(await input.getAttribute('aria-describedby')==='composer-link-hint','input lacks hint association');
       check(await page.getByRole('button',{name:'修改下载目录',exact:true}).count()===1,'directory action removed');
       check(await hint.evaluate(n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth+1),'hint overflows toolbar');

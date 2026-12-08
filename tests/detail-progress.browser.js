@@ -53,7 +53,7 @@ async page=>{
       }
       q.setSnapshot(tasks);tasks.slice(-2).forEach(t=>q.emit(t));
     });
-    const runTab=page.getByRole('radio',{name:/^进行中/});await runTab.click();
+    const runTab=page.getByRole('radio',{name:/^未完成/});await runTab.click();
     await row('run-a').locator('.task-row-title').click();await pane().waitFor();
     await update('run-b',{status:'completed',bytes:65536,path:'C:\\TestVideos\\run-b.mp4',completed_at:20});
     check(await pane().isVisible()&&(await pane().locator('.inspector-heading h2').innerText())==='run-a','unrelated completion closed or changed selected detail');
