@@ -274,9 +274,17 @@ fn running_downloads(inner: &Inner) -> usize {
         .count()
 }
 
+const MAX_PENDING_RESOLVES: usize = 32;
+
+struct Submission {
+    preset: crate::download_options::OutputPreset,
+    route: Option<(bool, tokio::sync::oneshot::Sender<douyin_author::AuthorLink>)>,
+}
+
 struct ResolveInput {
     original: String,
     verified_url: Option<String>,
+    submission: Option<Submission>,
 }
 
 impl From<String> for ResolveInput {
@@ -284,6 +292,7 @@ impl From<String> for ResolveInput {
         Self {
             original,
             verified_url: None,
+            submission: None,
         }
     }
 }
@@ -2555,6 +2564,55 @@ impl Core {
         Ok(())
     }
 
+    fn begin_waiting_parse(&self, id: &str) -> Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut task = inner
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .context("TASK_NOT_FOUND")?
+            .clone();
+        if inner.closing || task.canceling {
+            bail!("CANCELED");
+        }
+        let progress = task.resolve_progress.as_mut().context("INVALID_STATE")?;
+        progress.advance(ResolvePhase::CheckingLink);
+        if task.telegram_link.is_none() {
+            progress.advance(ResolvePhase::CheckingCache);
+        }
+        task.revision += 1;
+        publish(&mut inner, task, &*self.emit)
+    }
+
+    fn submission_cache(
+        &self,
+        id: &str,
+        input: &str,
+        url: &str,
+        resolver: &str,
+    ) -> Result<Option<Value>> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(cached) = parse_cache::find(&inner.db, url, resolver)? else {
+            return Ok(None);
+        };
+        if url != input {
+            parse_cache::remember(&inner.db, input, &cached.video)?;
+        }
+        let task = inner
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id)
+            .context("TASK_NOT_FOUND")?;
+        task.cache_hit = true;
+        task.cached_at = Some(cached.saved_at);
+        task.cover_cached = cached.has_cover;
+        task.resolve_progress
+            .as_mut()
+            .unwrap()
+            .advance(ResolvePhase::CacheHit);
+        Ok(Some(cached.video))
+    }
+
     fn resolve_task(
         self: &Arc<Self>,
         source: ResolveInput,
@@ -2566,8 +2624,10 @@ impl Core {
     ) -> Result<Task> {
         let ResolveInput {
             original: input,
-            verified_url,
+            mut verified_url,
+            submission,
         } = source;
+        let download_after_resolve = download_after_resolve || submission.is_some();
         if input.trim().is_empty() || input.len() > 8192 {
             bail!("INVALID_INPUT");
         }
@@ -2585,9 +2645,34 @@ impl Core {
             resolver
         };
         let mut inner = self.inner.lock().unwrap();
-        if inner.closing || inner.tasks.iter().any(|t| t.status == Status::Parsing) {
+        if inner.closing {
             bail!("TASK_BUSY");
         }
+        // Capture only parse completions under the admission lock. A download gets
+        // its own done channel, so it never delays the next link. Keep all earlier
+        // signals: canceling a middle entry must not let its successor jump ahead.
+        let mut predecessors = Vec::new();
+        for task in inner
+            .tasks
+            .iter()
+            .filter(|task| task.status == Status::Parsing)
+        {
+            if submission.is_none() {
+                bail!("TASK_BUSY");
+            }
+            if predecessors.len() + 1 >= MAX_PENDING_RESOLVES {
+                bail!("RESOLVE_QUEUE_FULL");
+            }
+            predecessors.push(
+                inner
+                    .active
+                    .get(&task.id)
+                    .context("INVALID_STATE")?
+                    .done
+                    .clone(),
+            );
+        }
+        let waiting = !predecessors.is_empty();
         if recovery_revision.is_some_and(|(_, epoch)| inner.telegram_recovery_epoch != epoch) {
             bail!("TELEGRAM_ACCOUNT_MISMATCH");
         }
@@ -2620,7 +2705,7 @@ impl Core {
         // A retry must re-read metadata with the latest account configuration.
         // Keep cache acceleration for new previews, including shared-link aliases.
         let use_cache = !telegram && previous.is_none();
-        let mut cached = if !use_cache {
+        let mut cached = if !use_cache || submission.is_some() {
             None
         } else {
             parse_cache::find(
@@ -2655,7 +2740,10 @@ impl Core {
             local_removed_images: Vec::new(),
             source_url: crate::clipboard_links::candidate(&input).map(|link| link.url),
             source_resolver: Some(resolver.clone()),
-            output_preset: crate::download_options::OutputPreset::Original,
+            output_preset: submission
+                .as_ref()
+                .map(|request| request.preset)
+                .unwrap_or_default(),
             history: Vec::new(),
             processing: false,
             insertion_id: previous.as_ref().map_or(0, |task| task.insertion_id),
@@ -2666,7 +2754,9 @@ impl Core {
                 .unwrap_or_else(|| Uuid::new_v4().to_string()),
             revision: previous.as_ref().map_or(1, |t| t.revision + 1),
             status: Status::Parsing,
-            resolve_progress: Some({
+            resolve_progress: Some(if waiting {
+                ResolveProgress::new(ResolvePhase::Waiting)
+            } else {
                 let mut progress = ResolveProgress::new(ResolvePhase::CheckingLink);
                 if !telegram {
                     progress.advance(ResolvePhase::CheckingCache);
@@ -2722,12 +2812,9 @@ impl Core {
             emit_task(&inner.db, displayed, &*self.emit);
         } else {
             publish(&mut inner, task.clone(), &*self.emit)?;
-            task.insertion_id = inner
-                .tasks
-                .iter()
-                .find(|stored| stored.id == task.id)
-                .unwrap()
-                .insertion_id;
+            // Keep the IPC response consistent with the same-revision task event,
+            // including the initial waiting/reading history persisted by publish.
+            task = inner.tasks[0].clone();
         }
         let directory = inner.settings.download_directory.clone();
         let filename_template = inner.settings.filename_template.clone();
@@ -2766,8 +2853,32 @@ impl Core {
         inner.workers.retain(|worker| !worker.is_finished());
         let worker = tokio::spawn(async move {
             let result = async {
+                for mut previous in predecessors {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.wait_for(|value| *value) => bail!("CANCELED"),
+                        _ = previous.wait_for(|value| *value) => {}
+                    }
+                }
+                if waiting {
+                    core.begin_waiting_parse(&id)?;
+                }
                 if telegram {
-                    return core.resolve_telegram(&input, &id, cancellation.clone()).await;
+                    return core.resolve_telegram(&input, &id, cancellation.clone()).await.map(Some);
+                }
+                if let Some(request) = submission {
+                    if let Some(video) = core.submission_cache(&id, &input, &input, &resolver)? {
+                        return Ok(Some(video));
+                    }
+                    if let Some(route) = request.route {
+                        verified_url = core.route_submission(&id, &input, &profiles, route, cancellation.clone()).await?;
+                        let Some(url) = verified_url.as_deref() else {
+                            return Ok(None); // Handed off to author scan.
+                        };
+                        if let Some(video) = core.submission_cache(&id, &input, url, &resolver)? {
+                            return Ok(Some(video));
+                        }
+                    }
                 }
                 let engine_input = verified_url.as_deref().unwrap_or(&input);
                 let verified_identity = verified_url.as_deref().map(|url| url.trim_end_matches('/'));
@@ -2807,7 +2918,7 @@ impl Core {
                             task.cached_at = Some(cached.saved_at);
                             task.cover_cached = cached.has_cover;
                             task.resolve_progress.as_mut().unwrap().advance(ResolvePhase::CacheHit);
-                            return Ok(cached.video);
+                            return Ok(Some(cached.video));
                         }
                     }
                 }
@@ -2871,9 +2982,11 @@ impl Core {
                 core.inner.lock().unwrap().db.execute(
                     "DELETE FROM task_staging WHERE task_id=?", [&id],
                 ).context("DATABASE_ERROR")?;
-                result
+                result.map(Some)
             }.await;
-            core.finish(&id, result, false, requested_format.as_deref());
+            if let Some(result) = result.transpose() {
+                core.finish(&id, result, false, requested_format.as_deref());
+            }
             let _ = done.send(true);
         });
         inner.workers.push(worker);
@@ -6361,6 +6474,135 @@ mod tests {
         .await
         .unwrap()
     }
+    async fn submit_link(app: &Arc<Core>, url: &str) -> Task {
+        let result = app
+            .enqueue_download_link(
+                url.into(),
+                "auto".into(),
+                crate::download_options::OutputPreset::Original,
+            )
+            .await
+            .unwrap();
+        let douyin_author::DownloadLink::Work(task) = result else {
+            panic!("expected work")
+        };
+        *task
+    }
+
+    #[tokio::test]
+    async fn clipboard_queue_skips_canceled_links_and_continues_after_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let first = app.resolve("block".into()).unwrap();
+        let failed = submit_link(&app, "https://www.douyin.com/video/991001").await;
+        let middle = submit_link(&app, "https://www.douyin.com/video/8022").await;
+        let last = submit_link(&app, "https://www.douyin.com/video/123").await;
+        app.cancel(&middle.id).await.unwrap();
+        for queued in [&failed, &last] {
+            let saved = app.task(&queued.id).unwrap();
+            assert!(saved.download_requested);
+            assert_eq!(saved.resolve_progress.unwrap().phase, ResolvePhase::Waiting);
+            assert_eq!(saved.history.last().unwrap().kind, "waiting_parse");
+        }
+        assert_eq!(app.task(&middle.id).unwrap().status, Status::Canceled);
+        assert_eq!(last.history.last().unwrap().kind, "waiting_parse");
+        app.cancel(&first.id).await.unwrap();
+        let completed = wait(&app, &last.id, Status::Completed).await;
+        let failure = app.task(&failed.id).unwrap();
+        assert_eq!(failure.error.as_deref(), Some("ACCESS_DENIED"));
+        assert!(
+            failure.history.last().unwrap().at
+                <= completed
+                    .history
+                    .iter()
+                    .find(|e| e.kind == "reading")
+                    .unwrap()
+                    .at
+        );
+        assert!(completed.path.unwrap().is_file());
+        assert!(!root.path().join("started-8022").exists());
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn clipboard_queue_releases_on_parse_and_reuses_cache_for_duplicates() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let blocked = app.resolve("block".into()).unwrap();
+        let url = "https://www.douyin.com/video/8021";
+        let first = submit_link(&app, url).await;
+        let duplicate = submit_link(&app, url).await;
+        app.cancel(&blocked.id).await.unwrap();
+        let ready = wait(&app, &duplicate.id, Status::Ready).await;
+        assert!(ready.cache_hit);
+        assert_eq!(app.task(&first.id).unwrap().status, Status::Downloading);
+        assert!(previously_downloaded(&app.list(), &ready));
+        app.cancel(&first.id).await.unwrap();
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn clipboard_queue_cancels_short_link_identification_and_preserves_preset() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        let core = app.clone();
+        let first =
+            tokio::spawn(
+                async move { submit_link(&core, "https://v.douyin.com/fixture-block/").await },
+            );
+        let id = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(task) = app.list().first() {
+                    if task.resolve_progress.as_ref().unwrap().phase == ResolvePhase::ResolvingLink
+                    {
+                        break task.id.clone();
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let next = submit_link(&app, "https://www.douyin.com/video/123").await;
+        app.set_download_preferences(Some(crate::download_options::OutputPreset::Mp3), None)
+            .unwrap();
+        app.cancel(&id).await.unwrap();
+        assert_eq!(first.await.unwrap().id, id);
+        let completed = wait(&app, &next.id, Status::Completed).await;
+        assert!(completed.output_preset.is_original());
+        let alias = submit_link(&app, "https://v.douyin.com/fixture-work/").await;
+        let duplicate = wait(&app, &alias.id, Status::Ready).await;
+        assert!(duplicate.cache_hit);
+        assert_eq!(duplicate.video.unwrap()["video_id"], "123");
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn clipboard_queue_shutdown_reaps_waiters_and_limits_admission() {
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        app.resolve("block".into()).unwrap();
+        for index in 1..MAX_PENDING_RESOLVES {
+            submit_link(&app, &format!("https://www.douyin.com/video/{index}")).await;
+        }
+        let result = app
+            .enqueue_download_link(
+                "https://www.douyin.com/video/33".into(),
+                "auto".into(),
+                crate::download_options::OutputPreset::Original,
+            )
+            .await;
+        assert_eq!(result.err().unwrap().to_string(), "RESOLVE_QUEUE_FULL");
+        tokio::time::timeout(Duration::from_secs(10), app.shutdown())
+            .await
+            .unwrap();
+        assert!(app.inner.lock().unwrap().active.is_empty());
+        assert!(app
+            .list()
+            .iter()
+            .all(|t| t.status == Status::Failed && t.error.as_deref() == Some("INTERRUPTED")));
+    }
+
     #[tokio::test]
     async fn resolve_progress_tracks_real_phases_cache_and_cancellation() {
         use ResolvePhase::*;

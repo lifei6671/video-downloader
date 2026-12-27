@@ -36,6 +36,14 @@ pub(crate) fn capture_with_diagnostic(
         task.history = old.history.clone();
     }
     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    let waiting = |task: &Task| {
+        task.status == Status::Parsing
+            && task
+                .resolve_progress
+                .as_ref()
+                .is_some_and(|p| p.phase == crate::resolve_progress::ResolvePhase::Waiting)
+    };
+    let is_waiting = waiting(task);
     let mut add = |kind: &str, detail: Option<String>| {
         task.history.push(Entry {
             at,
@@ -58,8 +66,12 @@ pub(crate) fn capture_with_diagnostic(
             add("link_added", Some(url.into()));
         }
     }
-    if prior.as_ref().is_none_or(|old| old.status != task.status) {
+    if prior
+        .as_ref()
+        .is_none_or(|old| old.status != task.status || waiting(old) != is_waiting)
+    {
         let (kind, detail) = match task.status {
+            Status::Parsing if is_waiting => ("waiting_parse", None),
             Status::Parsing => ("reading", None),
             Status::Ready => ("ready", None),
             Status::Queued => ("queued", None),

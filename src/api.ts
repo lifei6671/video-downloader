@@ -54,7 +54,7 @@ export interface AuthorProfile {
   profile_updated_at?: number;
 }
 export interface Video { output_preset?:OutputPreset; output_container?:string; output_audio?:boolean; author_scan_id?: string; author_profile?: AuthorProfile; cookie_warning?: string; formats?: VideoFormat[]; selected_format_id?: string | null; platform: string; video_id: string; canonical_url: string; title?: string; description?: string; author?: string; published_at?: number | null; published_date?: string; cover_url?: string; duration_ms?: number; width?: number | null; height?: number | null; filesize?: number | null; filesize_approx?: number | null; kind?: 'video' | 'image_album'; resolver?: Resolver; images?: ImageMeta[]; music?: { title?: string | null; author?: string | null } }
-export type ResolvePhase = 'checking_link' | 'checking_cache' | 'starting_engine' | 'loading_configuration' | 'resolving_link' | 'connecting_account' | 'fetching_metadata' | 'selecting_formats' | 'loading_preview' | 'loading_author' | 'finalizing' | 'cache_hit' | 'completed';
+export type ResolvePhase = 'waiting' | 'checking_link' | 'checking_cache' | 'starting_engine' | 'loading_configuration' | 'resolving_link' | 'connecting_account' | 'fetching_metadata' | 'selecting_formats' | 'loading_preview' | 'loading_author' | 'finalizing' | 'cache_hit' | 'completed';
 export interface ResolveProgress { phase: ResolvePhase; steps: ResolvePhase[] }
 export type OutputPreset = 'mp4_best'|'mp4_1080'|'mp4_720'|'webm_best'|'mkv_best'|'original'|'mp3'|'aac'|'flac';
 export interface DownloadLog { at:number; kind:string; detail?:string }
@@ -503,6 +503,7 @@ const errors: Record<string, string> = {
   INVALID_MEDIA_CONTENT: '下载内容不是有效的媒体文件',
   INVALID_ENGINE_RESULT: '下载结果校验失败',
   TASK_BUSY: '任务仍在执行或清理，请稍后再试',
+  RESOLVE_QUEUE_FULL: '解析队列已满，请稍后再试',
     TASK_ACTION_STALE: '任务已更新，请重新操作',
   REPARSE_REQUIRED: '请重新粘贴链接解析',
   INVALID_STATE: '当前任务状态不支持此操作',

@@ -35,7 +35,8 @@ export function downloadSteps(task: Task) {
       let state: DownloadStepState = position !== null && index < position ? 'done' : 'pending';
       if (position === index) state = task.canceling ? 'canceling' : terminal ? task.status as 'failed' | 'canceled' : 'current';
       if (unknown && (index === 0 || index === 1 && !!task.video?.selected_format_id)) state = 'done';
-      return { id, label: id === 'organize' ? organization : label, state };
+      return { id, label: id === 'organize' ? organization
+        : id === 'read' && task.resolve_progress?.phase === 'waiting' ? '等待解析' : label, state };
     }),
   };
 }

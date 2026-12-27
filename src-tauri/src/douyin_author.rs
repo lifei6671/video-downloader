@@ -470,6 +470,140 @@ pub(super) fn downloaded_metadata(previous: &Value, result: &Value) -> Result<Va
 }
 
 impl Core {
+    fn douyin_route(input: &str) -> Option<bool> {
+        parse_cache::share_url(input)
+            .and_then(|url| url::Url::parse(&url).ok())
+            .filter(|url| crate::douyin_browser::video_id(url).is_none())
+            .filter(|url| match url.host_str() {
+                Some("v.douyin.com") => true,
+                Some("douyin.com" | "www.douyin.com") => url.path().starts_with("/user/"),
+                Some("iesdouyin.com" | "www.iesdouyin.com") => {
+                    url.path().starts_with("/share/user/")
+                }
+                _ => false,
+            })
+            .map(|url| url.host_str() == Some("v.douyin.com"))
+    }
+
+    fn public_profile(profile: &Value) -> Value {
+        let mut public = json!({
+            "user_agent": profile["douyin"]["user_agent"],
+            "proxy": profile["douyin"]["proxy"],
+        });
+        if let Some(hints) = profile["douyin"].get("client_hints") {
+            public["client_hints"] = hints.clone();
+        }
+        public
+    }
+
+    async fn identify_douyin_link(
+        &self,
+        id: &str,
+        input: &str,
+        profile: Value,
+        mut cancel: watch::Receiver<bool>,
+    ) -> Result<IdentifiedLink> {
+        let result = PythonBridge::operation_cancellable(
+            &self.program,
+            &self.args,
+            id,
+            "identify_douyin_link",
+            json!({"input": input, "profile": profile}),
+            |_| {},
+            async {
+                let _ = cancel.wait_for(|value| *value).await;
+            },
+        )
+        .await?;
+        serde_json::from_value(result["result"].clone()).context("INVALID_ENGINE_RESULT")
+    }
+
+    fn identified_author(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        author_id: String,
+    ) -> Result<AuthorLink> {
+        if !valid_author(&author_id) {
+            bail!("INVALID_ENGINE_RESULT");
+        }
+        if inner.closing {
+            bail!("CANCELED");
+        }
+        let canonical_url = format!("https://www.douyin.com/user/{author_id}");
+        let scan = self.begin_author_scan(inner, canonical_url.clone(), Some(&author_id))?;
+        Ok(AuthorLink {
+            canonical_url,
+            author_id,
+            scan: Some(scan),
+        })
+    }
+
+    pub async fn enqueue_download_link(
+        self: &Arc<Self>,
+        input: String,
+        resolver: String,
+        preset: crate::download_options::OutputPreset,
+    ) -> Result<DownloadLink> {
+        if crate::clipboard_links::candidate(&input).is_none() {
+            bail!("UNSUPPORTED_PLATFORM");
+        }
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let route = Self::douyin_route(&input).map(|short| (short, send));
+        let source = ResolveInput {
+            original: input,
+            verified_url: None,
+            submission: Some(Submission { preset, route }),
+        };
+        // The task is already visible through the normal task event stream.
+        // Only a link that might be a profile needs a second, author-specific reply.
+        let task = self.resolve_work(source, resolver)?;
+        if let Ok(author) = receive.await {
+            return Ok(DownloadLink::Author(Box::new(author)));
+        }
+        Ok(DownloadLink::Work(Box::new(task)))
+    }
+
+    pub(super) async fn route_submission(
+        self: &Arc<Self>,
+        id: &str,
+        input: &str,
+        profiles: &Value,
+        route: (bool, tokio::sync::oneshot::Sender<AuthorLink>),
+        cancel: watch::Receiver<bool>,
+    ) -> Result<Option<String>> {
+        let (short, reply) = route;
+        let profile = if short {
+            Self::public_profile(profiles)
+        } else {
+            json!({})
+        };
+        self.resolve_progress(id, ResolvePhase::ResolvingLink);
+        match self
+            .identify_douyin_link(id, input, profile, cancel.clone())
+            .await?
+        {
+            IdentifiedLink::Work { canonical_url } => Ok(Some(canonical_url)),
+            IdentifiedLink::Author { author_id } => {
+                let mut inner = self.inner.lock().unwrap();
+                if *cancel.borrow() {
+                    bail!("CANCELED");
+                }
+                let author = self.identified_author(&mut inner, author_id)?;
+                // A profile belongs to the batch confirmation UI, not the download log.
+                self.remove_history_records_with(
+                    &mut inner,
+                    vec![id.to_owned()],
+                    None,
+                    |_| Ok(()),
+                )?;
+                inner.active.remove(id);
+                self.dispatch(&mut inner);
+                let _ = reply.send(author);
+                Ok(None)
+            }
+        }
+    }
+
     pub async fn resolve_download_link(
         self: &Arc<Self>,
         input: String,
@@ -487,17 +621,7 @@ impl Core {
                 inner.author_draft = None;
             }
         }
-        let route = parse_cache::share_url(&input)
-            .and_then(|url| url::Url::parse(&url).ok())
-            .filter(|url| crate::douyin_browser::video_id(url).is_none())
-            .filter(|url| match url.host_str() {
-                Some("v.douyin.com") => true,
-                Some("douyin.com" | "www.douyin.com") => url.path().starts_with("/user/"),
-                Some("iesdouyin.com" | "www.iesdouyin.com") => url.path().starts_with("/share/user/"),
-                _ => false,
-            });
-        if let Some(url) = route {
-            let short = url.host_str() == Some("v.douyin.com");
+        if let Some(short) = Self::douyin_route(&input) {
             if short {
                 let cached = parse_cache::find(&self.inner.lock().unwrap().db, &input, &resolver)?;
                 if cached.is_some() {
@@ -514,71 +638,37 @@ impl Core {
                 }
                 let profile = if short {
                     let profile = settings::douyin_snapshot(&inner.settings)?;
-                    let mut public = json!({
-                        "user_agent": profile["douyin"]["user_agent"],
-                        "proxy": profile["douyin"]["proxy"],
-                    });
-                    if let Some(hints) = profile["douyin"].get("client_hints") {
-                        public["client_hints"] = hints.clone();
-                    }
-                    public
+                    Self::public_profile(&profile)
                 } else {
                     json!({})
                 };
-                let params = json!({"input": input, "profile": profile});
-                let mut cancel = inner.backup_cancel.subscribe();
+                let cancel = inner.backup_cancel.subscribe();
                 let core = self.clone();
+                let source = input.clone();
                 inner.workers.retain(|worker| !worker.is_finished());
                 inner.workers.push(tokio::spawn(async move {
-                    let result = PythonBridge::operation_cancellable(
-                        &core.program,
-                        &core.args,
-                        &Uuid::new_v4().to_string(),
-                        "identify_douyin_link",
-                        params,
-                        |_| {},
-                        async {
-                            let _ = cancel.wait_for(|value| *value).await;
-                        },
-                    )
-                    .await;
+                    let id = Uuid::new_v4().to_string();
+                    let result = core.identify_douyin_link(&id, &source, profile, cancel).await;
                     let _ = send.send(result);
                 }));
             }
-            let result = receive.await.context("CANCELED")??;
-            match serde_json::from_value(result["result"].clone())
-                .context("INVALID_ENGINE_RESULT")?
-            {
+            match receive.await.context("CANCELED")?? {
                 IdentifiedLink::Work { canonical_url } => {
                     return self
                         .resolve_work(
                             ResolveInput {
                                 original: input,
                                 verified_url: Some(canonical_url),
+                                submission: None,
                             },
                             resolver,
                         )
                         .map(|task| DownloadLink::Work(Box::new(task)));
                 }
                 IdentifiedLink::Author { author_id } => {
-                    if !valid_author(&author_id) {
-                        bail!("INVALID_ENGINE_RESULT");
-                    }
                     let mut inner = self.inner.lock().unwrap();
-                    if inner.closing {
-                        bail!("CANCELED");
-                    }
-                    let canonical_url = format!("https://www.douyin.com/user/{author_id}");
-                    let scan = self.begin_author_scan(
-                        &mut inner,
-                        canonical_url.clone(),
-                        Some(&author_id),
-                    )?;
-                    return Ok(DownloadLink::Author(Box::new(AuthorLink {
-                        canonical_url,
-                        author_id,
-                        scan: Some(scan),
-                    })));
+                    let author = self.identified_author(&mut inner, author_id)?;
+                    return Ok(DownloadLink::Author(Box::new(author)));
                 }
             }
         }
@@ -1188,6 +1278,29 @@ mod tests {
         let link = "https://www.douyin.com/user/fixture-author?modal_id=123456";
         assert!(matches!(core.resolve_download_link(link.into(), "auto".into()).await.unwrap(), DownloadLink::Work(_)));
         assert!(core.inner.lock().unwrap().author_scan.is_none());
+        core.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn clipboard_queue_hands_profile_to_scan_without_a_download_record() {
+        let root = tempfile::tempdir().unwrap();
+        let core = open(root.path(), "tests/fixtures/desktop_engine.py");
+        set_cookie(&core, "sessionid=fixture");
+        let link = core
+            .enqueue_download_link(
+                "https://v.douyin.com/fixture-author/".into(),
+                "auto".into(),
+                crate::download_options::OutputPreset::Original,
+            )
+            .await
+            .unwrap();
+        let DownloadLink::Author(author) = link else {
+            panic!("expected author")
+        };
+        assert_eq!(author.author_id, "fixture-author");
+        assert!(core.list().is_empty());
+        let scan = wait_for_scan(&core, &author.scan.unwrap().id, 10).await;
+        assert_eq!(scan.status, "completed");
         core.shutdown().await;
     }
 

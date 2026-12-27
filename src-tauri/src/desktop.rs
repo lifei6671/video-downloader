@@ -1070,25 +1070,26 @@ async fn resolve_download_link(
     output_preset: Option<yingqu_core::download_options::OutputPreset>,
     start_download: Option<bool>,
 ) -> Result<yingqu_core::desktop_core::douyin_author::DownloadLink, String> {
+    let resolver = resolver.unwrap_or_else(|| "auto".into());
+    if start_download == Some(true) {
+        let preset = output_preset.unwrap_or_else(|| core.settings().output_preset);
+        return core
+            .enqueue_download_link(input, resolver, preset)
+            .await
+            .map_err(error);
+    }
     let resolved = core
-        .resolve_download_link(input, resolver.unwrap_or_else(|| "auto".into()))
+        .resolve_download_link(input, resolver)
         .await
         .map_err(error)?;
-    match resolved {
-        yingqu_core::desktop_core::douyin_author::DownloadLink::Work(task)
-            if output_preset.is_some() || start_download == Some(true) =>
-        {
-            core.configure_download(
-                &task.id,
-                output_preset.unwrap_or(core.settings().output_preset),
-                start_download.unwrap_or(false),
-            )
+    match (resolved, output_preset) {
+        (yingqu_core::desktop_core::douyin_author::DownloadLink::Work(task), Some(preset)) => core
+            .configure_download(&task.id, preset, false)
             .map(|task| {
                 yingqu_core::desktop_core::douyin_author::DownloadLink::Work(Box::new(task))
             })
-            .map_err(error)
-        }
-        resolved => Ok(resolved),
+            .map_err(error),
+        (resolved, _) => Ok(resolved),
     }
 }
 #[tauri::command]

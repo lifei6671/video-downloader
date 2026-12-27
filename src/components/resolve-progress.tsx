@@ -8,7 +8,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Progress } from '@/components/ui/progress';
 
 const phaseStep: Record<ResolvePhase, number> = {
-  checking_link: 0, checking_cache: 0, starting_engine: 0,
+  waiting: 0, checking_link: 0, checking_cache: 0, starting_engine: 0,
   loading_configuration: 0, resolving_link: 0, connecting_account: 0, fetching_metadata: 0,
   selecting_formats: 1,
   loading_preview: 2, loading_author: 2, finalizing: 2, cache_hit: 2, completed: 2,
@@ -16,7 +16,7 @@ const phaseStep: Record<ResolvePhase, number> = {
 const steps = ['读取作品信息', '整理可用规格', '准备解析结果'];
 
 const phaseLabels: Record<ResolvePhase,string> = {
-  checking_link:'校验分享链接',checking_cache:'检查解析缓存',starting_engine:'启动解析引擎',
+  waiting:'等待解析',checking_link:'校验分享链接',checking_cache:'检查解析缓存',starting_engine:'启动解析引擎',
   loading_configuration:'读取平台配置',resolving_link:'展开分享链接',connecting_account:'连接平台账号',
   fetching_metadata:'读取作品资料',selecting_formats:'整理可用规格',loading_preview:'读取封面与图集',
   loading_author:'读取作者资料',finalizing:'准备解析结果',cache_hit:'读取已缓存的结果',completed:'解析完成',
@@ -39,7 +39,9 @@ export function PendingDownloadProgress({task, queuePosition}:{task:Task;queuePo
     return () => window.clearInterval(timer);
   }, [started]);
   const phase = task.resolve_progress?.phase;
-  const parsingLabel = phase === 'selecting_formats' ? '正在选择下载规格…'
+  const parsingLabel = phase === 'waiting' ? '等待解析'
+    : phase === 'resolving_link' ? '正在展开分享链接…'
+    : phase === 'selecting_formats' ? '正在选择下载规格…'
     : phase === 'loading_preview' ? '正在读取预览…' : phase === 'loading_author' ? '正在读取作者信息…'
     : phase && phaseStep[phase] === 2 ? '准备下载…' : '正在读取作品信息…';
   const label = task.status === 'queued' ? `等待下载${queuePosition > 0 ? `，队列第 ${queuePosition} 位` : ''}`

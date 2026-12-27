@@ -22,7 +22,8 @@ export function WorkspaceSidebar({ page, brand, version, tasks, materialCount, n
     </nav>
     <div className="workspace-sidebar-scroll">
       {ongoing.length>0&&<section className="sidebar-running"><h2>进行中</h2>{ongoing.slice(0,6).map(task=>{
-        const title=task.video?.title || (task.status==='parsing'?'正在读取作品…':'等待解析');
+        const title=task.video?.title || task.source_url?.replace(/^https?:\/\/(www\.)?/, '')
+          || (task.status==='parsing'&&task.resolve_progress?.phase!=='waiting'?'正在读取作品…':'等待解析');
         const percent=task.total_bytes?Math.min(99,Math.round(task.bytes/task.total_bytes*100)):null;
         return <Tooltip key={task.id}><TooltipTrigger asChild><button onClick={()=>inspect(task)} aria-label={`查看下载任务 ${title}`}>
           {percent==null?<LoaderCircle className="sidebar-task-ring"/>:<svg className="sidebar-task-ring" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" className="ring-track"/><circle cx="10" cy="10" r="8" className="ring-value" strokeDasharray={`${percent*.503} 50.3`}/></svg>}

@@ -1145,7 +1145,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
   const activeCount = runningCount + queued.length + tasks.filter(t => t.status === 'parsing').length;
   const selectedTask = tasks.find(t => t.id === selected && !dismissedPreviewIds.has(t.id));
   const current = previewReset ? undefined : selectedTask?.status === 'completed' ? preview : selectedTask ?? preview;
-  const parsing = preview?.status === 'parsing' || current?.status === 'parsing';
+  const parsing = resolveSubmitting || preview?.status === 'parsing' || current?.status === 'parsing';
   const resolvingTask = preview?.status === 'parsing' ? preview : current?.status === 'parsing' ? current : undefined;
   const progressTask = resolvingTask ?? (!resolveSubmitting && !resolveRequestError && current?.resolve_progress ? current : undefined);
   const showResolveProgress = resolveSubmitting || parsing || !!resolveRequestError || !!(current?.resolve_progress && !current.download_requested && (current.status === 'failed' || current.status === 'canceled'));
@@ -1183,10 +1183,21 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     }
   }, [tasks, connected, selectedTask, downloadDetailId]);
   useEffect(() => {
-    if (author || current?.status !== 'ready' || promptedDuplicates.current.has(duplicatePromptKey(current))) return;
-    const previous = previousDownload(tasks, current);
-    if (previous) { promptedDuplicates.current.add(duplicatePromptKey(current)); setDuplicate({task: current, previous}); }
-  }, [current, author, tasks]);
+    if (author || duplicate) return;
+    // Clipboard submissions do not take over the editor selection. A duplicate
+    // can become ready while a later link is already waiting for the parser.
+    for (const task of tasks) {
+      if (task.status !== 'ready' || (!task.download_requested && task.id !== current?.id)) continue;
+      const key = duplicatePromptKey(task);
+      if (promptedDuplicates.current.has(key)) continue;
+      const previous = previousDownload(tasks, task);
+      if (previous) {
+        promptedDuplicates.current.add(key);
+        setDuplicate({task, previous});
+        break;
+      }
+    }
+  }, [current, author, tasks, duplicate]);
   async function download(task: Task, background = true, consent?: Task) {
     const latest = tasksRef.current.find(t => t.id === task.id) ?? task;
     const confirmDuplicate = !!consent && !!task.video && !!latest.video && duplicatePromptKey(task) === duplicatePromptKey(latest);
@@ -1401,6 +1412,29 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     await backup.reload();
     toast.success('本机副本已释放');
   }
+  function showDownloadQueue() {
+    setDownloadStatus('run');
+    setDownloadPlatform('all');
+    setDownloadSearch('');
+    setDownloadPeriod('all');
+  }
+  async function downloadClipboard(source: string) {
+    setPage('download');
+    setAuthorPage(null);
+    showDownloadQueue();
+    setResolveRequestError('');
+    try {
+      const result = await api.resolve(source, 'auto', settings.output_preset ?? 'mp4_best', true);
+      if ('author_id' in result) {
+        setAuthorResult({ source, author: result, generation: ++authorParseGeneration.current, detached: true });
+      } else {
+        setTasks(old => mergeTasks(old, [result], removedIds.current));
+      }
+    } catch (error) {
+      setResolveRequestError(errorText(error));
+      reportActionError(error);
+    }
+  }
   async function parse(event?: React.FormEvent, sourceOverride?: string) {
     const source=sourceOverride??input;
     event?.preventDefault();
@@ -1408,7 +1442,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
     if (!source.trim()) { toast.info('请输入分享链接', { id: 'empty-share-link' }); inputRef.current?.focus(); return; }
     if (!shareLinkHint(source, settings.output_preset??'mp4_best')) { toast.error('链接不完整或暂不支持，请检查分享链接', {id:'unsupported-share-link'}); inputRef.current?.focus(); return; }
     const generation = ++authorParseGeneration.current;
-    setDownloadStatus('run'); setDownloadPlatform('all'); setDownloadSearch(''); setResolveSource(source); setResolveSubmitting(true); setResolveRequestError(''); setBusy(true);
+    showDownloadQueue(); setResolveSource(source); setResolveSubmitting(true); setResolveRequestError('');
     setAuthorResult(null);
     try {
       if (preview?.status === 'ready') await api.cancel(preview.id);
@@ -1426,7 +1460,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
       setTasks(old => mergeTasks(old, [task], removedIds.current)); setSelected(task.id); setPreviewReset(false);
     } catch (error) {
       setResolveRequestError(errorText(error)); reportActionError(error);
-    } finally { setBusy(false); setResolveSubmitting(false); }
+    } finally { setResolveSubmitting(false); }
   }
   function clearAuthorResult(scanId: string) {
     if (authorResult?.generation !== authorParseGeneration.current) return;
@@ -1922,7 +1956,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
         </div>}
       </header>
     <div ref={pageContentRef} data-slot="page-content" className={cn("min-h-0 flex-1", taskListPage || page === 'settings' ? "overflow-hidden" : "overflow-y-auto", page === 'about' && "mr-1")}><div className={cn("page-body flex w-full flex-col gap-4", taskListPage && "task-page-body", page==='tasks'&&!activeAuthor&&'library-page-body', (taskListPage || page === 'settings') && "h-full min-h-0")}>
-    <ClipboardSuggestion active={settings.clipboard_monitor??true} inline={page==='download'&&!activeAuthor} anchor={clipboardAnchorRef} disabled={!connected||busy||pasting||parsing||authorScanning} onFill={url=>{setInput(url);requestAnimationFrame(()=>inputRef.current?.focus());}} onDownload={url=>{setPage('download');setAuthorPage(null);void parse(undefined,url);}}/>
+    <ClipboardSuggestion active={settings.clipboard_monitor??true} inline={page==='download'&&!activeAuthor} anchor={clipboardAnchorRef} disabled={!connected} fillDisabled={busy||pasting||parsing||authorScanning} onFill={url=>{setInput(url);requestAnimationFrame(()=>inputRef.current?.focus());}} onDownload={downloadClipboard}/>
     <RetainedTaskPage active={page === 'download'}>
     {page === 'download' && <div className="media-workspace download-workspace" data-inspector={hasInspector||undefined} data-empty={tasks.length===0&&!author||undefined}>
       <section className="workspace-list-column" aria-label="下载工作区">
@@ -1945,7 +1979,7 @@ function App({ initialSettings }: { initialSettings: Settings }) {
               {composerHint?<ComposerLinkHint hint={composerHint}/>:input.trim()&&<span id="composer-link-hint" className="composer-link-hint composer-link-invalid" role="status"><CircleAlert aria-hidden="true"/><span>链接不完整或暂不支持</span></span>}
               <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" className={cn('composer-location',composerHint&&'composer-location-compact')} aria-label="修改下载目录" onClick={()=>{setSettingsSection('download');openSettings();}}><FolderOpen/>{!composerHint&&<span>{displayPath(settings.download_directory).split(/[\\/]/).filter(Boolean).pop()}</span>}</Button></TooltipTrigger><TooltipContent>{displayPath(settings.download_directory)}</TooltipContent></Tooltip>
               <div className="composer-options"><OutputPresetControl value={settings.output_preset??'mp4_best'} disabled={busy||parsing} onChange={value=>void run(async()=>{setBusy(true);try{setSettings(await api.downloadPreferences(value));toast.success('保存格式已更新');}finally{setBusy(false);}})}/>{!author&&<DropdownMenu><Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" className="composer-advanced" aria-label="高级下载选项" disabled={busy||parsing||effectiveResolver==='weixin'}>{effectiveResolver==='auto'?<MoreHorizontal/>:<span>{resolverLabels[effectiveResolver]}</span>}</Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent>{effectiveResolver==='auto'?'高级下载选项':`解析引擎：${resolverLabels[effectiveResolver]}`}</TooltipContent></Tooltip><DropdownMenuContent side="top" align="end"><DropdownMenuLabel>解析引擎</DropdownMenuLabel><DropdownMenuRadioGroup aria-label="解析引擎" value={effectiveResolver} onValueChange={value=>{if(Object.hasOwn(resolverLabels,value))setResolver(value as Resolver);}}>{Object.entries(resolverLabels).filter(([value])=>value!=='weixin').map(([value,label])=><DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
-              <Tooltip><TooltipTrigger asChild><Button type="submit" size="sm" className="composer-submit" aria-label={parsing||resolveSubmitting?'正在解析…':author?'重新解析':'开始下载'} disabled={!composerHint||!connected||busy||pasting||parsing||authorScanning}>{parsing||resolveSubmitting?<Spinner/>:<Download/>}<span>{parsing||resolveSubmitting?'正在解析…':author?'重新解析':'开始下载'}</span></Button></TooltipTrigger><TooltipContent>{author?'重新解析':'开始下载'}</TooltipContent></Tooltip></div>
+              <Tooltip><TooltipTrigger asChild><Button type="submit" size="sm" className="composer-submit" aria-label={parsing?'正在解析…':author?'重新解析':'开始下载'} disabled={!composerHint||!connected||busy||pasting||parsing||authorScanning}>{parsing?<Spinner/>:<Download/>}<span>{parsing?'正在解析…':author?'重新解析':'开始下载'}</span></Button></TooltipTrigger><TooltipContent>{author?'重新解析':'开始下载'}</TooltipContent></Tooltip></div>
             </div>
           </form>
         </div>
