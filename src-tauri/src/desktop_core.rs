@@ -262,16 +262,51 @@ struct Active {
     cancel: watch::Sender<bool>,
     done: watch::Receiver<bool>,
 }
-fn running_downloads(inner: &Inner) -> usize {
-    inner
-        .downloads
-        .iter()
-        .filter(|id| {
-            inner.tasks.iter().any(|task| {
-                &task.id == *id && task.error.as_deref() != Some("TELEGRAM_RECONNECTING")
-            })
-        })
-        .count()
+
+// Reserve before starting a transfer: only the staged file can tell us if
+// MP4/WebM needs encoding. Concurrent finishes must fit even in the worst case.
+const MAX_WAITING_TRANSCODES: usize = 10;
+
+fn reserves_video_output(task: &Task) -> bool {
+    use crate::download_options::OutputPreset::*;
+    matches!(task.output_preset, Mp4Best | Mp4_1080 | Mp4_720 | WebmBest)
+        && task.video.as_ref().is_some_and(|v| v["kind"] != "image_album")
+}
+
+struct DownloadSlots {
+    network: usize,
+    video_output: usize,
+}
+
+impl DownloadSlots {
+    fn available(inner: &Inner) -> Self {
+        let mut slots = Self {
+            network: usize::from(inner.settings.max_downloads),
+            video_output: 1 + MAX_WAITING_TRANSCODES,
+        };
+        for task in inner
+            .downloads
+            .iter()
+            .filter_map(|id| inner.tasks.iter().find(|t| &t.id == id))
+        {
+            if task.error.as_deref() == Some("TELEGRAM_RECONNECTING") {
+                continue;
+            }
+            if reserves_video_output(task) {
+                slots.video_output = slots.video_output.saturating_sub(1);
+                if task.processing {
+                    continue;
+                }
+            }
+            // Lowering the setting does not interrupt ongoing transfers.
+            slots.network = slots.network.saturating_sub(1);
+        }
+        slots
+    }
+
+    fn accepts(&self, task: &Task) -> bool {
+        self.network > 0 && (self.video_output > 0 || !reserves_video_output(task))
+    }
 }
 
 const MAX_PENDING_RESOLVES: usize = 32;
@@ -3531,13 +3566,17 @@ impl Core {
     // This lock covers slot reservation and FIFO selection, including concurrent
     // submissions, settings changes, cancellation, and process completion.
     fn dispatch(self: &Arc<Self>, inner: &mut Inner) {
-        while !inner.closing && running_downloads(inner) < usize::from(inner.settings.max_downloads)
-        {
+        while !inner.closing {
+            let slots = DownloadSlots::available(inner);
+            if slots.network == 0 {
+                break;
+            }
             let author_busy = inner.author_scan.is_some() || inner.author_detail.is_some();
             let Some(id) = inner
                 .tasks
                 .iter()
                 .filter(|t| t.status == Status::Queued && !inner.downloads.contains(&t.id))
+                .filter(|t| slots.accepts(t))
                 .filter(|t| {
                     douyin_author::batch_id(t)
                         .is_none_or(|id| !author_busy && !inner.author_paused.contains(id))
@@ -3649,7 +3688,7 @@ impl Core {
                     return Ok(());
                 }
                 if !inner.downloads.contains(id)
-                    || running_downloads(&inner) < inner.settings.max_downloads as usize
+                    || DownloadSlots::available(&inner).accepts(task)
                 {
                     let task = inner.tasks.iter_mut().find(|t| t.id == id).unwrap();
                     task.error = None;
@@ -3905,7 +3944,20 @@ impl Core {
                     Ok(result) if output_tools.is_some() => {
                         let identity: Video=serde_json::from_value(video.clone()).context("INVALID_ENGINE_RESULT")?;
                         crate::files::validate_staged(&identity,&result,&media)?;
-                        {let mut inner=core.inner.lock().unwrap();let mut current=inner.tasks.iter().find(|t|t.id==id).context("TASK_NOT_FOUND")?.clone();current.processing=true;current.revision+=1;publish(&mut inner,current,&*core.emit)?;}
+                        {
+                            let mut inner = core.inner.lock().unwrap();
+                            let mut current = inner.tasks.iter().find(|t| t.id == id)
+                                .context("TASK_NOT_FOUND")?.clone();
+                            current.processing = true;
+                            current.speed_bps = None;
+                            current.eta_seconds = None;
+                            current.revision += 1;
+                            let release_network = reserves_video_output(&current);
+                            publish(&mut inner, current, &*core.emit)?;
+                            if release_network {
+                                core.dispatch(&mut inner);
+                            }
+                        }
                         crate::media_output::prepare(output_preset,output_tools.as_ref(),result,&media,cancellation.clone()).await
                     }
                     result=>result,
@@ -6154,45 +6206,138 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_video_queue_reserves_in_flight_transfers_but_allows_originals() {
+        use crate::download_options::OutputPreset;
+        let root = tempfile::tempdir().unwrap();
+        let app = core(root.path());
+        app.set_max_downloads(2).unwrap();
+        let task = app.resolve("hold:8703".into()).unwrap();
+        let mut video = wait(&app, &task.id, Status::Ready).await;
+        video.output_preset = OutputPreset::Mp4Best;
+        video.status = Status::Downloading;
+        {
+            let mut inner = app.inner.lock().unwrap();
+            // One encoder, nine waiting, and one last transfer in flight.
+            for n in 0..=10 {
+                assert!(DownloadSlots::available(&inner).accepts(&video));
+                video.id = format!("active-{n}");
+                video.video.as_mut().unwrap()["video_id"] = (8800 + n).to_string().into();
+                video.processing = n < 10;
+                inner.downloads.insert(video.id.clone());
+                inner.tasks.push(video.clone());
+            }
+            let slots = DownloadSlots::available(&inner);
+            assert_eq!(slots.network, 1);
+            assert!(!slots.accepts(&video));
+            for preset in [OutputPreset::Original, OutputPreset::MkvBest, OutputPreset::Mp3] {
+                video.output_preset = preset;
+                assert!(slots.accepts(&video));
+            }
+        }
+        app.configure_download(&task.id, OutputPreset::WebmBest, true)
+            .unwrap();
+        let original = enqueue(&app, "8704").await;
+        started(root.path(), "8704").await;
+        assert_eq!(app.task(&task.id).unwrap().status, Status::Queued);
+        app.cancel(&task.id).await.unwrap();
+        app.cancel(&original.id).await.unwrap();
+        {
+            let mut inner = app.inner.lock().unwrap();
+            inner.downloads.remove("active-0");
+            video.output_preset = OutputPreset::WebmBest;
+            assert!(DownloadSlots::available(&inner).accepts(&video));
+        }
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires FFmpeg/FFprobe for a real staged video"]
+    async fn waiting_video_releases_download_slot_and_can_be_canceled() {
+        use crate::download_options::OutputPreset;
+        let root = tempfile::tempdir().unwrap();
+        create_output_fixture(root.path()).await;
+        let app = core(root.path());
+        app.set_max_downloads(1).unwrap();
+        let encoder = crate::media_output::hold_video_encoder().await;
+        let first = app.resolve("hold:8701".into()).unwrap();
+        wait(&app, &first.id, Status::Ready).await;
+        app.configure_download(&first.id, OutputPreset::WebmBest, true)
+            .unwrap();
+        started(root.path(), "8701").await;
+        let second = app.resolve("hold:8702".into()).unwrap();
+        wait(&app, &second.id, Status::Ready).await;
+        app.configure_download(&second.id, OutputPreset::Mp4Best, true)
+            .unwrap();
+        assert_eq!(app.task(&second.id).unwrap().status, Status::Queued);
+        release(root.path(), "8701");
+        started(root.path(), "8702").await;
+        assert!(app.task(&first.id).unwrap().processing);
+        release(root.path(), "8702");
+        let saved = wait(&app, &second.id, Status::Completed).await;
+        assert_eq!(
+            std::fs::read(saved.path.unwrap()).unwrap(),
+            std::fs::read(root.path().join("output-fixture.mp4")).unwrap()
+        );
+        tokio::time::timeout(Duration::from_secs(5), app.cancel(&first.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let canceled = app.task(&first.id).unwrap();
+        assert_eq!(canceled.status, Status::Canceled);
+        assert!(!canceled.processing);
+        assert!(canceled.path.is_none());
+        drop(encoder);
+        app.shutdown().await;
+        assert_eq!(
+            std::fs::read_dir(root.path().join("downloads")).unwrap().count(),
+            1
+        );
+    }
+
+    async fn create_output_fixture(root: &Path) {
+        let ffmpeg = crate::local_media::tool("ffmpeg", &[root.to_owned()], std::future::pending())
+            .await
+            .unwrap();
+        let mut args: Vec<std::ffi::OsString> = [
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=64x48:r=5:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ]
+        .map(Into::into)
+        .into();
+        args.push(root.join("output-fixture.mp4").into_os_string());
+        crate::local_media::run(
+            &ffmpeg,
+            &args,
+            Duration::from_secs(20),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
     #[ignore = "requires existing FFmpeg/FFprobe; explicit desktop output integration"]
     async fn real_audio_output_commits_playable_file_history_and_backup_identity() {
         use crate::download_options::OutputPreset;
         for preset in [OutputPreset::Mp3, OutputPreset::Aac, OutputPreset::Flac] {
             let root = tempfile::tempdir().unwrap();
-            let ffmpeg = crate::local_media::tool("ffmpeg", &[root.path().to_owned()], std::future::pending())
-                .await
-                .unwrap();
-            let mut args: Vec<std::ffi::OsString> = [
-                "-nostdin",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=blue:s=64x48:r=5:d=1",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:duration=1",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-shortest",
-            ]
-            .map(Into::into)
-            .into();
-            args.push(root.path().join("output-fixture.mp4").into_os_string());
-            crate::local_media::run(
-                &ffmpeg,
-                &args,
-                Duration::from_secs(20),
-                std::future::pending(),
-            )
-            .await
-            .unwrap();
+            create_output_fixture(root.path()).await;
             let app = core(root.path());
             let task = app.resolve("valid".into()).unwrap();
             app.configure_download(&task.id, preset, true).unwrap();

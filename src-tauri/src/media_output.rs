@@ -7,7 +7,30 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore, SemaphorePermit};
+
+// Each encoder buffers many full-size frames. Serialize actual video encoding
+// independently of the scheduler's reservations for staged output.
+static VIDEO_TRANSCODE: Semaphore = Semaphore::const_new(1);
+
+#[cfg(test)]
+pub(crate) async fn hold_video_encoder() -> SemaphorePermit<'static> {
+    VIDEO_TRANSCODE.acquire().await.unwrap()
+}
+
+async fn video_permit(
+    encode: bool,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Option<SemaphorePermit<'static>>> {
+    if !encode {
+        return Ok(None);
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.wait_for(|v| *v) => bail!("CANCELED"),
+        permit = VIDEO_TRANSCODE.acquire() => Ok(Some(permit?)),
+    }
+}
 
 pub(crate) struct Tools {
     ffmpeg: PathBuf,
@@ -93,6 +116,7 @@ pub(crate) async fn prepare(
         }
         return Ok(result);
     }
+    let encode_video = !preset.audio() && (resize || !video_compatible);
     let prepared = directory.join(format!("prepared.{target}"));
     let mut args: Vec<OsString> = [
         "-nostdin",
@@ -102,11 +126,15 @@ pub(crate) async fn prepare(
         "-n",
         "-protocol_whitelist",
         "file",
-        "-i",
     ]
     .into_iter()
     .map(Into::into)
     .collect();
+    if encode_video {
+        // Input thread options apply to the decoder, before -i.
+        args.extend(["-threads:v", "2", "-filter_threads", "2"].map(Into::into));
+    }
+    args.push("-i".into());
     args.push(source.as_os_str().to_owned());
     if preset.audio() {
         args.extend(["-map", "0:a:0", "-vn"].map(Into::into));
@@ -126,7 +154,7 @@ pub(crate) async fn prepare(
         );
     } else {
         args.extend(["-map", "0:v:0", "-map", "0:a:0?"].map(Into::into));
-        if video_compatible && !resize {
+        if !encode_video {
             args.extend(["-c:v", "copy"].map(Into::into));
         } else if target == "webm" {
             args.extend(
@@ -149,6 +177,11 @@ pub(crate) async fn prepare(
                 ]
                 .map(Into::into),
             );
+        }
+        if encode_video {
+            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+            args.push("-threads:v".into());
+            args.push((cpus / 3).clamp(1, 8).to_string().into());
         }
         if audio.is_some() {
             args.extend(
@@ -183,11 +216,13 @@ pub(crate) async fn prepare(
         args.extend(["-movflags", "+faststart"].map(Into::into));
     }
     args.push(prepared.as_os_str().to_owned());
-    local_media::run(&tools.ffmpeg, &args, Duration::from_secs(1800), async {
+    let permit = video_permit(encode_video, &mut cancel).await?;
+    let conversion = local_media::run(&tools.ffmpeg, &args, Duration::from_secs(1800), async {
         let _ = cancel.wait_for(|v| *v).await;
     })
-    .await
-    .map_err(|e| {
+    .await;
+    drop(permit);
+    conversion.map_err(|e| {
         if matches!(e.to_string().as_str(), "CANCELED" | "TIMEOUT") {
             e
         } else {
@@ -235,6 +270,25 @@ pub(crate) async fn prepare(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn only_video_encodes_wait_and_waiters_can_cancel() {
+        use futures_util::FutureExt;
+
+        let (_active_tx, mut active) = watch::channel(false);
+        let running = video_permit(true, &mut active).await.unwrap().unwrap();
+        let (tx, mut waiting) = watch::channel(false);
+        let mut next = std::pin::pin!(video_permit(true, &mut waiting));
+        assert!(futures_util::poll!(&mut next).is_pending());
+        let copy = video_permit(false, &mut active).now_or_never().unwrap();
+        assert!(copy.unwrap().is_none());
+        tx.send_replace(true);
+        let canceled = next.now_or_never().unwrap().unwrap_err();
+        assert_eq!(canceled.to_string(), "CANCELED");
+        drop(running);
+        let resumed = video_permit(true, &mut active).now_or_never().unwrap();
+        assert!(resumed.unwrap().is_some());
+    }
 
     async fn packet_hashes(tools: &Tools, path: &Path, stream: &str) -> Value {
         let mut args: Vec<OsString> = [
